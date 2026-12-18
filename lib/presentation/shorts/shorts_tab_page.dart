@@ -102,7 +102,11 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
       final resp = await GrayJayChannel.getShorts();
       final items = (resp.videos ?? const <NewPipeRelatedStream>[])
           .map(_toShortItem)
-          .where((s) => s.id.isNotEmpty)
+          .where((s) =>
+              s.id.isNotEmpty &&
+              s.id != 'undefined' &&
+              s.id != 'null' &&
+              s.id.length >= 6)
           .toList();
       if (!mounted) return;
       setState(() {

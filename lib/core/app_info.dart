@@ -4,17 +4,21 @@ class AppInfo {
   static final myApp = AppInfoModel(
     name: 'KevTube',
     nickname: 'kevtube',
-    url: 'https://github.com/mu-fazil-vk/fluxtube',
+    url: 'https://github.com/kevinincavalcante/KevTube',
     description: 'FluxTube fork powered by FUTO GrayJay engine',
     image: 'fluxtube.png',
   );
 
   static List<AppInfoModel> developerInfos = <AppInfoModel>[
-    // DO NOT EDIT
+    AppInfoModel(
+      name: 'Kevinin Cavalcante',
+      url: 'https://github.com/kevinincavalcante',
+      description: 'KevTube Fork Maintainer',
+    ),
     AppInfoModel(
       name: 'Muhammed Fazil vk',
       url: 'https://github.com/mu-fazil-vk',
-      description: 'Founder | Lead Developer',
+      description: 'FluxTube Founder | Lead Developer',
     ),
   ];
 

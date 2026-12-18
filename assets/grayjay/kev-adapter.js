@@ -179,10 +179,17 @@
       };
     }
 
-    const vidId = (item.id && item.id.id) || extractVideoId(item.url);
+    const rawVidId = (item.id && item.id.id) || extractVideoId(item.url);
+    const vidId = rawVidId ? String(rawVidId).trim() : '';
+    if (!vidId || vidId === 'undefined' || vidId === 'null' || vidId.length < 6) {
+      return null;
+    }
     const isShort = Boolean(item.isShort) || (typeof item.url === 'string' && item.url.includes('/shorts/'));
+    const safeUrl = (typeof item.url === 'string' && !item.url.includes('undefined') && !item.url.includes('null'))
+      ? item.url
+      : ('https://www.youtube.com/watch?v=' + vidId);
     return {
-      url: item.url || (vidId ? 'https://www.youtube.com/watch?v=' + vidId : null),
+      url: safeUrl,
       name: item.name || null,
       thumbnailUrl: bestThumbnailUrl(item.thumbnails, vidId),
       type: 'STREAM',
