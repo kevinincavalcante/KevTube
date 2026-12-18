@@ -30,20 +30,35 @@ class NewPipeChannel {
     Future<T> Function() grayJayCall,
     Future<T> Function() newPipeCall,
   ) async {
+    final sw = Stopwatch()..start();
     if (useGrayJayPrimary && Platform.isAndroid) {
       try {
-        return await grayJayCall();
+        final result = await grayJayCall();
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] GrayJay $opName OK (${sw.elapsedMilliseconds}ms)',
+          tag: 'GRAYJAY',
+        );
+        return result;
       } catch (e) {
-        final msg = '[KevTube] GrayJay $opName failed: $e';
+        sw.stop();
+        final msg = '[KevTube] GrayJay $opName failed (${sw.elapsedMilliseconds}ms): $e';
         dev.log(msg);
         LogCollector().log(msg, tag: 'GRAYJAY');
         rethrow;
       }
     }
     try {
-      return await newPipeCall();
+      final result = await newPipeCall();
+      sw.stop();
+      LogCollector().log(
+        '[KevTube] NewPipe $opName OK (${sw.elapsedMilliseconds}ms)',
+        tag: 'NEWPIPE',
+      );
+      return result;
     } catch (e) {
-      final msg = '[KevTube] NewPipe $opName failed: $e';
+      sw.stop();
+      final msg = '[KevTube] NewPipe $opName failed (${sw.elapsedMilliseconds}ms): $e';
       dev.log(msg);
       LogCollector().log(msg, tag: 'NEWPIPE');
       rethrow;

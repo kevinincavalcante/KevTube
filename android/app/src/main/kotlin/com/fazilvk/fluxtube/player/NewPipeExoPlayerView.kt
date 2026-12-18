@@ -59,10 +59,10 @@ object NewPipeSharedExoPlayer {
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        8_000,
-                        30_000,
-                        500,
-                        1_500
+                        15_000,
+                        60_000,
+                        1_000,
+                        2_500
                     )
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
@@ -471,6 +471,6 @@ class NewPipeExoPlayerView(
             .build()
         private const val POSITION_UPDATE_INTERVAL_MS = 1_000L
         private const val USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
 }

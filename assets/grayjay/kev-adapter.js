@@ -323,6 +323,15 @@
       } catch (_) {}
     }
 
+    let relatedStreams = [];
+    if (!fast && typeof d.getContentRecommendations === 'function') {
+      try {
+        const recPager = d.getContentRecommendations();
+        const recItems = recPager && Array.isArray(recPager.results) ? recPager.results : [];
+        relatedStreams = recItems.slice(0, 20).map(mapItem).filter(Boolean);
+      } catch (_) {}
+    }
+
     const vidId = (d.id && d.id.id) || extractVideoId(url) || videoId;
     const likes = d.rating && Number.isFinite(d.rating.likes) ? d.rating.likes : null;
     const dislikes = d.rating && Number.isFinite(d.rating.dislikes) ? d.rating.dislikes : null;
@@ -351,7 +360,7 @@
       audioStreams,
       videoStreams,
       videoOnlyStreams,
-      relatedStreams: [],
+      relatedStreams,
       chapters,
       subtitles,
     });
