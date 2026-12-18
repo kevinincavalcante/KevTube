@@ -242,6 +242,11 @@
   global.__kevEnable = function (configJsonStr, settingsJsonStr) {
     const conf = typeof configJsonStr === 'string' ? JSON.parse(configJsonStr) : (configJsonStr || {});
     const userSettings = settingsJsonStr ? (typeof settingsJsonStr === 'string' ? JSON.parse(settingsJsonStr) : settingsJsonStr) : {};
+    if (userSettings.region && typeof userSettings.region === 'string' && userSettings.region.length === 2) {
+      // Prioritize device region (e.g. BR) for YouTube search/home/shorts/recommendations
+      // while keeping langDisplay = 'en' so GrayJay's internal text parsers stay intact.
+      global.langRegion = userSettings.region.toUpperCase();
+    }
     const defaults = {};
     if (Array.isArray(conf.settings)) {
       for (const s of conf.settings) {
@@ -488,6 +493,8 @@
   };
 
   global.__kevGetShorts = function (nextPageToken) {
+    const TARGET_SHORTS = 6;
+    const MAX_STEPS = 8;
     let pager;
     if (nextPageToken && pagers.has(nextPageToken)) {
       const prev = pagers.get(nextPageToken);
@@ -498,7 +505,31 @@
     } else {
       return JSON.stringify({ videos: [], nextPage: null });
     }
-    const items = (pager && pager.results ? pager.results : []).map(mapItem).filter(Boolean);
+
+    const items = [];
+    const seen = new Set();
+    const collect = (p) => {
+      const list = p && Array.isArray(p.results) ? p.results : [];
+      for (const raw of list) {
+        const mapped = mapItem(raw);
+        if (!mapped || !mapped.url || seen.has(mapped.url)) continue;
+        seen.add(mapped.url);
+        items.push(mapped);
+      }
+    };
+
+    collect(pager);
+    let steps = 1;
+    while (items.length < TARGET_SHORTS && steps < MAX_STEPS && pager && typeof pager.hasMorePagers === 'function' && pager.hasMorePagers()) {
+      try {
+        pager = pager.nextPage();
+        collect(pager);
+      } catch (_) {
+        break;
+      }
+      steps++;
+    }
+
     const nextToken = storePager(pager);
     return JSON.stringify({
       videos: items,

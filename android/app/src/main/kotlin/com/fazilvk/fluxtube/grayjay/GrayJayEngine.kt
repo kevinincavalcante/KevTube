@@ -25,6 +25,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -117,14 +118,20 @@ class GrayJayEngine(private val appContext: Context) {
                 }
 
                 qjs.evaluate<Any?>(adapter, "kev-adapter.js")
-                val enableExpr = "__kevEnable(${gson.toJson(configJson)}, \"{}\");"
+                val settingsJson = gson.toJson(mapOf("region" to deviceRegionCode()))
+                val enableExpr = "__kevEnable(${gson.toJson(configJson)}, ${gson.toJson(settingsJson)});"
                 qjs.evaluate<String>(enableExpr, "enable")
 
                 quickJs = qjs
-                Log.d(TAG, "ensureReady() finished in ${System.currentTimeMillis() - t0}ms (bytecodeCache=$evaluatedFromCache)")
+                Log.d(TAG, "ensureReady() finished in ${System.currentTimeMillis() - t0}ms (bytecodeCache=$evaluatedFromCache, region=${deviceRegionCode()})")
                 qjs
             }
         }
+    }
+
+    private fun deviceRegionCode(): String {
+        val code = Locale.getDefault().country.orEmpty().uppercase(Locale.US)
+        return if (code.length == 2) code else "BR"
     }
 
     suspend fun warmUp() {
@@ -343,7 +350,8 @@ class GrayJayEngine(private val appContext: Context) {
             return
         }
         val configJson = withContext(Dispatchers.IO) { readAsset("assets/grayjay/YoutubeConfig.json") }
-        runJsString("__kevEnable(${gson.toJson(configJson)}, \"{}\");", "reEnable")
+        val settingsJson = gson.toJson(mapOf("region" to deviceRegionCode()))
+        runJsString("__kevEnable(${gson.toJson(configJson)}, ${gson.toJson(settingsJson)});", "reEnable")
     }
 
     suspend fun getStreamInfo(videoId: String, fast: Boolean): String {

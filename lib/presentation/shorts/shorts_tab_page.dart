@@ -46,6 +46,8 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
   /// load its own dedicated data first rather than always piggybacking on
   /// Home's (potentially unstarted) fetch as a side effect of being opened.
   bool _channelAggregationDone = false;
+  bool _loadingMore = false;
+  String? _grayJayNextPage;
   List<ShortItem> _channelShorts = [];
 
   @override
@@ -100,17 +102,11 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
     if (showSpinner) setState(() => _loading = true);
     try {
       final resp = await GrayJayChannel.getShorts();
-      final items = (resp.videos ?? const <NewPipeRelatedStream>[])
-          .map(_toShortItem)
-          .where((s) =>
-              s.id.isNotEmpty &&
-              s.id != 'undefined' &&
-              s.id != 'null' &&
-              s.id.length >= 6)
-          .toList();
+      final items = _filterValidShorts(resp.videos);
       if (!mounted) return;
       setState(() {
         _channelShorts = items;
+        _grayJayNextPage = resp.nextPage;
         _loading = false;
         _channelAggregationDone = true;
       });
@@ -121,6 +117,46 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
         _channelAggregationDone = true;
       });
     }
+  }
+
+  Future<void> _loadMoreGrayJay() async {
+    final token = _grayJayNextPage;
+    if (_loadingMore || token == null || token.isEmpty) return;
+    _loadingMore = true;
+    try {
+      final resp = await GrayJayChannel.getShorts(nextPage: token);
+      final incoming = _filterValidShorts(resp.videos);
+      if (!mounted) return;
+      final existingIds = _channelShorts.map((s) => s.id).toSet();
+      final fresh = incoming.where((s) => !existingIds.contains(s.id)).toList();
+      setState(() {
+        _grayJayNextPage = resp.nextPage;
+        if (fresh.isNotEmpty) {
+          _channelShorts = List<ShortItem>.from(_channelShorts)..addAll(fresh);
+        }
+      });
+    } catch (_) {
+      // Keep current list intact if loading more fails.
+    } finally {
+      _loadingMore = false;
+    }
+  }
+
+  List<ShortItem> _filterValidShorts(List<NewPipeRelatedStream>? raw) {
+    final seen = <String>{};
+    final result = <ShortItem>[];
+    for (final stream in (raw ?? const <NewPipeRelatedStream>[])) {
+      final item = _toShortItem(stream);
+      if (item.id.isEmpty ||
+          item.id == 'undefined' ||
+          item.id == 'null' ||
+          item.id.length < 6 ||
+          !seen.add(item.id)) {
+        continue;
+      }
+      result.add(item);
+    }
+    return result;
   }
 
   Future<List<ShortItem>> _fetchChannelShorts(Subscribe channel) async {
@@ -249,6 +285,10 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
           showCloseButton: false,
           isActive: activeTabIndex == shortsTabIndex,
           onRefresh: _refresh,
+          onLoadMore: context.read<SettingsBloc>().state.ytService ==
+                  YouTubeServices.grayjay.name
+              ? _loadMoreGrayJay
+              : null,
         );
       },
     );

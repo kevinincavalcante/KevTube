@@ -61,6 +61,7 @@ class ScreenShorts extends StatefulWidget {
     this.showCloseButton = true,
     this.isActive = true,
     this.onRefresh,
+    this.onLoadMore,
   });
 
   final List<ShortItem> shorts;
@@ -71,6 +72,9 @@ class ScreenShorts extends StatefulWidget {
   /// leaves the feed un-refreshable, since there's nothing meaningful to
   /// re-fetch for a one-off fixed list.
   final Future<void> Function()? onRefresh;
+
+  /// Called when the user scrolls near the end of [shorts] to fetch more items.
+  final Future<void> Function()? onLoadMore;
 
   /// False when embedded as the Shorts tab ([ShortsTabPage]) rather than
   /// pushed as its own route — there, [Navigator.pop] has nothing correct to
@@ -108,7 +112,16 @@ class _ScreenShortsState extends State<ScreenShorts> {
   void didUpdateWidget(covariant ScreenShorts oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.shorts, widget.shorts)) {
-      _rebuildForNewShortsList();
+      final isAppend = oldWidget.shorts.isNotEmpty &&
+          widget.shorts.length > oldWidget.shorts.length &&
+          oldWidget.shorts.first.id == widget.shorts.first.id &&
+          _controllers.length == oldWidget.shorts.length;
+      if (isAppend) {
+        final extra = widget.shorts.length - _controllers.length;
+        _controllers.addAll(List.generate(extra, (_) => _ShortVideoController()));
+      } else {
+        _rebuildForNewShortsList();
+      }
     }
     if (oldWidget.isActive == widget.isActive) return;
     if (widget.isActive) {
@@ -259,6 +272,10 @@ class _ScreenShortsState extends State<ScreenShorts> {
     });
 
     _loadVideo(index);
+
+    if (widget.onLoadMore != null && index >= widget.shorts.length - 2) {
+      widget.onLoadMore!.call();
+    }
   }
 
   @override
