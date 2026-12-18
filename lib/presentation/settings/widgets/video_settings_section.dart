@@ -170,7 +170,7 @@ class VideoSettingsSection extends StatelessWidget {
             ),
             _ProviderNote(
               text: state.ytService == YouTubeServices.grayjay.name
-                  ? 'GrayJay (FUTO) runs YouTube extraction on-device with automatic NewPipe fallback.'
+                  ? 'GrayJay (FUTO) runs strictly on-device (no automatic fallback to NewPipe).'
                   : state.ytService == YouTubeServices.invidious.name
                       ? locals.serviceInvidiousNote
                       : locals.serviceRemovedNote,

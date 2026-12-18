@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/services.dart';
+import 'package:fluxtube/core/services/log_collector.dart';
 import 'package:fluxtube/domain/channel/models/newpipe/newpipe_channel_resp.dart';
 import 'package:fluxtube/domain/search/models/newpipe/newpipe_search_resp.dart';
 import 'package:fluxtube/domain/trending/models/newpipe/newpipe_trending_resp.dart';
@@ -12,31 +13,40 @@ import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 
 /// Platform channel for communicating with NewPipe Extractor on Android,
-/// with primary GrayJay QuickJS routing and automatic NewPipe fallback when
-/// [useGrayJayPrimary] is enabled.
+/// or strictly with the embedded GrayJay QuickJS engine when
+/// [useGrayJayPrimary] is enabled (no automatic cross-engine fallback).
 class NewPipeChannel {
   static const _channel = MethodChannel('com.fazilvk.fluxtube/newpipe');
 
-  /// When true on Android, extraction routes through FUTO's GrayJay plugin
-  /// first and falls back automatically to NewPipe Extractor on error.
+  /// When true on Android, extraction routes strictly through FUTO's GrayJay
+  /// plugin (without silently falling back to NewPipe Extractor).
   static bool useGrayJayPrimary = true;
 
   static bool _isGrayJayToken(String? token) =>
       token != null && token.startsWith('gj_page_');
 
-  static Future<T> _withGrayJayFallback<T>(
+  static Future<T> _route<T>(
     String opName,
     Future<T> Function() grayJayCall,
     Future<T> Function() newPipeCall,
   ) async {
-    if (!useGrayJayPrimary || !Platform.isAndroid) {
-      return newPipeCall();
+    if (useGrayJayPrimary && Platform.isAndroid) {
+      try {
+        return await grayJayCall();
+      } catch (e) {
+        final msg = '[KevTube] GrayJay $opName failed: $e';
+        dev.log(msg);
+        LogCollector().log(msg, tag: 'GRAYJAY');
+        rethrow;
+      }
     }
     try {
-      return await grayJayCall();
+      return await newPipeCall();
     } catch (e) {
-      dev.log('[KevTube] GrayJay $opName failed, falling back to NewPipe: $e');
-      return newPipeCall();
+      final msg = '[KevTube] NewPipe $opName failed: $e';
+      dev.log(msg);
+      LogCollector().log(msg, tag: 'NEWPIPE');
+      rethrow;
     }
   }
 
@@ -62,7 +72,7 @@ class NewPipeChannel {
 
   /// Get video stream info including metadata and stream URLs
   static Future<NewPipeWatchResp> getStreamInfo(String videoId) async {
-    return _withGrayJayFallback(
+    return _route(
       'getStreamInfo($videoId)',
       () async {
         final resp = await GrayJayChannel.getStreamInfo(videoId);
@@ -110,7 +120,7 @@ class NewPipeChannel {
       return cached.data;
     }
 
-    return _withGrayJayFallback(
+    return _route(
       'getStreamInfoFast($videoId)',
       () async {
         final resp = await GrayJayChannel.getStreamInfoFast(videoId);
@@ -228,7 +238,7 @@ class NewPipeChannel {
     if (nextPage != null && !_isGrayJayToken(nextPage)) {
       return _newPipeSearch(query: query, filter: filter, nextPage: nextPage);
     }
-    return _withGrayJayFallback(
+    return _route(
       'search($query)',
       () => GrayJayChannel.search(query: query, filter: filter, nextPage: nextPage),
       () => _newPipeSearch(query: query, filter: filter, nextPage: nextPage),
@@ -263,7 +273,7 @@ class NewPipeChannel {
 
   /// Get search suggestions for autocomplete
   static Future<List<String>> getSearchSuggestions(String query) async {
-    return _withGrayJayFallback(
+    return _route(
       'getSearchSuggestions',
       () => GrayJayChannel.getSearchSuggestions(query),
       () async {
@@ -284,7 +294,7 @@ class NewPipeChannel {
 
   /// Get channel info and videos
   static Future<NewPipeChannelResp> getChannel(String channelId) async {
-    return _withGrayJayFallback(
+    return _route(
       'getChannel($channelId)',
       () => GrayJayChannel.getChannel(channelId),
       () async {
@@ -309,7 +319,7 @@ class NewPipeChannel {
 
   /// Get comments for a video
   static Future<NewPipeCommentsResp> getComments(String videoId) async {
-    return _withGrayJayFallback(
+    return _route(
       'getComments($videoId)',
       () => GrayJayChannel.getComments(videoId),
       () async {
@@ -394,7 +404,7 @@ class NewPipeChannel {
     String? tabId,
     List<String>? contentFilters,
   }) async {
-    return _withGrayJayFallback(
+    return _route(
       'getChannelTab($tabId)',
       () => GrayJayChannel.getChannelTab(tabUrl, tabId: tabId),
       () async {
