@@ -1,12 +1,12 @@
 name: KevTube Android CI
 
 on:
-  push:
-    branches:
-      - main
-      - master
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-android:
