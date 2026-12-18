@@ -74,6 +74,7 @@ class GrayJayEngine(private val appContext: Context) {
             quickJs?.let { if (!it.isClosed) return@withLock it }
 
             withContext(Dispatchers.IO) {
+                val t0 = System.currentTimeMillis()
                 val bootstrap = readAsset("assets/grayjay/qjs-bootstrap.js")
                 val bridge = readAsset("assets/grayjay/host-bridge.js")
                 val pluginSrc = readAsset("assets/grayjay/YoutubeScript.js")
@@ -120,9 +121,14 @@ class GrayJayEngine(private val appContext: Context) {
                 qjs.evaluate<String>(enableExpr, "enable")
 
                 quickJs = qjs
+                Log.d(TAG, "ensureReady() finished in ${System.currentTimeMillis() - t0}ms (bytecodeCache=$evaluatedFromCache)")
                 qjs
             }
         }
+    }
+
+    suspend fun warmUp() {
+        runCatching { ensureReady() }
     }
 
     private fun bindHostFunctions(qjs: QuickJs) {
@@ -234,6 +240,7 @@ class GrayJayEngine(private val appContext: Context) {
         }
 
         return try {
+            val t0 = System.currentTimeMillis()
             val request = Request.Builder()
                 .url(url)
                 .headers(headersBuilder.build())
@@ -250,6 +257,10 @@ class GrayJayEngine(private val appContext: Context) {
                 )
 
                 val bodyStr = if (method == "HEAD") "" else (resp.body?.string() ?: "")
+                val elapsed = System.currentTimeMillis() - t0
+                if (elapsed >= 500L) {
+                    Log.d(TAG, "HTTP $method ${resp.code} (${elapsed}ms) $url")
+                }
                 val respHeaders = LinkedHashMap<String, String>()
                 for (name in resp.headers.names()) {
                     respHeaders[name.lowercase()] = resp.headers(name).joinToString(", ")
@@ -339,14 +350,22 @@ class GrayJayEngine(private val appContext: Context) {
         val now = System.currentTimeMillis()
         val cached = streamCache[videoId]
         if (cached != null && now - cached.timestampMs <= streamCacheTtlMs) {
-            return cached.json
+            if (fast || cached.isFull) {
+                Log.d(TAG, "getStreamInfo($videoId, fast=$fast) cache HIT (isFull=${cached.isFull})")
+                return cached.json
+            }
         }
+        val t0 = System.currentTimeMillis()
         val json = runJsAsyncString(
             "__kevGetStreamInfo(${gson.toJson(videoId)}, ${if (fast) "true" else "false"})",
             "getStreamInfo",
             timeoutMs = 50_000L,
         )
-        streamCache[videoId] = CachedPayload(json, now)
+        Log.d(TAG, "getStreamInfo($videoId, fast=$fast) completed in ${System.currentTimeMillis() - t0}ms")
+        val existing = streamCache[videoId]
+        if (!fast || existing == null || !existing.isFull || (now - existing.timestampMs > streamCacheTtlMs)) {
+            streamCache[videoId] = CachedPayload(json, now, isFull = !fast)
+        }
         return json
     }
 
@@ -417,6 +436,7 @@ class GrayJayEngine(private val appContext: Context) {
     private data class CachedPayload(
         val json: String,
         val timestampMs: Long,
+        val isFull: Boolean,
     )
 
     companion object {

@@ -24,6 +24,11 @@ class GrayJayMethodHandler(private val activity: Activity) : MethodChannel.Metho
     private val mainHandler = Handler(Looper.getMainLooper())
     private val gson = Gson()
 
+    init {
+        // Warm up QuickJS + GrayJay bytecode in the background so the first video/search doesn't stall.
+        scope.launch { engine.warmUp() }
+    }
+
     @Volatile
     private var pendingLoginResult: MethodChannel.Result? = null
 

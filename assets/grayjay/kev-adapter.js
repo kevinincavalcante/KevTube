@@ -5,6 +5,9 @@
   const MAX_PAGERS = 64;
   const pagers = new Map();
   let nextPagerId = 1;
+  const MAX_DETAILS_CACHE = 8;
+  const DETAILS_CACHE_TTL_MS = 2 * 60 * 1000;
+  const detailsCache = new Map();
 
   function storePager(pager) {
     if (!pager || typeof pager.hasMorePagers !== 'function' || !pager.hasMorePagers()) {
@@ -287,7 +290,20 @@
 
   global.__kevGetStreamInfo = async function (videoId, fast) {
     const url = videoId.startsWith('http') ? videoId : ('https://www.youtube.com/watch?v=' + videoId);
-    const d = await source.getContentDetails(url);
+    const cacheKey = extractVideoId(url) || videoId;
+    const now = Date.now();
+    let d;
+    const cachedEntry = detailsCache.get(cacheKey);
+    if (cachedEntry && (now - cachedEntry.ts) <= DETAILS_CACHE_TTL_MS) {
+      d = cachedEntry.d;
+    } else {
+      d = await source.getContentDetails(url);
+      detailsCache.set(cacheKey, { d, ts: now });
+      if (detailsCache.size > MAX_DETAILS_CACHE) {
+        const oldest = detailsCache.keys().next().value;
+        detailsCache.delete(oldest);
+      }
+    }
     const desc = d.video || {};
     const rawVideos = (Array.isArray(desc.videoSources) ? desc.videoSources : []).filter((v) => v && isPlayableHttpUrl(v.url));
     const rawAudios = (Array.isArray(desc.audioSources) ? desc.audioSources : []).filter((a) => a && isPlayableHttpUrl(a.url));
@@ -339,7 +355,7 @@
     return JSON.stringify({
       id: vidId,
       title: d.name || null,
-      description: fast ? null : (d.description || null),
+      description: d.description || null,
       uploaderName: d.author ? d.author.name : null,
       uploaderUrl: d.author ? d.author.url : null,
       uploaderAvatarUrl: d.author ? d.author.thumbnail : null,

@@ -61,23 +61,32 @@ class HomeRecommendationImpl implements HomeRecommendationService {
         }
       }
 
+      // GrayJay executes inside a single-threaded QuickJS mutex; cap parallel
+      // fallback queries so Home loads faster when logged out.
+      final effectiveQueryLimit = serviceType == YouTubeServices.grayjay.name
+          ? math.min(queryLimit, 2)
+          : queryLimit;
+      final effectiveResultsPerQuery = serviceType == YouTubeServices.grayjay.name
+          ? math.max(resultsPerQuery, 10)
+          : resultsPerQuery;
+
       // Get recommended queries based on user history
       final queriesResult = await userPreferencesService.getRecommendedQueries(
         profileName: profileName,
-        limit: queryLimit,
+        limit: effectiveQueryLimit,
       );
 
       final queries = queriesResult.fold(
         (failure) {
           log('Failed to get recommended queries, using defaults');
           return DefaultTopic.defaultTopics
-              .take(queryLimit)
+              .take(effectiveQueryLimit)
               .map((t) => t.keyword)
               .toList();
         },
         (queries) => queries.isEmpty
             ? DefaultTopic.defaultTopics
-                .take(queryLimit)
+                .take(effectiveQueryLimit)
                 .map((t) => t.keyword)
                 .toList()
             : queries,
@@ -87,7 +96,7 @@ class HomeRecommendationImpl implements HomeRecommendationService {
 
       // OPTIMIZATION: Fetch ALL queries in parallel
       final searchResults = await Future.wait(
-        queries.map((query) => _searchForQuery(query, serviceType, resultsPerQuery)),
+        queries.map((query) => _searchForQuery(query, serviceType, effectiveResultsPerQuery)),
         eagerError: false,
       );
 
@@ -238,14 +247,16 @@ class HomeRecommendationImpl implements HomeRecommendationService {
         }
       }
 
-      // Use default trending topics
-      final topics = DefaultTopic.defaultTopics.take(5).toList();
+      // Use default trending topics (fewer on GrayJay due to single-threaded QuickJS mutex)
+      final topicCount = serviceType == YouTubeServices.grayjay.name ? 2 : 5;
+      final perTopic = serviceType == YouTubeServices.grayjay.name ? 10 : 4;
+      final topics = DefaultTopic.defaultTopics.take(topicCount).toList();
 
       log('[Recommendation] Fetching default feed with ${topics.length} topics in parallel');
 
       // OPTIMIZATION: Fetch ALL topics in parallel
       final searchResults = await Future.wait(
-        topics.map((topic) => _searchForQuery(topic.keyword, serviceType, 4)),
+        topics.map((topic) => _searchForQuery(topic.keyword, serviceType, perTopic)),
         eagerError: false,
       );
 

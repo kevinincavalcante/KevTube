@@ -52,7 +52,23 @@ jobs:
             } > android/key.properties
             echo "Release keystore restored."
           else
-            echo "No signing secrets configured; building debug + unsigned release APKs."
+            echo "No signing secrets configured; generating debug keystore so release APKs are installable."
+            mkdir -p android/app
+            keytool -genkeypair -v \
+              -keystore android/app/key.jks \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            {
+              printf 'storePassword=android\n'
+              printf 'keyPassword=android\n'
+              printf 'keyAlias=androiddebugkey\n'
+              printf 'storeFile=key.jks\n'
+            } > android/key.properties
           fi
 
       - name: Cache Gradle packages
