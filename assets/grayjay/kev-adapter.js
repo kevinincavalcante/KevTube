@@ -231,8 +231,20 @@
 
   global.__kevEnable = function (configJsonStr, settingsJsonStr) {
     const conf = typeof configJsonStr === 'string' ? JSON.parse(configJsonStr) : (configJsonStr || {});
-    const settings = settingsJsonStr ? (typeof settingsJsonStr === 'string' ? JSON.parse(settingsJsonStr) : settingsJsonStr) : {};
-    source.enable(conf, settings);
+    const userSettings = settingsJsonStr ? (typeof settingsJsonStr === 'string' ? JSON.parse(settingsJsonStr) : settingsJsonStr) : {};
+    const defaults = {};
+    if (Array.isArray(conf.settings)) {
+      for (const s of conf.settings) {
+        if (!s || !s.variable) continue;
+        if (s.type === 'Boolean') {
+          defaults[s.variable] = s.default === true || s.default === 'true';
+        } else if (s.default !== undefined) {
+          defaults[s.variable] = s.default;
+        }
+      }
+    }
+    const merged = Object.assign(defaults, userSettings);
+    source.enable(conf, merged);
     return JSON.stringify({ ok: true });
   };
 
@@ -266,25 +278,31 @@
     });
   };
 
+  function isPlayableHttpUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    // ExoPlayer ProgressiveMediaSource/MergingMediaSource cannot play raw SABR/UMP endpoints
+    if (/[?&]sabr=1(&|$)/.test(url)) return false;
+    return url.startsWith('http://') || url.startsWith('https://');
+  }
+
   global.__kevGetStreamInfo = async function (videoId, fast) {
     const url = videoId.startsWith('http') ? videoId : ('https://www.youtube.com/watch?v=' + videoId);
     const d = await source.getContentDetails(url);
     const desc = d.video || {};
-    const rawVideos = Array.isArray(desc.videoSources) ? desc.videoSources : [];
-    const rawAudios = Array.isArray(desc.audioSources) ? desc.audioSources : [];
+    const rawVideos = (Array.isArray(desc.videoSources) ? desc.videoSources : []).filter((v) => v && isPlayableHttpUrl(v.url));
+    const rawAudios = (Array.isArray(desc.audioSources) ? desc.audioSources : []).filter((a) => a && isPlayableHttpUrl(a.url));
     const isUnMuxed = Boolean(desc.isUnMuxed) || rawAudios.length > 0;
 
     const videoStreams = [];
     const videoOnlyStreams = [];
     for (const v of rawVideos) {
-      if (!v || !v.url) continue;
       if (!isUnMuxed || (typeof v.name === 'string' && v.name.startsWith('Thumbnail'))) {
         videoStreams.push(mapVideoStream(v, false));
       } else {
         videoOnlyStreams.push(mapVideoStream(v, true));
       }
     }
-    const audioStreams = rawAudios.filter((a) => a && a.url).map(mapAudioStream);
+    const audioStreams = rawAudios.map(mapAudioStream);
 
     const subtitles = (Array.isArray(d.subtitles) ? d.subtitles : []).map((sub) => ({
       url: sub.url || null,
