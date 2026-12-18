@@ -28,6 +28,7 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import io.flutter.plugin.common.BinaryMessenger
@@ -48,7 +49,6 @@ object NewPipeSharedExoPlayer {
         val trackSelector = DefaultTrackSelector(context).apply {
             setParameters(
                 buildUponParameters()
-                    .setTunnelingEnabled(true)
                     .setAllowVideoMixedMimeTypeAdaptiveness(true)
                     .setAllowAudioMixedMimeTypeAdaptiveness(true)
             )
@@ -58,12 +58,14 @@ object NewPipeSharedExoPlayer {
             .setTrackSelector(trackSelector)
             .setLoadControl(
                 DefaultLoadControl.Builder()
+                    .setAllocator(DefaultAllocator(true, 64 * 1024))
                     .setBufferDurationsMs(
-                        15_000,
+                        10_000,
                         60_000,
-                        1_000,
+                        500,
                         2_500
                     )
+                    .setTargetBufferBytes(-1)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             )
@@ -173,7 +175,7 @@ class NewPipeExoPlayerView(
         .setReadTimeoutMs(15_000)
     private val dataSourceFactory: DataSource.Factory = CacheDataSource.Factory()
         .setCache(NewPipeSharedExoPlayer.cache(context))
-        .setUpstreamDataSourceFactory(httpDataSourceFactory)
+        .setUpstreamDataSourceFactory(YouTubeChunkedHttpDataSource.Factory(httpDataSourceFactory))
         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     private val liveDataSourceFactory: DataSource.Factory = DefaultHttpDataSource.Factory()
         .setUserAgent(USER_AGENT)
