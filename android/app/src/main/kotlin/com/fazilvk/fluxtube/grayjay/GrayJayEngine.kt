@@ -8,6 +8,7 @@ import com.dokar.quickjs.binding.function
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import io.flutter.FlutterInjector
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -26,6 +27,7 @@ import java.io.File
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Embedded QuickJS runtime hosting FUTO's GrayJay YouTube plugin (`YoutubeScript.js`).
@@ -39,6 +41,8 @@ class GrayJayEngine(private val appContext: Context) {
     private val secureRandom = SecureRandom()
     private val initMutex = Mutex()
     private val evalMutex = Mutex()
+    private val pendingAsync = ConcurrentHashMap<Long, CompletableDeferred<String>>()
+    private val nextAsyncId = AtomicLong(1L)
 
     private val okHttp = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -150,6 +154,18 @@ class GrayJayEngine(private val appContext: Context) {
         qjs.asyncFunction<Unit>("__hostDelay") { args ->
             val ms = ((args.firstOrNull() as? Number)?.toLong() ?: 0L).coerceIn(0L, 60_000L)
             if (ms > 0L) delay(ms)
+        }
+
+        qjs.function<Unit>("__hostResolveAsync") { args ->
+            val id = (args.getOrNull(0) as? Number)?.toLong() ?: return@function
+            val payload = args.getOrNull(1)?.toString() ?: ""
+            pendingAsync.remove(id)?.complete(payload)
+        }
+
+        qjs.function<Unit>("__hostRejectAsync") { args ->
+            val id = (args.getOrNull(0) as? Number)?.toLong() ?: return@function
+            val errMsg = args.getOrNull(1)?.toString() ?: "Async JS error"
+            pendingAsync.remove(id)?.completeExceptionally(RuntimeException(errMsg))
         }
 
         qjs.function<String>("__hostHttp") { args ->
@@ -271,6 +287,43 @@ class GrayJayEngine(private val appContext: Context) {
         }
     }
 
+    private suspend fun runJsAsyncString(expr: String, name: String, timeoutMs: Long = 50_000L): String {
+        val qjs = ensureReady()
+        val reqId = nextAsyncId.getAndIncrement()
+        val deferred = CompletableDeferred<String>()
+        pendingAsync[reqId] = deferred
+        return evalMutex.withLock {
+            withContext(Dispatchers.IO) {
+                try {
+                    withTimeout(timeoutMs) {
+                        val wrapped = """
+                            (function() {
+                              try {
+                                Promise.resolve($expr).then(
+                                  function(val) {
+                                    __hostResolveAsync($reqId, typeof val === 'string' ? val : JSON.stringify(val));
+                                  },
+                                  function(err) {
+                                    __hostRejectAsync($reqId, (err && (err.stack || err.message)) || String(err));
+                                  }
+                                );
+                              } catch (err) {
+                                __hostRejectAsync($reqId, (err && (err.stack || err.message)) || String(err));
+                              }
+                            })();
+                        """.trimIndent()
+                        qjs.evaluate<Any?>(wrapped, name)
+                        deferred.await()
+                    }
+                } catch (e: Exception) {
+                    pendingAsync.remove(reqId)
+                    lastErrorMessage = e.message ?: e.toString()
+                    throw e
+                }
+            }
+        }
+    }
+
     suspend fun reEnable() {
         streamCache.clear()
         val existing = quickJs
@@ -288,7 +341,7 @@ class GrayJayEngine(private val appContext: Context) {
         if (cached != null && now - cached.timestampMs <= streamCacheTtlMs) {
             return cached.json
         }
-        val json = runJsString(
+        val json = runJsAsyncString(
             "__kevGetStreamInfo(${gson.toJson(videoId)}, ${if (fast) "true" else "false"})",
             "getStreamInfo",
             timeoutMs = 50_000L,
