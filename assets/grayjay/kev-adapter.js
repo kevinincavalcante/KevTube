@@ -23,9 +23,21 @@
   }
 
   function extractVideoId(url) {
-    if (!url) return null;
+    if (!url || typeof url !== 'string') return null;
     const m = /[?&]v=([^&#]+)/.exec(url) || /\/shorts\/([^/?#]+)/.exec(url) || /youtu\.be\/([^/?#]+)/.exec(url);
-    return m ? m[1] : null;
+    const id = m ? m[1] : null;
+    if (!id || id === 'undefined' || id === 'null') return null;
+    return id;
+  }
+
+  function extractVideoIdFromThumbnails(thumbs) {
+    const sources = thumbs && Array.isArray(thumbs.sources) ? thumbs.sources : (Array.isArray(thumbs) ? thumbs : []);
+    for (const t of sources) {
+      if (!t || typeof t.url !== 'string') continue;
+      const m = /\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})(?:\/|$)/.exec(t.url);
+      if (m) return m[1];
+    }
+    return null;
   }
 
   function extractChannelId(url) {
@@ -179,7 +191,9 @@
       };
     }
 
-    const rawVidId = (item.id && item.id.id) || extractVideoId(item.url);
+    const rawVidId = (item.id && (item.id.id || item.id.value))
+      || extractVideoId(item.url)
+      || extractVideoIdFromThumbnails(item.thumbnails);
     const vidId = rawVidId ? String(rawVidId).trim() : '';
     if (!vidId || vidId === 'undefined' || vidId === 'null' || vidId.length < 6) {
       return null;
