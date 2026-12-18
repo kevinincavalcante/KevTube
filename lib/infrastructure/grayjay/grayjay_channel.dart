@@ -60,6 +60,15 @@ class GrayJayChannel {
         .toList();
   }
 
+  static Future<NewPipeChannelResp> getShorts({String? nextPage}) async {
+    final raw = await _channel.invokeMethod<String>(
+      'getShorts',
+      {if (nextPage != null) 'nextPage': nextPage},
+    );
+    if (raw == null) throw Exception('Null response from GrayJay getShorts');
+    return _decodeJson(raw, NewPipeChannelResp.fromJson);
+  }
+
   static Future<List<String>> getUserSubscriptions() async {
     final raw = await _channel.invokeMethod<String>('getUserSubscriptions');
     if (raw == null) return [];

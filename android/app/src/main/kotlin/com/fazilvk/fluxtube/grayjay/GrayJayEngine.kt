@@ -413,6 +413,11 @@ class GrayJayEngine(private val appContext: Context) {
         return runJsString("__kevGetHomeFeed()", "getHomeFeed")
     }
 
+    suspend fun getShorts(nextPage: String?): String {
+        val nextArg = nextPage?.let { gson.toJson(it) } ?: "null"
+        return runJsString("__kevGetShorts($nextArg)", "getShorts")
+    }
+
     suspend fun getUserSubscriptions(): String {
         return runJsString("__kevGetUserSubscriptions()", "getUserSubscriptions")
     }

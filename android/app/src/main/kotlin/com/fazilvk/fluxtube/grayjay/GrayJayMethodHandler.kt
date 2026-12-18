@@ -90,6 +90,10 @@ class GrayJayMethodHandler(private val activity: Activity) : MethodChannel.Metho
                 launchString(result) { engine.getCommentReplies(repliesPage) }
             }
             "getHomeFeed" -> launchString(result) { engine.getHomeFeed() }
+            "getShorts" -> {
+                val nextPage = call.argument<String>("nextPage")
+                launchString(result) { engine.getShorts(nextPage) }
+            }
             "getUserSubscriptions" -> launchString(result) { engine.getUserSubscriptions() }
             "getLastError" -> result.success(engine.getLastError())
             else -> result.notImplemented()

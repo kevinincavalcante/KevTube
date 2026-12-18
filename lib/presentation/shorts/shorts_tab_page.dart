@@ -6,6 +6,7 @@ import 'package:fluxtube/domain/channel/models/newpipe/newpipe_channel_resp.dart
 import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_related.dart';
 import 'package:fluxtube/generated/l10n.dart';
+import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/newpipe/newpipe_channel.dart';
 import 'package:fluxtube/presentation/main_navigation/main_navigation.dart';
 import 'package:fluxtube/presentation/shorts/screen_shorts.dart';
@@ -63,6 +64,13 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
       return;
     }
 
+    // When GrayJay is the active engine, use YouTube's real Shorts feed
+    // (automatically personalized via Google login when authenticated).
+    if (settingsState.ytService == YouTubeServices.grayjay.name) {
+      await _loadFromGrayJay();
+      return;
+    }
+
     final channels = context.read<SubscribeBloc>().state.subscribedChannels;
     if (channels.isEmpty) {
       setState(() => _channelAggregationDone = true);
@@ -86,6 +94,29 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
       _loading = false;
       _channelAggregationDone = true;
     });
+  }
+
+  Future<void> _loadFromGrayJay({bool showSpinner = true}) async {
+    if (showSpinner) setState(() => _loading = true);
+    try {
+      final resp = await GrayJayChannel.getShorts();
+      final items = (resp.videos ?? const <NewPipeRelatedStream>[])
+          .map(_toShortItem)
+          .where((s) => s.id.isNotEmpty)
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _channelShorts = items;
+        _loading = false;
+        _channelAggregationDone = true;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _channelAggregationDone = true;
+      });
+    }
   }
 
   Future<List<ShortItem>> _fetchChannelShorts(Subscribe channel) async {
@@ -121,6 +152,11 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
     final settingsState = context.read<SettingsBloc>().state;
     if (!isOnDeviceYouTubeService(settingsState.ytService)) return;
 
+    if (settingsState.ytService == YouTubeServices.grayjay.name) {
+      await _loadFromGrayJay(showSpinner: false);
+      return;
+    }
+
     final channels = context.read<SubscribeBloc>().state.subscribedChannels;
     if (channels.isEmpty) return;
 
@@ -135,10 +171,8 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
   }
 
   ShortItem _toShortItem(NewPipeRelatedStream stream) {
-    // Stream URLs here come back as normal `watch?v=ID` URLs (confirmed via
-    // a real device log — a `/`-based split grabbed "watch" instead of the
-    // ID), same as the proven pattern in newpipe_channel_tab_content.dart.
-    final videoId = stream.url?.split('=').last ?? '';
+    final rawUrl = stream.url ?? '';
+    final videoId = _extractVideoId(rawUrl);
     return ShortItem(
       id: videoId,
       title: stream.name,
@@ -150,6 +184,16 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
       duration: stream.duration,
       uploaderVerified: stream.uploaderVerified,
     );
+  }
+
+  String _extractVideoId(String url) {
+    final watchMatch = RegExp(r'[?&]v=([^&#]+)').firstMatch(url);
+    if (watchMatch != null) return watchMatch.group(1) ?? '';
+    final shortMatch = RegExp(r'/shorts/([^/?#]+)').firstMatch(url);
+    if (shortMatch != null) return shortMatch.group(1) ?? '';
+    final youtuBeMatch = RegExp(r'youtu\.be/([^/?#]+)').firstMatch(url);
+    if (youtuBeMatch != null) return youtuBeMatch.group(1) ?? '';
+    return url.split('=').last;
   }
 
   @override

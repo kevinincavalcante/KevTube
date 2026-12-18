@@ -480,6 +480,25 @@
     });
   };
 
+  global.__kevGetShorts = function (nextPageToken) {
+    let pager;
+    if (nextPageToken && pagers.has(nextPageToken)) {
+      const prev = pagers.get(nextPageToken);
+      pagers.delete(nextPageToken);
+      pager = prev.nextPage();
+    } else if (typeof source.getShorts === 'function') {
+      pager = source.getShorts();
+    } else {
+      return JSON.stringify({ videos: [], nextPage: null });
+    }
+    const items = (pager && pager.results ? pager.results : []).map(mapItem).filter(Boolean);
+    const nextToken = storePager(pager);
+    return JSON.stringify({
+      videos: items,
+      nextPage: nextToken,
+    });
+  };
+
   global.__kevGetUserSubscriptions = function () {
     if (typeof source.getUserSubscriptions !== 'function') return JSON.stringify([]);
     const subs = source.getUserSubscriptions() || [];
