@@ -48,6 +48,7 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
   bool _channelAggregationDone = false;
   bool _loadingMore = false;
   String? _grayJayNextPage;
+  String? _grayJayError;
   List<ShortItem> _channelShorts = [];
 
   @override
@@ -99,20 +100,35 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
   }
 
   Future<void> _loadFromGrayJay({bool showSpinner = true}) async {
-    if (showSpinner) setState(() => _loading = true);
+    if (showSpinner) {
+      setState(() {
+        _loading = true;
+        _grayJayError = null;
+      });
+    }
+    final sw = Stopwatch()..start();
     try {
       final resp = await GrayJayChannel.getShorts();
+      sw.stop();
       final items = _filterValidShorts(resp.videos);
+      debugPrint(
+        '[KevTube] GrayJay getShorts() OK (${sw.elapsedMilliseconds}ms, '
+        'items=${items.length}, hasMore=${resp.nextPage != null})',
+      );
       if (!mounted) return;
       setState(() {
         _channelShorts = items;
         _grayJayNextPage = resp.nextPage;
+        _grayJayError = null;
         _loading = false;
         _channelAggregationDone = true;
       });
-    } catch (_) {
+    } catch (e) {
+      sw.stop();
+      debugPrint('[KevTube] GrayJay getShorts() failed (${sw.elapsedMilliseconds}ms): $e');
       if (!mounted) return;
       setState(() {
+        _grayJayError = e.toString();
         _loading = false;
         _channelAggregationDone = true;
       });
@@ -265,6 +281,36 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
     }
 
     if (_channelShorts.isEmpty) {
+      final isGrayJay = context.read<SettingsBloc>().state.ytService ==
+          YouTubeServices.grayjay.name;
+      if (isGrayJay) {
+        return ColoredBox(
+          color: Colors.black,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _grayJayError != null
+                        ? 'Falha ao carregar Shorts (GrayJay):\n$_grayJayError'
+                        : 'Nenhum Short retornado pelo GrayJay.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    onPressed: () => _loadFromGrayJay(),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Tentar novamente'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
       return ColoredBox(
         color: Colors.black,
         child: Center(
