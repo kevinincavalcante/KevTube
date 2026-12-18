@@ -1,0 +1,161 @@
+package com.fazilvk.fluxtube.grayjay
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import com.google.gson.Gson
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * Handles MethodChannel calls from Flutter for the embedded GrayJay YouTube plugin engine,
+ * including optional YouTube WebView login and personalized feed extraction.
+ */
+class GrayJayMethodHandler(private val activity: Activity) : MethodChannel.MethodCallHandler {
+
+    private val engine = GrayJayEngine(activity.applicationContext)
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val gson = Gson()
+
+    @Volatile
+    private var pendingLoginResult: MethodChannel.Result? = null
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "isAvailable" -> result.success(true)
+            "getAuthStatus" -> result.success(
+                gson.toJson(
+                    mapOf(
+                        "isLoggedIn" to engine.authStore.isLoggedIn(),
+                    )
+                )
+            )
+            "startLogin" -> handleStartLogin(result)
+            "logout" -> handleLogout(result)
+            "reEnable" -> launchString(result) {
+                engine.reEnable()
+                """{"ok":true}"""
+            }
+            "getStreamInfo" -> {
+                val id = call.argument<String>("id") ?: return missingArg(result, "Video ID is required")
+                launchString(result) { engine.getStreamInfo(id, fast = false) }
+            }
+            "getStreamInfoFast" -> {
+                val id = call.argument<String>("id") ?: return missingArg(result, "Video ID is required")
+                launchString(result) { engine.getStreamInfo(id, fast = true) }
+            }
+            "search" -> {
+                val query = call.argument<String>("query") ?: return missingArg(result, "Query is required")
+                val filter = call.argument<String>("filter") ?: "all"
+                val nextPage = call.argument<String>("nextPage")
+                launchString(result) { engine.search(query, filter, nextPage) }
+            }
+            "getSearchSuggestions" -> {
+                val query = call.argument<String>("query") ?: return missingArg(result, "Query is required")
+                launchString(result) { engine.getSearchSuggestions(query) }
+            }
+            "getChannel" -> {
+                val id = call.argument<String>("id") ?: return missingArg(result, "Channel ID is required")
+                launchString(result) { engine.getChannel(id) }
+            }
+            "getChannelTab" -> {
+                val url = call.argument<String>("url") ?: return missingArg(result, "Tab URL is required")
+                val tabId = call.argument<String>("id")
+                val nextPage = call.argument<String>("nextPage")
+                launchString(result) { engine.getChannelTab(url, tabId, nextPage) }
+            }
+            "getComments" -> {
+                val id = call.argument<String>("id") ?: return missingArg(result, "Video ID is required")
+                launchString(result) { engine.getComments(id, null) }
+            }
+            "getMoreComments" -> {
+                val id = call.argument<String>("id") ?: return missingArg(result, "Video ID is required")
+                val nextPage = call.argument<String>("nextPage") ?: return missingArg(result, "nextPage is required")
+                launchString(result) { engine.getComments(id, nextPage) }
+            }
+            "getCommentReplies" -> {
+                val repliesPage = call.argument<String>("repliesPage") ?: return missingArg(result, "repliesPage is required")
+                launchString(result) { engine.getCommentReplies(repliesPage) }
+            }
+            "getHomeFeed" -> launchString(result) { engine.getHomeFeed() }
+            "getUserSubscriptions" -> launchString(result) { engine.getUserSubscriptions() }
+            "getLastError" -> result.success(engine.getLastError())
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun handleStartLogin(result: MethodChannel.Result) {
+        if (pendingLoginResult != null) {
+            result.error("LOGIN_IN_PROGRESS", "A login flow is already open", null)
+            return
+        }
+        pendingLoginResult = result
+        mainHandler.post {
+            try {
+                val intent = Intent(activity, GrayJayLoginActivity::class.java)
+                @Suppress("DEPRECATION")
+                activity.startActivityForResult(intent, REQUEST_CODE_LOGIN)
+            } catch (e: Exception) {
+                pendingLoginResult = null
+                result.error("LOGIN_ERROR", e.message ?: "Failed to open login screen", null)
+            }
+        }
+    }
+
+    fun onActivityResult(requestCode: Int, resultCode: Int): Boolean {
+        if (requestCode != REQUEST_CODE_LOGIN) return false
+        val pending = pendingLoginResult ?: return true
+        pendingLoginResult = null
+
+        if (resultCode == Activity.RESULT_OK && engine.authStore.isLoggedIn()) {
+            scope.launch {
+                runCatching { engine.reEnable() }
+                mainHandler.post { pending.success(true) }
+            }
+        } else {
+            pending.success(false)
+        }
+        return true
+    }
+
+    private fun handleLogout(result: MethodChannel.Result) {
+        scope.launch {
+            engine.authStore.clearLoginSession()
+            runCatching { engine.reEnable() }
+            mainHandler.post { result.success(true) }
+        }
+    }
+
+    private fun launchString(result: MethodChannel.Result, block: suspend () -> String) {
+        scope.launch {
+            try {
+                val payload = block()
+                mainHandler.post { result.success(payload) }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    result.error("GRAYJAY_ERROR", e.message ?: "GrayJay execution failed", null)
+                }
+            }
+        }
+    }
+
+    private fun missingArg(result: MethodChannel.Result, message: String) {
+        result.error("INVALID_ARGUMENT", message, null)
+    }
+
+    fun dispose() {
+        scope.cancel()
+        engine.dispose()
+    }
+
+    companion object {
+        const val REQUEST_CODE_LOGIN = 4812
+    }
+}

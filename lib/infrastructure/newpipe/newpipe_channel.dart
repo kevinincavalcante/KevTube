@@ -1,0 +1,477 @@
+import 'dart:convert';
+import 'dart:developer' as dev;
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:flutter/services.dart';
+import 'package:fluxtube/domain/channel/models/newpipe/newpipe_channel_resp.dart';
+import 'package:fluxtube/domain/search/models/newpipe/newpipe_search_resp.dart';
+import 'package:fluxtube/domain/trending/models/newpipe/newpipe_trending_resp.dart';
+import 'package:fluxtube/domain/watch/models/newpipe/newpipe_comments_resp.dart';
+import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
+import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
+
+/// Platform channel for communicating with NewPipe Extractor on Android,
+/// with primary GrayJay QuickJS routing and automatic NewPipe fallback when
+/// [useGrayJayPrimary] is enabled.
+class NewPipeChannel {
+  static const _channel = MethodChannel('com.fazilvk.fluxtube/newpipe');
+
+  /// When true on Android, extraction routes through FUTO's GrayJay plugin
+  /// first and falls back automatically to NewPipe Extractor on error.
+  static bool useGrayJayPrimary = true;
+
+  static bool _isGrayJayToken(String? token) =>
+      token != null && token.startsWith('gj_page_');
+
+  static Future<T> _withGrayJayFallback<T>(
+    String opName,
+    Future<T> Function() grayJayCall,
+    Future<T> Function() newPipeCall,
+  ) async {
+    if (!useGrayJayPrimary || !Platform.isAndroid) {
+      return newPipeCall();
+    }
+    try {
+      return await grayJayCall();
+    } catch (e) {
+      dev.log('[KevTube] GrayJay $opName failed, falling back to NewPipe: $e');
+      return newPipeCall();
+    }
+  }
+
+  // Cache for stream URLs with TTL (5 minutes)
+  static final Map<String, _CachedStreamInfo> _streamCache = {};
+  static const _cacheTtl = Duration(minutes: 5);
+
+  /// Check if NewPipe Extractor is available on this platform.
+  /// Returns true on Android, false on iOS/other platforms.
+  static Future<bool> get isAvailable async {
+    if (!Platform.isAndroid) {
+      return false;
+    }
+    try {
+      final result = await _channel.invokeMethod<bool>('isAvailable');
+      return result ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Get video stream info including metadata and stream URLs
+  static Future<NewPipeWatchResp> getStreamInfo(String videoId) async {
+    return _withGrayJayFallback(
+      'getStreamInfo($videoId)',
+      () async {
+        final resp = await GrayJayChannel.getStreamInfo(videoId);
+        if ((resp.videoStreams?.isEmpty ?? true) &&
+            (resp.videoOnlyStreams?.isEmpty ?? true) &&
+            (resp.hlsUrl == null || resp.hlsUrl!.isEmpty) &&
+            (resp.dashMpdUrl == null || resp.dashMpdUrl!.isEmpty)) {
+          throw Exception('GrayJay returned no playable streams');
+        }
+        _streamCache[videoId] = _CachedStreamInfo(resp, DateTime.now());
+        return resp;
+      },
+      () => _getNewPipeStreamInfo(videoId),
+    );
+  }
+
+  static Future<NewPipeWatchResp> _getNewPipeStreamInfo(String videoId) async {
+    try {
+      final result = await _channel.invokeMethod<String>(
+        'getStreamInfo',
+        {'id': videoId},
+      );
+      if (result == null) {
+        throw PlatformException(
+          code: 'NULL_RESULT',
+          message: 'No data returned from NewPipe Extractor',
+        );
+      }
+      final resp = await _decodeJson(result, NewPipeWatchResp.fromJson);
+      // Cache the result
+      _streamCache[videoId] = _CachedStreamInfo(resp, DateTime.now());
+      return resp;
+    } on PlatformException catch (e) {
+      throw Exception('Failed to get stream info: ${e.message}');
+    }
+  }
+
+  /// Get video stream info fast (essential data only - no related videos).
+  /// Use this for faster initial playback. Fetches related videos separately.
+  /// Falls back to regular getStreamInfo if fast method is not available.
+  static Future<NewPipeWatchResp> getStreamInfoFast(String videoId) async {
+    // Check cache first
+    final cached = _streamCache[videoId];
+    if (cached != null && !cached.isExpired(_cacheTtl)) {
+      return cached.data;
+    }
+
+    return _withGrayJayFallback(
+      'getStreamInfoFast($videoId)',
+      () async {
+        final resp = await GrayJayChannel.getStreamInfoFast(videoId);
+        if ((resp.videoStreams?.isEmpty ?? true) &&
+            (resp.videoOnlyStreams?.isEmpty ?? true) &&
+            (resp.hlsUrl == null || resp.hlsUrl!.isEmpty) &&
+            (resp.dashMpdUrl == null || resp.dashMpdUrl!.isEmpty)) {
+          throw Exception('GrayJay returned no playable streams');
+        }
+        _streamCache[videoId] = _CachedStreamInfo(resp, DateTime.now());
+        return resp;
+      },
+      () => _getNewPipeStreamInfoFast(videoId),
+    );
+  }
+
+  static Future<NewPipeWatchResp> _getNewPipeStreamInfoFast(String videoId) async {
+    try {
+      final result = await _channel.invokeMethod<String>(
+        'getStreamInfoFast',
+        {'id': videoId},
+      );
+      if (result == null) {
+        throw PlatformException(
+          code: 'NULL_RESULT',
+          message: 'No data returned from NewPipe Extractor',
+        );
+      }
+      final resp = await _decodeJson(result, NewPipeWatchResp.fromJson);
+      // Cache the result
+      _streamCache[videoId] = _CachedStreamInfo(resp, DateTime.now());
+      return resp;
+    } on MissingPluginException {
+      // Fall back to regular getStreamInfo if fast method is not available
+      // This can happen if native code hasn't been rebuilt
+      return _getNewPipeStreamInfo(videoId);
+    } on PlatformException catch (e) {
+      throw Exception('Failed to get stream info: ${e.message}');
+    }
+  }
+
+  /// Get cached stream info if available and not expired
+  static NewPipeWatchResp? getCachedStreamInfo(String videoId) {
+    final cached = _streamCache[videoId];
+    if (cached != null && !cached.isExpired(_cacheTtl)) {
+      return cached.data;
+    }
+    return null;
+  }
+
+  /// Pre-fetch stream info for a video (e.g., from thumbnails)
+  static Future<void> prefetchStreamInfo(String videoId) async {
+    // Check if already cached
+    final cached = _streamCache[videoId];
+    if (cached != null && !cached.isExpired(_cacheTtl)) {
+      return;
+    }
+
+    try {
+      await getStreamInfoFast(videoId);
+    } catch (_) {
+      // Silently fail for prefetch - it's just an optimization
+    }
+  }
+
+  /// Clear expired cache entries
+  static void clearExpiredCache() {
+    _streamCache.removeWhere((_, cached) => cached.isExpired(_cacheTtl));
+  }
+
+  /// Clear all cache
+  static void clearCache() {
+    _streamCache.clear();
+  }
+
+  /// Get trending videos for a specific region.
+  ///
+  /// [kioskId], when given, picks a specific YouTube kiosk category instead
+  /// of the extractor's default one — see [HomeCategory] for the exact ids.
+  static Future<List<NewPipeTrendingResp>> getTrending(
+    String region, {
+    String? kioskId,
+  }) async {
+    try {
+      final result = await _channel.invokeMethod<String>(
+        'getTrending',
+        {
+          'region': region,
+          if (kioskId != null) 'kioskId': kioskId,
+        },
+      );
+      if (result == null) {
+        throw PlatformException(
+          code: 'NULL_RESULT',
+          message: 'No data returned from NewPipe Extractor',
+        );
+      }
+      final json = jsonDecode(result) as Map<String, dynamic>;
+      final videos = json['videos'] as List<dynamic>?;
+      if (videos == null) return [];
+      return videos
+          .map((v) => NewPipeTrendingResp.fromJson(v as Map<String, dynamic>))
+          .toList();
+    } on PlatformException catch (e) {
+      throw Exception('Failed to get trending: ${e.message}');
+    }
+  }
+
+  /// Search for videos, channels, or playlists
+  static Future<NewPipeSearchResp> search({
+    required String query,
+    required String filter,
+    String? nextPage,
+  }) async {
+    if (nextPage != null && !_isGrayJayToken(nextPage)) {
+      return _newPipeSearch(query: query, filter: filter, nextPage: nextPage);
+    }
+    return _withGrayJayFallback(
+      'search($query)',
+      () => GrayJayChannel.search(query: query, filter: filter, nextPage: nextPage),
+      () => _newPipeSearch(query: query, filter: filter, nextPage: nextPage),
+    );
+  }
+
+  static Future<NewPipeSearchResp> _newPipeSearch({
+    required String query,
+    required String filter,
+    String? nextPage,
+  }) async {
+    try {
+      final result = await _channel.invokeMethod<String>(
+        'search',
+        {
+          'query': query,
+          'filter': filter,
+          if (nextPage != null) 'nextPage': nextPage,
+        },
+      );
+      if (result == null) {
+        throw PlatformException(
+          code: 'NULL_RESULT',
+          message: 'No data returned from NewPipe Extractor',
+        );
+      }
+      return await _decodeJson(result, NewPipeSearchResp.fromJson);
+    } on PlatformException catch (e) {
+      throw Exception('Failed to search: ${e.message}');
+    }
+  }
+
+  /// Get search suggestions for autocomplete
+  static Future<List<String>> getSearchSuggestions(String query) async {
+    return _withGrayJayFallback(
+      'getSearchSuggestions',
+      () => GrayJayChannel.getSearchSuggestions(query),
+      () async {
+        try {
+          final result = await _channel.invokeMethod<String>(
+            'getSearchSuggestions',
+            {'query': query},
+          );
+          if (result == null) return [];
+          final json = jsonDecode(result) as List<dynamic>;
+          return json.map((s) => s.toString()).toList();
+        } on PlatformException catch (e) {
+          throw Exception('Failed to get suggestions: ${e.message}');
+        }
+      },
+    );
+  }
+
+  /// Get channel info and videos
+  static Future<NewPipeChannelResp> getChannel(String channelId) async {
+    return _withGrayJayFallback(
+      'getChannel($channelId)',
+      () => GrayJayChannel.getChannel(channelId),
+      () async {
+        try {
+          final result = await _channel.invokeMethod<String>(
+            'getChannel',
+            {'id': channelId},
+          );
+          if (result == null) {
+            throw PlatformException(
+              code: 'NULL_RESULT',
+              message: 'No data returned from NewPipe Extractor',
+            );
+          }
+          return await _decodeJson(result, NewPipeChannelResp.fromJson);
+        } on PlatformException catch (e) {
+          throw Exception('Failed to get channel: ${e.message}');
+        }
+      },
+    );
+  }
+
+  /// Get comments for a video
+  static Future<NewPipeCommentsResp> getComments(String videoId) async {
+    return _withGrayJayFallback(
+      'getComments($videoId)',
+      () => GrayJayChannel.getComments(videoId),
+      () async {
+        try {
+          final result = await _channel.invokeMethod<String>(
+            'getComments',
+            {'id': videoId},
+          );
+          if (result == null) {
+            throw PlatformException(
+              code: 'NULL_RESULT',
+              message: 'No data returned from NewPipe Extractor',
+            );
+          }
+          return await _decodeJson(result, NewPipeCommentsResp.fromJson);
+        } on PlatformException catch (e) {
+          throw Exception('Failed to get comments: ${e.message}');
+        }
+      },
+    );
+  }
+
+  /// Get more comments (pagination)
+  static Future<NewPipeCommentsResp> getMoreComments({
+    required String videoId,
+    required String nextPage,
+  }) async {
+    if (_isGrayJayToken(nextPage)) {
+      return GrayJayChannel.getMoreComments(videoId: videoId, nextPage: nextPage);
+    }
+    try {
+      final result = await _channel.invokeMethod<String>(
+        'getMoreComments',
+        {
+          'id': videoId,
+          'nextPage': nextPage,
+        },
+      );
+      if (result == null) {
+        throw PlatformException(
+          code: 'NULL_RESULT',
+          message: 'No data returned from NewPipe Extractor',
+        );
+      }
+      return await _decodeJson(result, NewPipeCommentsResp.fromJson);
+    } on PlatformException catch (e) {
+      throw Exception('Failed to get more comments: ${e.message}');
+    }
+  }
+
+  /// Get comment replies
+  static Future<NewPipeCommentsResp> getCommentReplies({
+    required String videoId,
+    required String repliesPage,
+  }) async {
+    if (_isGrayJayToken(repliesPage)) {
+      return GrayJayChannel.getCommentReplies(repliesPage: repliesPage);
+    }
+    try {
+      final result = await _channel.invokeMethod<String>(
+        'getCommentReplies',
+        {
+          'id': videoId,
+          'repliesPage': repliesPage,
+        },
+      );
+      if (result == null) {
+        throw PlatformException(
+          code: 'NULL_RESULT',
+          message: 'No data returned from NewPipe Extractor',
+        );
+      }
+      return await _decodeJson(result, NewPipeCommentsResp.fromJson);
+    } on PlatformException catch (e) {
+      throw Exception('Failed to get comment replies: ${e.message}');
+    }
+  }
+
+  /// Get channel tab content (shorts, playlists, etc.) by tab URL
+  static Future<NewPipeChannelResp> getChannelTab(
+    String tabUrl, {
+    String? tabId,
+    List<String>? contentFilters,
+  }) async {
+    return _withGrayJayFallback(
+      'getChannelTab($tabId)',
+      () => GrayJayChannel.getChannelTab(tabUrl, tabId: tabId),
+      () async {
+        try {
+          final result = await _channel.invokeMethod<String>(
+            'getChannelTab',
+            {
+              'url': tabUrl,
+              if (tabId != null) 'id': tabId,
+              if (contentFilters != null) 'contentFilters': contentFilters,
+            },
+          );
+          if (result == null) {
+            throw PlatformException(
+              code: 'NULL_RESULT',
+              message: 'No data returned from NewPipe Extractor',
+            );
+          }
+          return await _decodeJson(result, NewPipeChannelResp.fromJson);
+        } on PlatformException catch (e) {
+          throw Exception('Failed to get channel tab: ${e.message}');
+        }
+      },
+    );
+  }
+
+  /// Get more channel tab content (pagination)
+  static Future<NewPipeChannelResp> getChannelTabWithPagination(
+    String tabUrl, {
+    required String nextPage,
+    String? tabId,
+    List<String>? contentFilters,
+  }) async {
+    if (_isGrayJayToken(nextPage)) {
+      return GrayJayChannel.getChannelTab(tabUrl, tabId: tabId, nextPage: nextPage);
+    }
+    try {
+      final result = await _channel.invokeMethod<String>(
+        'getChannelTab',
+        {
+          'url': tabUrl,
+          if (tabId != null) 'id': tabId,
+          if (contentFilters != null) 'contentFilters': contentFilters,
+          'nextPage': nextPage,
+        },
+      );
+      if (result == null) {
+        throw PlatformException(
+          code: 'NULL_RESULT',
+          message: 'No data returned from NewPipe Extractor',
+        );
+      }
+      return await _decodeJson(result, NewPipeChannelResp.fromJson);
+    } on PlatformException catch (e) {
+      throw Exception('Failed to get more channel tab content: ${e.message}');
+    }
+  }
+}
+
+/// Cache entry for stream info with timestamp
+class _CachedStreamInfo {
+  final NewPipeWatchResp data;
+  final DateTime timestamp;
+
+  _CachedStreamInfo(this.data, this.timestamp);
+
+  bool isExpired(Duration ttl) {
+    return DateTime.now().difference(timestamp) > ttl;
+  }
+}
+
+/// Stream/channel/comment payloads can run to hundreds of KB; decoding them on
+/// the UI isolate shows up as dropped frames when a screen opens.
+Future<T> _decodeJson<T>(
+    String raw, T Function(Map<String, dynamic>) fromJson) {
+  if (raw.length < 32 * 1024) {
+    return Future.value(fromJson(jsonDecode(raw) as Map<String, dynamic>));
+  }
+  return Isolate.run(() => fromJson(jsonDecode(raw) as Map<String, dynamic>));
+}

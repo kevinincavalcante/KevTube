@@ -1,0 +1,374 @@
+package com.fazilvk.fluxtube.grayjay
+
+import android.content.Context
+import android.util.Log
+import com.dokar.quickjs.QuickJs
+import com.dokar.quickjs.binding.asyncFunction
+import com.dokar.quickjs.binding.function
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import io.flutter.FlutterInjector
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import okhttp3.Headers
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/**
+ * Embedded QuickJS runtime hosting FUTO's GrayJay YouTube plugin (`YoutubeScript.js`).
+ * Produces JSON payloads directly compatible with FluxTube's NewPipe*Resp models.
+ */
+class GrayJayEngine(private val appContext: Context) {
+
+    val authStore = GrayJayAuthStore(appContext)
+
+    private val gson = Gson()
+    private val secureRandom = SecureRandom()
+    private val initMutex = Mutex()
+    private val evalMutex = Mutex()
+
+    private val okHttp = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    private val streamCache = ConcurrentHashMap<String, CachedPayload>()
+    private val streamCacheTtlMs = 5 * 60 * 1000L
+
+    @Volatile
+    private var quickJs: QuickJs? = null
+
+    @Volatile
+    private var lastErrorMessage: String? = null
+
+    private fun readAsset(assetPath: String): String {
+        val loader = FlutterInjector.instance().flutterLoader()
+        val key = loader.getLookupKeyForAsset(assetPath)
+        return appContext.assets.open(key).bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }
+
+    private suspend fun ensureReady(): QuickJs {
+        quickJs?.let { if (!it.isClosed) return it }
+
+        return initMutex.withLock {
+            quickJs?.let { if (!it.isClosed) return@withLock it }
+
+            withContext(Dispatchers.IO) {
+                val bootstrap = readAsset("assets/grayjay/qjs-bootstrap.js")
+                val bridge = readAsset("assets/grayjay/host-bridge.js")
+                val pluginSrc = readAsset("assets/grayjay/YoutubeScript.js")
+                val adapter = readAsset("assets/grayjay/kev-adapter.js")
+                val configJson = readAsset("assets/grayjay/YoutubeConfig.json")
+
+                val qjs = QuickJs.create(Dispatchers.IO).apply {
+                    maxStackSize = 4L * 1024L * 1024L
+                    evaluationTimeoutMillis = 60_000L
+                }
+
+                bindHostFunctions(qjs)
+
+                qjs.evaluate<Any?>(bootstrap, "qjs-bootstrap.js")
+                qjs.evaluate<Any?>(bridge, "host-bridge.js")
+
+                val cacheFile = File(appContext.filesDir, "grayjay_youtube_${pluginSrc.length}.qjs")
+                val evaluatedFromCache = if (cacheFile.exists()) {
+                    try {
+                        qjs.evaluate<Any?>(cacheFile.readBytes())
+                        true
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Cached bytecode invalid, recompiling: ${e.message}")
+                        cacheFile.delete()
+                        false
+                    }
+                } else {
+                    false
+                }
+
+                if (!evaluatedFromCache) {
+                    try {
+                        val bytecode = qjs.compile(pluginSrc, "YoutubeScript.js")
+                        runCatching { cacheFile.writeBytes(bytecode) }
+                        qjs.evaluate<Any?>(bytecode)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Bytecode compile failed, evaluating source: ${e.message}")
+                        qjs.evaluate<Any?>(pluginSrc, "YoutubeScript.js")
+                    }
+                }
+
+                qjs.evaluate<Any?>(adapter, "kev-adapter.js")
+                val enableExpr = "__kevEnable(${gson.toJson(configJson)}, \"{}\");"
+                qjs.evaluate<String>(enableExpr, "enable")
+
+                quickJs = qjs
+                qjs
+            }
+        }
+    }
+
+    private fun bindHostFunctions(qjs: QuickJs) {
+        qjs.function<Unit>("__hostLog") { args ->
+            val msg = args.firstOrNull()?.toString() ?: ""
+            Log.d(TAG, msg)
+        }
+
+        qjs.function<Unit>("__hostSleep") { args ->
+            val ms = ((args.firstOrNull() as? Number)?.toLong() ?: 0L).coerceIn(0L, 10_000L)
+            if (ms > 0L) Thread.sleep(ms)
+        }
+
+        qjs.function<String>("__hostRandomBytes") { args ->
+            val len = ((args.firstOrNull() as? Number)?.toInt() ?: 0).coerceIn(0, 65536)
+            val bytes = ByteArray(len)
+            secureRandom.nextBytes(bytes)
+            gson.toJson(bytes.map { it.toInt() and 0xFF })
+        }
+
+        qjs.function<Boolean>("__hostIsLoggedIn") { _ ->
+            authStore.isLoggedIn()
+        }
+
+        qjs.function<Boolean>("__hostRenewAuth") { _ ->
+            authStore.isLoggedIn()
+        }
+
+        qjs.asyncFunction<Unit>("__hostDelay") { args ->
+            val ms = ((args.firstOrNull() as? Number)?.toLong() ?: 0L).coerceIn(0L, 60_000L)
+            if (ms > 0L) delay(ms)
+        }
+
+        qjs.function<String>("__hostHttp") { args ->
+            val opsJson = args.firstOrNull()?.toString() ?: "[]"
+            val listType = object : TypeToken<List<HttpOp>>() {}.type
+            val ops: List<HttpOp> = gson.fromJson(opsJson, listType) ?: emptyList()
+
+            val responses = runBlocking(Dispatchers.IO) {
+                ops.map { op ->
+                    async { executeHttpOp(op) }
+                }.awaitAll()
+            }
+            gson.toJson(responses)
+        }
+    }
+
+    private fun executeHttpOp(op: HttpOp): Map<String, Any?>? {
+        if (op.method.equals("DUMMY", ignoreCase = true)) {
+            return null
+        }
+
+        val url = op.url ?: return mapOf(
+            "isOk" to false,
+            "code" to 0,
+            "body" to "Missing URL",
+            "headers" to emptyMap<String, String>(),
+        )
+
+        val clientId = op.clientId ?: "root"
+        val useAuth = op.useAuth == true
+        val method = (op.method ?: if (op.body != null) "POST" else "GET").uppercase()
+        val rawHeaders = op.headers ?: emptyMap()
+
+        val headersBuilder = Headers.Builder()
+        val existingNames = HashSet<String>()
+        for ((k, v) in rawHeaders) {
+            if (v != null) {
+                headersBuilder.add(k, v)
+                existingNames.add(k)
+            }
+        }
+        if (existingNames.none { it.equals("user-agent", ignoreCase = true) }) {
+            headersBuilder.add("User-Agent", DEFAULT_USER_AGENT)
+        }
+
+        authStore.attachCookiesAndAuth(
+            clientId = clientId,
+            url = url,
+            useAuth = useAuth,
+            headersBuilder = headersBuilder,
+            existingHeaderNames = existingNames,
+        )
+
+        val contentType = rawHeaders.entries
+            .firstOrNull { it.key.equals("content-type", ignoreCase = true) }
+            ?.value
+            ?.toMediaTypeOrNull()
+            ?: "application/json; charset=utf-8".toMediaTypeOrNull()
+
+        val requestBody = when {
+            method == "GET" || method == "HEAD" -> null
+            op.body != null -> op.body.toRequestBody(contentType)
+            method == "POST" || method == "PUT" || method == "PATCH" ->
+                ByteArray(0).toRequestBody(contentType)
+            else -> null
+        }
+
+        return try {
+            val request = Request.Builder()
+                .url(url)
+                .headers(headersBuilder.build())
+                .method(method, requestBody)
+                .build()
+
+            okHttp.newCall(request).execute().use { resp ->
+                val setCookies = resp.headers("Set-Cookie")
+                authStore.storeResponseCookies(
+                    clientId = clientId,
+                    url = url,
+                    useAuth = useAuth,
+                    setCookieHeaders = setCookies,
+                )
+
+                val bodyStr = if (method == "HEAD") "" else (resp.body?.string() ?: "")
+                val respHeaders = LinkedHashMap<String, String>()
+                for (name in resp.headers.names()) {
+                    respHeaders[name.lowercase()] = resp.headers(name).joinToString(", ")
+                }
+                mapOf(
+                    "isOk" to resp.isSuccessful,
+                    "code" to resp.code,
+                    "body" to bodyStr,
+                    "headers" to respHeaders,
+                )
+            }
+        } catch (e: Exception) {
+            mapOf(
+                "isOk" to false,
+                "code" to 0,
+                "body" to (e.message ?: "HTTP error"),
+                "headers" to emptyMap<String, String>(),
+            )
+        }
+    }
+
+    private suspend fun runJsString(code: String, name: String, timeoutMs: Long = 45_000L): String {
+        val qjs = ensureReady()
+        return evalMutex.withLock {
+            withContext(Dispatchers.IO) {
+                withTimeout(timeoutMs) {
+                    try {
+                        qjs.evaluate<String>(code, name)
+                    } catch (e: Exception) {
+                        lastErrorMessage = e.message ?: e.toString()
+                        throw e
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun reEnable() {
+        streamCache.clear()
+        val existing = quickJs
+        if (existing == null || existing.isClosed) {
+            ensureReady()
+            return
+        }
+        val configJson = withContext(Dispatchers.IO) { readAsset("assets/grayjay/YoutubeConfig.json") }
+        runJsString("__kevEnable(${gson.toJson(configJson)}, \"{}\");", "reEnable")
+    }
+
+    suspend fun getStreamInfo(videoId: String, fast: Boolean): String {
+        val now = System.currentTimeMillis()
+        val cached = streamCache[videoId]
+        if (cached != null && now - cached.timestampMs <= streamCacheTtlMs) {
+            return cached.json
+        }
+        val json = runJsString(
+            "__kevGetStreamInfo(${gson.toJson(videoId)}, ${if (fast) "true" else "false"})",
+            "getStreamInfo",
+            timeoutMs = 50_000L,
+        )
+        streamCache[videoId] = CachedPayload(json, now)
+        return json
+    }
+
+    suspend fun search(query: String, filter: String, nextPage: String?): String {
+        val nextArg = nextPage?.let { gson.toJson(it) } ?: "null"
+        return runJsString(
+            "__kevSearch(${gson.toJson(query)}, ${gson.toJson(filter)}, $nextArg)",
+            "search",
+        )
+    }
+
+    suspend fun getSearchSuggestions(query: String): String {
+        return runJsString("__kevSearchSuggestions(${gson.toJson(query)})", "searchSuggestions")
+    }
+
+    suspend fun getChannel(channelIdOrUrl: String): String {
+        return runJsString("__kevGetChannel(${gson.toJson(channelIdOrUrl)})", "getChannel")
+    }
+
+    suspend fun getChannelTab(tabUrl: String, tabId: String?, nextPage: String?): String {
+        val tabIdArg = tabId?.let { gson.toJson(it) } ?: "null"
+        val nextArg = nextPage?.let { gson.toJson(it) } ?: "null"
+        return runJsString(
+            "__kevGetChannelTab(${gson.toJson(tabUrl)}, $tabIdArg, $nextArg)",
+            "getChannelTab",
+        )
+    }
+
+    suspend fun getComments(videoId: String, nextPage: String?): String {
+        val nextArg = nextPage?.let { gson.toJson(it) } ?: "null"
+        return runJsString(
+            "__kevGetComments(${gson.toJson(videoId)}, $nextArg)",
+            "getComments",
+        )
+    }
+
+    suspend fun getCommentReplies(repliesPage: String): String {
+        return runJsString(
+            "__kevGetCommentReplies(${gson.toJson(repliesPage)})",
+            "getCommentReplies",
+        )
+    }
+
+    suspend fun getHomeFeed(): String {
+        return runJsString("__kevGetHomeFeed()", "getHomeFeed")
+    }
+
+    suspend fun getUserSubscriptions(): String {
+        return runJsString("__kevGetUserSubscriptions()", "getUserSubscriptions")
+    }
+
+    fun getLastError(): String? = lastErrorMessage
+
+    fun dispose() {
+        runCatching { quickJs?.close() }
+        quickJs = null
+    }
+
+    private data class HttpOp(
+        val clientId: String? = null,
+        val method: String? = null,
+        val url: String? = null,
+        val headers: Map<String, String?>? = null,
+        val body: String? = null,
+        val useAuth: Boolean? = null,
+    )
+
+    private data class CachedPayload(
+        val json: String,
+        val timestampMs: Long,
+    )
+
+    companion object {
+        private const val TAG = "GrayJayEngine"
+        private const val DEFAULT_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    }
+}

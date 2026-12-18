@@ -1,0 +1,94 @@
+name: KevTube Android CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    name: Analyze & Build APKs
+    runs-on: ubuntu-latest
+    env:
+      GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dkotlin.daemon.jvm.options=-Xmx2048m,-XX:-UseParallelGC"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+          cache: true
+
+      - name: Restore optional Android signing files
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" && -n "${ANDROID_KEYSTORE_PASSWORD:-}" && -n "${ANDROID_KEY_PASSWORD:-}" && -n "${ANDROID_KEY_ALIAS:-}" ]]; then
+            mkdir -p android/app
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > android/app/key.jks
+            {
+              printf 'storePassword=%s\n' "${ANDROID_KEYSTORE_PASSWORD}"
+              printf 'keyPassword=%s\n' "${ANDROID_KEY_PASSWORD}"
+              printf 'keyAlias=%s\n' "${ANDROID_KEY_ALIAS}"
+              printf 'storeFile=key.jks\n'
+            } > android/key.properties
+            echo "Release keystore restored."
+          else
+            echo "No signing secrets configured; building debug + unsigned release APKs."
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Strip build-id from jni native library if present
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=("${PUB_CACHE}"/hosted/*/jni-*/src/CMakeLists.txt)
+          if [ ${#files[@]} -gt 0 ]; then
+            sed -i -e '/--build-id=none/!s/-Wl,/-Wl,--build-id=none,/' "${files[@]}"
+          fi
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Build Debug APK (installable without keystore)
+        run: flutter build apk --debug
+
+      - name: Build Release APKs (split per ABI)
+        run: flutter build apk --release --split-per-abi
+
+      - name: Collect APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-debug.apk dist/kevtube-debug.apk
+          cp build/app/outputs/flutter-apk/app-*-release.apk dist/
+          ls -lah dist
+
+      - name: Upload APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kevtube-apks
+          path: dist/*.apk
+          retention-days: 14
