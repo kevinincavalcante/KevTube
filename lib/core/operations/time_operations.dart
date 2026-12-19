@@ -160,6 +160,7 @@ const Map<String, int> _englishUnits = {
 /// select them.
 class _UnitForms {
   const _UnitForms({
+    this.zero,
     this.one,
     this.two,
     this.few,
@@ -167,6 +168,7 @@ class _UnitForms {
     required this.other,
   });
 
+  final String? zero;
   final String? one;
   final String? two;
   final String? few;
