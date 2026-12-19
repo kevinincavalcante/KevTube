@@ -267,18 +267,43 @@ class SmartTubeEngine(private val appContext: Context) {
     private fun fitsInt(value: Long): Int =
         if (value > Int.MAX_VALUE) Int.MAX_VALUE else value.toInt()
 
-    /** Parses "1,234,567 views" / "1.2M views" style counts (context is en-US). */
+    /**
+     * Parses abbreviated counts in en-US ("8.45K views") and pt-BR
+     * ("8,45 mil visualizações", "1,2 mi") formats. Full numbers
+     * ("1,234,567") have all separators stripped.
+     */
     private fun parseCount(text: String): Int? {
         val match = Regex("""([0-9][0-9.,]*)""").find(text) ?: return null
-        val numberText = match.groupValues[1].replace(",", "")
-        val multiplier = when (text.getOrNull(match.range.last + 1)) {
-            'K', 'k' -> 1_000.0
-            'M', 'm' -> 1_000_000.0
-            'B', 'b' -> 1_000_000_000.0
+        val token = match.groupValues[1]
+        val suffix = text.substring(match.range.last + 1).trimStart().lowercase(Locale.US)
+        val multiplier: Double = when {
+            suffix.startsWith("milh") -> 1_000_000.0 // milhão/milhões
+            suffix.startsWith("mil") -> 1_000.0 // mil (pt-BR thousand)
+            suffix.startsWith("mi") && (suffix.length == 2 || !suffix[2].isLetter()) -> 1_000_000.0
+            suffix.startsWith("k") -> 1_000.0
+            suffix.startsWith("m") -> 1_000_000.0
+            suffix.startsWith("b") -> 1_000_000_000.0
             else -> 1.0
         }
-        val value = numberText.toDoubleOrNull() ?: return null
+        val value: Double = if (multiplier > 1.0) {
+            // Abbreviated: the last separator is the decimal mark
+            // ("8.45K" -> 8.45, "8,45 mil" -> 8.45).
+            val normalized = normalizeAbbreviated(token)
+            normalized.toDoubleOrNull() ?: return null
+        } else {
+            token.filter { it.isDigit() }.toDoubleOrNull() ?: return null
+        }
         return (value * multiplier).toInt()
+    }
+
+    private fun normalizeAbbreviated(token: String): String {
+        val lastDot = token.lastIndexOf('.')
+        val lastComma = token.lastIndexOf(',')
+        val decimalIndex = maxOf(lastDot, lastComma)
+        if (decimalIndex < 0) return token.filter { it.isDigit() }
+        val intPart = token.substring(0, decimalIndex).filter { it.isDigit() }
+        val fracPart = token.substring(decimalIndex + 1).filter { it.isDigit() }
+        return "$intPart.$fracPart"
     }
 
     /** Parses "12:34" / "1:02:03" style durations into seconds. */
@@ -408,7 +433,11 @@ class SmartTubeEngine(private val appContext: Context) {
 
     private fun requestContext(): RequestContext = RequestContext(
         visitor = identity().visitorData,
-        language = "en",
+        // Match the device language so localized titles/metadata agree with
+        // the (pt-BR) logged home feed instead of always coming back in
+        // English. The V2 core parses structured JSON, so a non-English
+        // hl/gl is safe here (unlike the GrayJay plugin's text parsers).
+        language = deviceLanguageCode(),
         region = deviceRegionCode(),
     )
 
@@ -474,6 +503,11 @@ class SmartTubeEngine(private val appContext: Context) {
     private fun deviceRegionCode(): String {
         val code = Locale.getDefault().country.orEmpty().uppercase(Locale.US)
         return if (code.length == 2) code else "BR"
+    }
+
+    private fun deviceLanguageCode(): String {
+        val lang = Locale.getDefault().language.orEmpty().lowercase(Locale.US)
+        return if (lang.length in 2..3) lang else "pt"
     }
 
     private companion object {
