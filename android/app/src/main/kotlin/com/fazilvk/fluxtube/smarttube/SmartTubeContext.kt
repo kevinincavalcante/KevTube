@@ -84,7 +84,7 @@ class SmartTubeContext(
                     out.toByteArray()
                 }
             }
-            val headerMap = response.headers.toMap().mapValues { it.value.joinToString(", ") }
+            val headerMap = response.headers.toMultimap().mapValues { it.value.joinToString(", ") }
             return SmartHttpResponse(response.code, bytes.toString(Charsets.UTF_8), headerMap)
         }
     }

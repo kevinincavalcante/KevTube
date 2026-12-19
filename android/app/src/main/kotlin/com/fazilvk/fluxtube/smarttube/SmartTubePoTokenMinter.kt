@@ -202,7 +202,8 @@ class SmartTubePoTokenMinter(
     private fun parseIntegrity(body: String): Integrity {
         try {
             val data = JsonParser.parseString(body).asJsonArray
-            fun item(index: Int) = data.getOrNull(index)?.takeUnless { it.isJsonNull }
+            fun item(index: Int) =
+                if (index < data.size()) data.get(index).takeUnless { it.isJsonNull } else null
             val token = item(0)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
                 ?: throw IOException("PO_INVALID_INTEGRITY")
             val ttl = item(1)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong

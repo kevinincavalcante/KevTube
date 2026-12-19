@@ -8,17 +8,18 @@ import com.google.gson.JsonObject
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpClient
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpReply
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpRequest
+import com.liskovsoft.youtubeapi.videoinfo.V2.PlaybackLoad
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlaybackSession
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerChallenge
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerChallengeRequest
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerClient
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerFormat
-import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerLoad
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerScript
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerScriptProvider
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerSolver
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerToken
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerTokenProvider
+import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerTokenRequest
 import com.liskovsoft.youtubeapi.videoinfo.V2.ReadResult
 import com.liskovsoft.youtubeapi.videoinfo.V2.RequestContext
 import com.liskovsoft.youtubeapi.videoinfo.V2.TokenPurpose
@@ -121,7 +122,7 @@ class SmartTubeEngine(private val appContext: Context) {
         return json
     }
 
-    private fun buildResponseJson(videoId: String, load: PlayerLoad, watch: WatchPage?): String {
+    private fun buildResponseJson(videoId: String, load: PlaybackLoad, watch: WatchPage?): String {
         val answer = load.answer!!
         val details = answer.details
         val channelId = details?.channelId ?: watch?.channelId
@@ -211,7 +212,7 @@ class SmartTubeEngine(private val appContext: Context) {
 
     private fun videoFormatJson(format: PlayerFormat, isVideoOnly: Boolean): JsonObject {
         val mime = format.mimeType
-        val container = mime?.substringAfter('/',';').substringBefore(';')
+        val container = mime?.substringAfter('/').substringBefore(';')
         val resolution = format.qualityLabel
             ?: if (format.width != null && format.height != null) "${format.width}x${format.height}" else null
         return JsonObject().apply {
@@ -235,7 +236,7 @@ class SmartTubeEngine(private val appContext: Context) {
 
     private fun audioFormatJson(format: PlayerFormat): JsonObject {
         val mime = format.mimeType
-        val container = mime?.substringAfter('/',';').substringBefore(';')
+        val container = mime?.substringAfter('/').substringBefore(';')
         val track = format.audioTrack
         val trackType = when {
             track?.autoDubbed == true -> "DUBBED"
@@ -307,7 +308,7 @@ class SmartTubeEngine(private val appContext: Context) {
                         out.toByteArray()
                     }
                 }
-                val headers = response.headers.toMap().mapValues { it.value.joinToString(", ") }
+                val headers = response.headers.toMultimap().mapValues { it.value.joinToString(", ") }
                 return HttpReply(response.code, bytes.toString(Charsets.UTF_8), headers)
             }
         }
