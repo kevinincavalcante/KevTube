@@ -92,13 +92,17 @@ class SmartTubeContext(
 
 /** Extracts and parses the `ytcfg.set({...})` object from a youtube.com page. */
 fun parseYtcfgObject(html: String): JsonObject? {
-    val marker = "ytcfg.set("
-    val start = html.indexOf(marker)
-    if (start < 0) return null
+    val payloads = extractBracedPayloads(html, Regex("""ytcfg\.set\(\s*\{"""))
+    val first = payloads.firstOrNull() ?: return null
+    return runCatching { JsonParser.parseString(first).asJsonObject }.getOrNull()
+}
+
+/** Index of the `}` matching the `{` at [openIndex], respecting JSON strings. */
+private fun matchingBraceEnd(html: String, openIndex: Int): Int? {
     var depth = 0
     var inString = false
     var escaped = false
-    for (i in start + marker.length until html.length) {
+    for (i in openIndex until html.length) {
         val c = html[i]
         if (inString) {
             if (escaped) {
@@ -115,13 +119,55 @@ fun parseYtcfgObject(html: String): JsonObject? {
             '{' -> depth++
             '}' -> {
                 depth--
-                if (depth == 0) {
-                    return runCatching {
-                        JsonParser.parseString(html.substring(start + marker.length, i + 1)).asJsonObject
-                    }.getOrNull()
-                }
+                if (depth == 0) return i
             }
         }
     }
     return null
+}
+
+/**
+ * Captures every balanced `{...}` payload following [marker] (the marker
+ * regex must end with the opening brace), mirroring LiTube's page parsing:
+ * youtube.com splits its config across several `ytcfg.set({...})` calls
+ * and puts the BotGuard challenge in `window.ytAtN({...})`.
+ */
+fun extractBracedPayloads(html: String, marker: Regex): List<String> {
+    val out = mutableListOf<String>()
+    for (match in marker.findAll(html)) {
+        val open = match.range.last
+        val end = matchingBraceEnd(html, open) ?: continue
+        out.add(html.substring(open, end + 1))
+    }
+    return out
+}
+
+/**
+ * Merges every `ytcfg.set({...})` payload on the page into one config
+ * object and folds in the `window.ytAtN` BotGuard challenge (as
+ * `_BG_CHALLENGE`, or `_BG_CHALLENGE_RAW` when it is not plain JSON).
+ */
+fun parseYoutubePageConfig(html: String): JsonObject {
+    val merged = LinkedHashMap<String, com.google.gson.JsonElement>()
+    for (payload in extractBracedPayloads(html, Regex("""ytcfg\.set\(\s*\{"""))) {
+        val obj = runCatching { JsonParser.parseString(payload).asJsonObject }.getOrNull()
+            ?: continue
+        for ((key, value) in obj.entrySet()) merged[key] = value
+    }
+    val config = JsonObject()
+    for ((key, value) in merged) config.add(key, value)
+
+    val rawChallenge = extractBracedPayloads(html, Regex("""window\.ytAtN\(\s*\{"""))
+        .firstOrNull()
+    if (rawChallenge != null && rawChallenge.length <= 256 * 1024) {
+        val challenge = runCatching {
+            JsonParser.parseString(rawChallenge).asJsonObject
+        }.getOrNull()?.getAsJsonObject("R")?.getAsJsonObject("bgChallenge")
+        if (challenge != null && challenge.size() > 0) {
+            config.add("_BG_CHALLENGE", challenge)
+        } else {
+            config.addProperty("_BG_CHALLENGE_RAW", rawChallenge)
+        }
+    }
+    return config
 }

@@ -54,7 +54,7 @@ List<DropdownMenuItem<YouTubeServices>> _getServices(S locals) {
 
     services.add(DropdownMenuItem(
       value: YouTubeServices.smarttube,
-      child: const Text('SmartTube (MediaServiceCore)'),
+      child: const Text('SmartTube'),
     ));
   }
 

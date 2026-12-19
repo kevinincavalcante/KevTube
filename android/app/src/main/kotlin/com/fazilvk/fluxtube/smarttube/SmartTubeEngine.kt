@@ -434,11 +434,12 @@ class SmartTubeEngine(private val appContext: Context) {
             mapOf("User-Agent" to listOf(DESKTOP_UA)),
         )
         if (page.code != 200) throw IOException("SMARTTUBE_BOOTSTRAP_HTTP_${page.code}")
-        val config = parseYtcfgObject(page.body)
-            ?: throw IOException("SMARTTUBE_BOOTSTRAP_NO_CONFIG")
+        val config = parseYoutubePageConfig(page.body)
         val visitor = config.getAsJsonObject("INNERTUBE_CONTEXT")
             ?.getAsJsonObject("client")
             ?.get("visitorData")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
+            ?: Regex(""""visitorData":"([^"]+)"""").find(page.body)?.groupValues?.get(1)
+            ?.takeIf { it.isNotBlank() }
             ?: throw IOException("SMARTTUBE_BOOTSTRAP_NO_VISITOR")
         val playerUrl = config.get("PLAYER_JS_URL")?.takeIf { it.isJsonPrimitive }?.asString
             ?.takeIf { it.isNotBlank() }
@@ -446,7 +447,11 @@ class SmartTubeEngine(private val appContext: Context) {
             ?: Regex("""(/s/player/[^"/]+/[^"/]+?\.js)""").find(page.body)?.groupValues?.get(1)
                 ?.let { "https://www.youtube.com$it" }
             ?: throw IOException("SMARTTUBE_BOOTSTRAP_NO_PLAYER")
-        val videoBound = computeVideoBoundGvs(config)
+        val videoBound = computeVideoBoundGvs(config) ||
+            Regex(
+                """html5_generate_content_po_token(?:=|%3D|\\u003d)true""",
+                RegexOption.IGNORE_CASE,
+            ).containsMatchIn(page.body)
         prefs().edit()
             .putString("visitor_data", visitor)
             .putString("player_url", playerUrl)

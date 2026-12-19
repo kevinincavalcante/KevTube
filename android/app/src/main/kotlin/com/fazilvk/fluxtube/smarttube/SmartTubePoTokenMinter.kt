@@ -183,7 +183,7 @@ class SmartTubePoTokenMinter(
             mapOf("User-Agent" to listOf(context.userAgent)),
         )
         requireResponse(page, "PO_PAGE")
-        return parseYtcfgObject(page.body) ?: throw IOException("PO_NO_CONFIG")
+        return parseYoutubePageConfig(page.body)
     }
 
     private fun stripChallengeMarkers(config: JsonObject): JsonObject {
