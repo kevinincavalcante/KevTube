@@ -1,5 +1,12 @@
 ## Changelog
 
+### v0.10.3
+
+###### Player
+
+- Rotating the phone to landscape now opens fullscreen automatically, YouTube-style, and rotating back to portrait closes it again. Manual fullscreen (button) keeps the previous locked-landscape behaviour.
+- The automatic fullscreen is skipped while Picture-in-Picture is active, while no streams are resolved yet, and when the player is showing an error.
+
 ### v0.10.2
 
 ###### Improvements
