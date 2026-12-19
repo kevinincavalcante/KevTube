@@ -11,6 +11,7 @@ import 'package:fluxtube/domain/trending/models/newpipe/newpipe_trending_resp.da
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_comments_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
+import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 
 /// Platform channel for communicating with NewPipe Extractor on Android,
 /// or strictly with the embedded GrayJay QuickJS engine when
@@ -21,6 +22,13 @@ class NewPipeChannel {
   /// When true on Android, extraction routes strictly through FUTO's GrayJay
   /// plugin (without silently falling back to NewPipe Extractor).
   static bool useGrayJayPrimary = true;
+
+  /// When true on Android, stream resolution (`getStreamInfo*`) routes
+  /// through the SmartTube (MediaServiceCore) engine instead. Everything
+  /// else (feed, search, comments, channels) keeps routing through GrayJay,
+  /// so the FUTO login continues to drive those surfaces regardless of the
+  /// selected playback source.
+  static bool useSmartTubePlayback = false;
 
   static bool _isGrayJayToken(String? token) =>
       token != null && token.startsWith('gj_page_');
@@ -87,6 +95,9 @@ class NewPipeChannel {
 
   /// Get video stream info including metadata and stream URLs
   static Future<NewPipeWatchResp> getStreamInfo(String videoId) async {
+    if (useSmartTubePlayback && Platform.isAndroid) {
+      return _smartTubeStreamInfo('getStreamInfo($videoId)', videoId, fast: false);
+    }
     return _route(
       'getStreamInfo($videoId)',
       () async {
@@ -135,6 +146,11 @@ class NewPipeChannel {
       return cached.data;
     }
 
+    if (useSmartTubePlayback && Platform.isAndroid) {
+      return _smartTubeStreamInfo('getStreamInfoFast($videoId)', videoId,
+          fast: true);
+    }
+
     return _route(
       'getStreamInfoFast($videoId)',
       () async {
@@ -150,6 +166,41 @@ class NewPipeChannel {
       },
       () => _getNewPipeStreamInfoFast(videoId),
     );
+  }
+
+  /// Stream resolution through the SmartTube (MediaServiceCore) engine,
+  /// with the same playable-stream validation and caching as the other
+  /// routes. Throws on failure (no silent cross-engine fallback, matching
+  /// the GrayJay-strict routing policy).
+  static Future<NewPipeWatchResp> _smartTubeStreamInfo(
+      String opName, String videoId,
+      {required bool fast}) async {
+    final sw = Stopwatch()..start();
+    try {
+      final resp = fast
+          ? await SmartTubeChannel.getStreamInfoFast(videoId)
+          : await SmartTubeChannel.getStreamInfo(videoId);
+      if ((resp.videoStreams?.isEmpty ?? true) &&
+          (resp.videoOnlyStreams?.isEmpty ?? true) &&
+          (resp.hlsUrl == null || resp.hlsUrl!.isEmpty) &&
+          (resp.dashMpdUrl == null || resp.dashMpdUrl!.isEmpty)) {
+        throw Exception('SmartTube returned no playable streams');
+      }
+      _streamCache[videoId] = _CachedStreamInfo(resp, DateTime.now());
+      sw.stop();
+      LogCollector().log(
+        '[KevTube] SmartTube $opName OK (${sw.elapsedMilliseconds}ms)',
+        tag: 'SMARTTUBE',
+      );
+      return resp;
+    } catch (e) {
+      sw.stop();
+      final msg =
+          '[KevTube] SmartTube $opName failed (${sw.elapsedMilliseconds}ms): $e';
+      dev.log(msg);
+      LogCollector().log(msg, tag: 'SMARTTUBE');
+      rethrow;
+    }
   }
 
   static Future<NewPipeWatchResp> _getNewPipeStreamInfoFast(String videoId) async {

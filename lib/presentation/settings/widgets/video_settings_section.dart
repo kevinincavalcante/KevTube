@@ -51,6 +51,11 @@ List<DropdownMenuItem<YouTubeServices>> _getServices(S locals) {
       value: YouTubeServices.newpipe,
       child: Text(locals.serviceNewPipe),
     ));
+
+    services.add(DropdownMenuItem(
+      value: YouTubeServices.smarttube,
+      child: const Text('SmartTube (MediaServiceCore)'),
+    ));
   }
 
   // Piped and Explode are deliberately absent — see removedYouTubeServices.
@@ -153,6 +158,7 @@ class VideoSettingsSection extends StatelessWidget {
                     final serviceName = switch (service) {
                       YouTubeServices.grayjay => 'GrayJay (FUTO)',
                       YouTubeServices.newpipe => locals.serviceNewPipe,
+                      YouTubeServices.smarttube => 'SmartTube (MediaServiceCore)',
                       YouTubeServices.piped => locals.servicePiped,
                       YouTubeServices.invidious => locals.serviceInvidious,
                       YouTubeServices.explode => locals.serviceExplode,
@@ -171,9 +177,11 @@ class VideoSettingsSection extends StatelessWidget {
             _ProviderNote(
               text: state.ytService == YouTubeServices.grayjay.name
                   ? 'GrayJay (FUTO) runs strictly on-device (no automatic fallback to NewPipe).'
-                  : state.ytService == YouTubeServices.invidious.name
-                      ? locals.serviceInvidiousNote
-                      : locals.serviceRemovedNote,
+                  : state.ytService == YouTubeServices.smarttube.name
+                      ? 'SmartTube resolves playback on-device; Home, search, comments and your FUTO login feed stay on GrayJay.'
+                      : state.ytService == YouTubeServices.invidious.name
+                          ? locals.serviceInvidiousNote
+                          : locals.serviceRemovedNote,
             ),
             if (Platform.isAndroid &&
                 state.ytService == YouTubeServices.grayjay.name)

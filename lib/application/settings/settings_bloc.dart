@@ -67,7 +67,10 @@ class SettingsBloc extends Bloc<SettingsEvent, SettingsState> {
             service: YouTubeServices.values.byName(ytService));
       }
       NewPipeChannel.useGrayJayPrimary =
-          ytService == YouTubeServices.grayjay.name;
+          ytService == YouTubeServices.grayjay.name ||
+              ytService == YouTubeServices.smarttube.name;
+      NewPipeChannel.useSmartTubePlayback =
+          ytService == YouTubeServices.smarttube.name;
 
       final String instanceApi;
       log('YT Service: $ytService');
@@ -486,7 +489,9 @@ class SettingsBloc extends Bloc<SettingsEvent, SettingsState> {
       final _state = _result.fold(
           (MainFailure f) => state.copyWith(ytService: state.ytService),
           (YouTubeServices r) {
-        NewPipeChannel.useGrayJayPrimary = r == YouTubeServices.grayjay;
+        NewPipeChannel.useGrayJayPrimary =
+            r == YouTubeServices.grayjay || r == YouTubeServices.smarttube;
+        NewPipeChannel.useSmartTubePlayback = r == YouTubeServices.smarttube;
         // state.instance still belongs to the previous provider here; feeding
         // it to the new one made the first load hit the wrong host. Start
         // from the provider's own base URL — instance failover refines it.

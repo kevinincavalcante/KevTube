@@ -1,0 +1,58 @@
+package com.fazilvk.fluxtube.smarttube
+
+import android.app.Activity
+import android.os.Handler
+import android.os.Looper
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * MethodChannel handler for the SmartTube (MediaServiceCore) playback
+ * engine. Playback-only by design: feed/home/search/comments stay on the
+ * GrayJay engine (see NewPipeChannel routing on the Dart side).
+ */
+class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandler {
+    private val engine = SmartTubeEngine(activity.applicationContext)
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "isAvailable" -> result.success(true)
+            "getStreamInfo" -> {
+                val id = call.argument<String>("id")
+                    ?: return result.error("MISSING_ARG", "Video ID is required", null)
+                launchString(result) { engine.getStreamInfo(id, fast = false) }
+            }
+            "getStreamInfoFast" -> {
+                val id = call.argument<String>("id")
+                    ?: return result.error("MISSING_ARG", "Video ID is required", null)
+                launchString(result) { engine.getStreamInfo(id, fast = true) }
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun launchString(result: MethodChannel.Result, block: suspend () -> String) {
+        scope.launch {
+            try {
+                val payload = block()
+                mainHandler.post { result.success(payload) }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    result.error("SMARTTUBE_ERROR", e.message ?: "SmartTube execution failed", null)
+                }
+            }
+        }
+    }
+
+    fun dispose() {
+        scope.cancel()
+        engine.close()
+    }
+}

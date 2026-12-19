@@ -15,6 +15,7 @@ import com.ryanheise.audioservice.AudioServiceFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import com.fazilvk.fluxtube.grayjay.GrayJayMethodHandler
+import com.fazilvk.fluxtube.smarttube.SmartTubeMethodHandler
 import com.fazilvk.fluxtube.newpipe.NewPipeMethodHandler
 import com.fazilvk.fluxtube.player.NewPipeExoPlayerViewFactory
 import com.fazilvk.fluxtube.player.NewPipeSharedExoPlayer
@@ -25,12 +26,14 @@ class MainActivity: AudioServiceFragmentActivity() {
     companion object {
         private const val NEWPIPE_CHANNEL = "com.fazilvk.fluxtube/newpipe"
         private const val GRAYJAY_CHANNEL = "com.fazilvk.fluxtube/grayjay"
+        private const val SMARTUBE_CHANNEL = "com.fazilvk.fluxtube/smarttube"
         private const val PIP_CHANNEL = "com.fazilvk.fluxtube/pip"
         private const val MUXER_CHANNEL = "com.fazilvk.fluxtube/muxer"
     }
 
     private var newPipeHandler: NewPipeMethodHandler? = null
     private var grayJayHandler: GrayJayMethodHandler? = null
+    private var smartTubeHandler: SmartTubeMethodHandler? = null
     private var pipChannel: MethodChannel? = null
     private var muxerHandler: MediaMuxerHandler? = null
 
@@ -54,6 +57,11 @@ class MainActivity: AudioServiceFragmentActivity() {
         grayJayHandler = GrayJayMethodHandler(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, GRAYJAY_CHANNEL)
             .setMethodCallHandler(grayJayHandler)
+
+        // Initialize and register SmartTube (MediaServiceCore) playback handler
+        smartTubeHandler = SmartTubeMethodHandler(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SMARTUBE_CHANNEL)
+            .setMethodCallHandler(smartTubeHandler)
 
         flutterEngine
             .platformViewsController
@@ -281,6 +289,7 @@ class MainActivity: AudioServiceFragmentActivity() {
         pipChannel = null
         newPipeHandler?.dispose()
         grayJayHandler?.dispose()
+        smartTubeHandler?.dispose()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()
     }

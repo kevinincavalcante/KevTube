@@ -4,15 +4,19 @@ enum YouTubeServices {
   piped,
   explode,
   invidious,
+  smarttube, // MediaServiceCore playback extraction (Android); feed/login stay on GrayJay
 }
 
 bool isOnDeviceYouTubeService(String? serviceName) =>
     serviceName == YouTubeServices.grayjay.name ||
-    serviceName == YouTubeServices.newpipe.name;
+    serviceName == YouTubeServices.newpipe.name ||
+    serviceName == YouTubeServices.smarttube.name;
 
 extension YouTubeServicesExt on YouTubeServices {
   bool get isOnDevice =>
-      this == YouTubeServices.grayjay || this == YouTubeServices.newpipe;
+      this == YouTubeServices.grayjay ||
+      this == YouTubeServices.newpipe ||
+      this == YouTubeServices.smarttube;
 }
 
 /// Providers no longer offered in the service picker (checked 2026-10-02).

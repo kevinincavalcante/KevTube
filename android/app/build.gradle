@@ -157,4 +157,9 @@ dependencies {
 
     // QuickJS-KT - Embedded JS runtime for GrayJay YouTube plugin
     implementation 'io.github.dokar3:quickjs-kt:1.1.4'
+
+    // MediaServiceCore (HydeYYHH fork of yuliskov/MediaServiceCore) - native
+    // Kotlin YouTube playback extraction used by the SmartTube service.
+    // Playback-only: feed/browse/auth stay on the GrayJay engine.
+    implementation 'com.github.HydeYYHH:MediaServiceCore:v1.0.0'
 }

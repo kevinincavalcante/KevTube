@@ -60,3 +60,6 @@ android/app/key.jks
 # Local redesign notes and Stitch design kits (not shipped)
 /REDESIGN.md
 /stitch_fluxtube_reimagined_ui_ux-*.zip
+
+# Local reference clones (LiTube / MediaServiceCore) - not part of the build
+/reference/
