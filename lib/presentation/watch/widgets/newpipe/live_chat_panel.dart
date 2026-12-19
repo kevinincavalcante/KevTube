@@ -300,7 +300,7 @@ class _LiveChatTile extends StatelessWidget {
     final kind = message.kind ?? '';
     if (kind.contains('PaidMessage')) return Icons.attach_money;
     if (kind.contains('Membership')) return Icons.emoji_events_outlined;
-    if (kind.contains('PaidSticker')) return Icons.sticker_outlined;
+    if (kind.contains('PaidSticker')) return Icons.emoji_emotions_outlined;
     return null;
   }
 
