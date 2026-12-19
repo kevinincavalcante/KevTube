@@ -6,6 +6,12 @@ on:
       - 'v*'
   workflow_dispatch:
 
+# A newer tag supersedes any still-running release build: cancel the old
+# one instead of letting several ~9-minute builds pile up.
+concurrency:
+  group: android-draft-release
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
