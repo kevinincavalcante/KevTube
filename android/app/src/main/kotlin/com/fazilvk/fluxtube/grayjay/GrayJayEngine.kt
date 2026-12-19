@@ -107,7 +107,7 @@ class GrayJayEngine(private val appContext: Context) {
         return "__kevEnable(${gson.toJson(configJson)}, ${gson.toJson(settingsJson)}$saveStateArg);"
     }
 
-    private fun captureAndPersistSaveState(qjs: QuickJs) {
+    private suspend fun captureAndPersistSaveState(qjs: QuickJs) {
         runCatching {
             val state = qjs.evaluate<String>("__kevSaveState();", "saveState")
             persistSaveState(state)
