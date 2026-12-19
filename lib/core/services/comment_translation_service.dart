@@ -150,11 +150,16 @@ class CommentTranslationService {
     return null;
   }
 
+  /// The supported BCP-47 code for [code], or null when ML Kit translation
+  /// does not cover that language.
+  String? supportedCode(String code) => languageForCode(code)?.bcpCode;
+
   /// Returns the ML Kit BCP-47 code when [text] is confidently in a
   /// supported language, otherwise null.
   Future<String?> detectLanguage(String text) async {
-    final code =
-        await (_identifier ??= LanguageIdentifier()).identifyLanguage(text);
+    final code = await (_identifier ??=
+            LanguageIdentifier(confidenceThreshold: 0.5))
+        .identifyLanguage(text);
     if (code == 'und') return null;
     return languageForCode(code)?.bcpCode;
   }

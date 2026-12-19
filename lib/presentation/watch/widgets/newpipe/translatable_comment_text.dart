@@ -43,7 +43,7 @@ class _TranslatableCommentTextState extends State<TranslatableCommentText> {
 
   String? get _targetCode {
     final code = Localizations.localeOf(context).languageCode.toLowerCase();
-    return _service.languageForCode(code)?.bcpCode;
+    return _service.supportedCode(code);
   }
 
   Future<void> _detect() async {
