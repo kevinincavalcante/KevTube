@@ -23,6 +23,7 @@ import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.ui.AspectRatioFrameLayout
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -46,22 +47,29 @@ class ShortExoPlayerView(
     private val channel = MethodChannel(messenger, "com.fazilvk.fluxtube/short_exoplayer_$viewId")
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+        .setUserAgent(USER_AGENT)
+        .setAllowCrossProtocolRedirects(true)
+        .setConnectTimeoutMs(15_000)
+        .setReadTimeoutMs(15_000)
+
     private val dataSourceFactory: DataSource.Factory = CacheDataSource.Factory()
         .setCache(NewPipeSharedExoPlayer.cache(context))
-        .setUpstreamDataSourceFactory(
-            DefaultHttpDataSource.Factory()
-                .setUserAgent(USER_AGENT)
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15_000)
-                .setReadTimeoutMs(15_000)
-        )
+        .setUpstreamDataSourceFactory(YouTubeChunkedHttpDataSource.Factory(httpDataSourceFactory))
         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     private val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
         .setLoadControl(
             DefaultLoadControl.Builder()
-                // Shorts are short; a small buffer keeps two players cheap.
-                .setBufferDurationsMs(5_000, 15_000, 400, 1_000)
+                .setAllocator(DefaultAllocator(true, 64 * 1024))
+                .setBufferDurationsMs(
+                    10_000,
+                    30_000,
+                    400,
+                    1_500
+                )
+                .setTargetBufferBytes(-1)
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
         )
         .setAudioAttributes(
@@ -218,7 +226,7 @@ class ShortExoPlayerView(
             .build()
         private const val TICK_MS = 250L
         private const val USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
 }
 

@@ -6,6 +6,7 @@ import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 import io.flutter.FlutterInjector
 import kotlinx.coroutines.CompletableDeferred
@@ -139,6 +140,34 @@ class GrayJayEngine(private val appContext: Context) {
         return if (code.length == 2) code else "BR"
     }
 
+    private fun deviceLanguageCode(): String {
+        val lang = Locale.getDefault().language.orEmpty().lowercase(Locale.US)
+        return if (lang.length in 2..3) lang else "pt"
+    }
+
+    private fun deviceAcceptLanguage(): String {
+        val lang = deviceLanguageCode()
+        val region = deviceRegionCode()
+        return "$lang-$region,$lang;q=0.9"
+    }
+
+    private fun localizeShortsBody(rawBody: String?): String? {
+        if (rawBody.isNullOrBlank()) return rawBody
+        return try {
+            val root = JsonParser.parseString(rawBody).asJsonObject
+            val client = root.getAsJsonObject("context")?.getAsJsonObject("client")
+            if (client != null) {
+                val hl = "${deviceLanguageCode()}-${deviceRegionCode()}"
+                val gl = deviceRegionCode()
+                client.addProperty("hl", hl)
+                client.addProperty("gl", gl)
+            }
+            gson.toJson(root)
+        } catch (_: Exception) {
+            rawBody
+        }
+    }
+
     suspend fun warmUp() {
         runCatching { ensureReady() }
     }
@@ -239,14 +268,23 @@ class GrayJayEngine(private val appContext: Context) {
         val useAuth = op.useAuth == true
         val method = (op.method ?: if (op.body != null) "POST" else "GET").uppercase()
         val rawHeaders = op.headers ?: emptyMap()
+        val isShortsReelApi = url.contains("/youtubei/v1/reel/")
 
         val headersBuilder = Headers.Builder()
         val existingNames = HashSet<String>()
         for ((k, v) in rawHeaders) {
-            if (v != null) {
-                headersBuilder.add(k, v)
-                existingNames.add(k)
+            if (v == null) continue
+            if (isShortsReelApi && k.equals("accept-language", ignoreCase = true)) {
+                continue
             }
+            headersBuilder.add(k, v)
+            existingNames.add(k)
+        }
+        if (isShortsReelApi) {
+            val acceptLang = deviceAcceptLanguage()
+            headersBuilder.add("Accept-Language", acceptLang)
+            existingNames.add("Accept-Language")
+            Log.d(TAG, "Shorts API $method useAuth=$useAuth acceptLang=$acceptLang $url")
         }
         if (existingNames.none { it.equals("user-agent", ignoreCase = true) }) {
             headersBuilder.add("User-Agent", DEFAULT_USER_AGENT)
@@ -266,9 +304,10 @@ class GrayJayEngine(private val appContext: Context) {
             ?.toMediaTypeOrNull()
             ?: "application/json; charset=utf-8".toMediaTypeOrNull()
 
+        val effectiveBody = if (isShortsReelApi) localizeShortsBody(op.body) else op.body
         val requestBody = when {
             method == "GET" || method == "HEAD" -> null
-            op.body != null -> op.body.toRequestBody(contentType)
+            effectiveBody != null -> effectiveBody.toRequestBody(contentType)
             method == "POST" || method == "PUT" || method == "PATCH" ->
                 ByteArray(0).toRequestBody(contentType)
             else -> null
