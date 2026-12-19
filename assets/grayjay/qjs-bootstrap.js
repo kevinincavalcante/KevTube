@@ -64,12 +64,21 @@ function atob(s) {
   return out;
 }
 function btoa(s) {
+  let str;
+  if (typeof s === 'string') {
+    str = s;
+  } else if (s && typeof s.length === 'number') {
+    str = '';
+    for (let k = 0; k < s.length; k++) str += String.fromCharCode(s[k] & 0xFF);
+  } else {
+    str = String(s);
+  }
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   let block, i = 0, out = '';
-  for (; i < s.length; i += 3) {
-    block = s.charCodeAt(i) << 16 | s.charCodeAt(i + 1) << 8 | s.charCodeAt(i + 2);
+  for (; i < str.length; i += 3) {
+    block = str.charCodeAt(i) << 16 | (str.charCodeAt(i + 1) || 0) << 8 | (str.charCodeAt(i + 2) || 0);
     for (let j = 0; j < 4; j++) {
-      if (i * 8 + j * 6 > s.length * 8) out += '=';
+      if (i * 8 + j * 6 > str.length * 8) out += '=';
       else out += chars.charAt(block >> 6 * (3 - j) & 0x3F);
     }
   }

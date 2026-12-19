@@ -289,13 +289,27 @@
       pagers.delete(nextPageToken);
       pager = prev.nextPage();
     } else {
-      const typeMap = {
-        videos: 'videos',
-        channels: 'channels',
-        playlists: 'playlists',
-      };
-      const typeArg = typeMap[filter] || '';
-      pager = source.search(String(query || ''), typeArg, '', {});
+      const q = String(query || '');
+      const f = String(filter || 'all').toLowerCase();
+      if (f === 'channels' || f === 'channel') {
+        pager = typeof source.searchChannels === 'function'
+          ? source.searchChannels(q)
+          : source.search(q, 'channels', '', {});
+      } else if (f === 'playlists' || f === 'playlist') {
+        pager = typeof source.searchPlaylists === 'function'
+          ? source.searchPlaylists(q)
+          : source.search(q, 'playlists', '', {});
+      } else if (f === 'news') {
+        // Chronological (upload date) brings the newest news/reports first.
+        const chronological = (typeof Type !== 'undefined' && Type.Order && Type.Order.Chronological)
+          ? Type.Order.Chronological
+          : 'CHRONOLOGICAL';
+        pager = source.search(q, '', chronological, {});
+      } else if (f === 'videos' || f === 'video') {
+        pager = source.search(q, '', '', {});
+      } else {
+        pager = source.search(q, '', '', {});
+      }
     }
     const items = (pager && pager.results ? pager.results : []).map(mapItem).filter(Boolean);
     const nextToken = storePager(pager);
