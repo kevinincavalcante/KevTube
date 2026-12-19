@@ -132,10 +132,15 @@ class SmartTubeEngine(private val appContext: Context) {
         val context = requestContext()
         val watched = loadWatch(videoId, context, http = httpBridge)
         if (!watched.ok) {
+            Log.w(TAG, "getLiveChatStart($videoId) loadWatch failed: ${watched.error?.code}")
             throw IOException("SmartTube loadWatch (chat) failed: ${watched.error?.code}")
         }
         val chatKey = watched.value!!.chatKey?.takeIf { it.isNotBlank() }
-            ?: throw IOException("SmartTube no chat key for $videoId")
+        if (chatKey == null) {
+            Log.w(TAG, "getLiveChatStart($videoId) no chatKey in watch page")
+            throw IOException("SmartTube no chat key for $videoId")
+        }
+        Log.d(TAG, "getLiveChatStart($videoId) chatKey=${chatKey.take(12)}…")
         return loadChatPage(chatKey, context)
     }
 
@@ -146,9 +151,16 @@ class SmartTubeEngine(private val appContext: Context) {
     private fun loadChatPage(continuation: String, context: RequestContext): String {
         val result = loadChat(continuation, context, httpBridge)
         if (!result.ok) {
+            Log.w(TAG, "loadChat failed: ${result.error?.code} ${result.error?.detail}")
             throw IOException("SmartTube loadChat failed: ${result.error?.code}")
         }
-        return chatPageJson(result.value!!)
+        val page = result.value!!
+        Log.d(
+            TAG,
+            "loadChat ok: ${page.messages.size} messages, " +
+                "nextKey=${page.nextKey != null}, waitMs=${page.waitMs}",
+        )
+        return chatPageJson(page)
     }
 
     private fun chatPageJson(page: ChatPage): String {

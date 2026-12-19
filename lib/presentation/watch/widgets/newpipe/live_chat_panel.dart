@@ -12,12 +12,14 @@ class LiveChatStrings {
   final String connecting;
   final String loadFailed;
   final String retry;
+  final String noMessagesYet;
 
   const LiveChatStrings({
     required this.liveChat,
     required this.connecting,
     required this.loadFailed,
     required this.retry,
+    this.noMessagesYet = 'No messages yet. Be the first to comment!',
   });
 }
 
@@ -34,6 +36,7 @@ const _liveChatStringsByLanguage = <String, LiveChatStrings>{
     connecting: 'Conectando ao chat…',
     loadFailed: 'Não foi possível carregar o chat ao vivo.',
     retry: 'Tentar de novo',
+    noMessagesYet: 'Nenhuma mensagem ainda. Seja o primeiro a comentar!',
   ),
   'es': LiveChatStrings(
     liveChat: 'Chat en vivo',
@@ -192,7 +195,6 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
     if (!mounted) return;
     setState(() {
       _loading = false;
-      _error = false;
       _nextKey = page.nextKey;
       if (page.removals.isNotEmpty) {
         final removedIds = page.removals.toSet();
@@ -203,6 +205,11 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
       if (_messages.length > _maxMessages) {
         _messages.removeRange(0, _messages.length - _maxMessages);
       }
+      // A successful page with no messages and no continuation means the
+      // chat is unavailable (ended stream / chat disabled) - surface the
+      // error state instead of a blank panel.
+      _error = _messages.isEmpty &&
+          (_nextKey == null || _nextKey!.isEmpty);
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_stickBottom &&
@@ -263,6 +270,22 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
               const SizedBox(height: 8),
               TextButton(onPressed: _start, child: Text(strings.retry)),
             ],
+          ),
+        ),
+      );
+    }
+
+    if (!_loading && !_error && _messages.isEmpty) {
+      return SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.62,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              strings.noMessagesYet,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+            ),
           ),
         ),
       );
