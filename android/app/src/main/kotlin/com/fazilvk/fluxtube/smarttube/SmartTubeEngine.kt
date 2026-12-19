@@ -5,6 +5,7 @@ import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.liskovsoft.youtubeapi.videoinfo.V2.ChatPage
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpClient
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpReply
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpRequest
@@ -24,6 +25,7 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.ReadResult
 import com.liskovsoft.youtubeapi.videoinfo.V2.RequestContext
 import com.liskovsoft.youtubeapi.videoinfo.V2.TokenPurpose
 import com.liskovsoft.youtubeapi.videoinfo.V2.WatchPage
+import com.liskovsoft.youtubeapi.videoinfo.V2.loadChat
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadWatch
 import com.liskovsoft.youtubeapi.videoinfo.V2.transportError
 import okhttp3.OkHttpClient
@@ -120,6 +122,58 @@ class SmartTubeEngine(private val appContext: Context) {
                 "${System.currentTimeMillis() - started}ms client=${load.client}",
         )
         return json
+    }
+
+    /**
+     * First live-chat page for [videoId]: resolves the chat continuation
+     * from the watch page, then polls once. Used when the video is live.
+     */
+    fun getLiveChatStart(videoId: String): String {
+        val context = requestContext()
+        val watched = loadWatch(videoId, context, http = httpBridge)
+        if (!watched.ok) {
+            throw IOException("SmartTube loadWatch (chat) failed: ${watched.error?.code}")
+        }
+        val chatKey = watched.value!!.chatKey?.takeIf { it.isNotBlank() }
+            ?: throw IOException("SmartTube no chat key for $videoId")
+        return loadChatPage(chatKey, context)
+    }
+
+    /** Next live-chat page for an opaque continuation token. */
+    fun getLiveChat(continuation: String): String =
+        loadChatPage(continuation, requestContext())
+
+    private fun loadChatPage(continuation: String, context: RequestContext): String {
+        val result = loadChat(continuation, context, httpBridge)
+        if (!result.ok) {
+            throw IOException("SmartTube loadChat failed: ${result.error?.code}")
+        }
+        return chatPageJson(result.value!!)
+    }
+
+    private fun chatPageJson(page: ChatPage): String {
+        val root = JsonObject()
+        val messages = JsonArray()
+        for (message in page.messages) {
+            messages.add(JsonObject().apply {
+                putStr("id", message.id)
+                putStr("author", message.author)
+                putStr("text", message.text)
+                putStr("photo", message.photo)
+                putNum("timestampUs", message.timestampUs)
+                putStr("kind", message.kind)
+                putStr("authorId", message.authorId)
+            })
+        }
+        root.add("messages", messages)
+        val removals = JsonArray()
+        for (removal in page.removals) {
+            removal.messageId?.let { removals.add(it) }
+        }
+        root.add("removals", removals)
+        root.putStr("nextKey", page.nextKey)
+        root.putNum("waitMs", page.waitMs.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt())
+        return gson.toJson(root)
     }
 
     private fun buildResponseJson(videoId: String, load: PlaybackLoad, watch: WatchPage?): String {

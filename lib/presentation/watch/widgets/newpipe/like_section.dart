@@ -78,8 +78,12 @@ class NewPipeLikeSection extends StatelessWidget {
           BlocProvider.of<WatchBloc>(context).add(WatchEvent.tapDescription());
         }
         log(state.isTapComments.toString());
-        BlocProvider.of<WatchBloc>(context)
-            .add(WatchEvent.getNewPipeComments(id: id));
+        // Live streams show the live chat instead of the comments section;
+        // polling for comments would just waste a GrayJay call.
+        if (!(watchInfo.isLive ?? false)) {
+          BlocProvider.of<WatchBloc>(context)
+              .add(WatchEvent.getNewPipeComments(id: id));
+        }
       },
       onTapShare: () {
         ShareBottomSheet.show(

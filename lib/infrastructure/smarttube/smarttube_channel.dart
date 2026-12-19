@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:flutter/services.dart';
+import 'package:fluxtube/domain/watch/models/newpipe/newpipe_live_chat_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
 
 /// Playback-only channel to the SmartTube (MediaServiceCore) engine.
@@ -28,6 +29,27 @@ class SmartTubeChannel {
     );
     if (raw == null) throw Exception('Null response from SmartTube getStreamInfoFast');
     return _decodeJson(raw, NewPipeWatchResp.fromJson);
+  }
+
+  /// First live-chat page for [videoId] (resolves the chat continuation
+  /// from the watch page engine-side).
+  static Future<LiveChatPage> getLiveChatStart(String videoId) async {
+    final raw = await _channel.invokeMethod<String>(
+      'getLiveChatStart',
+      {'id': videoId},
+    );
+    if (raw == null) throw Exception('Null response from SmartTube getLiveChatStart');
+    return _decodeJson(raw, LiveChatPage.fromJson);
+  }
+
+  /// Next live-chat page for an opaque continuation token.
+  static Future<LiveChatPage> getLiveChat(String continuation) async {
+    final raw = await _channel.invokeMethod<String>(
+      'getLiveChat',
+      {'continuation': continuation},
+    );
+    if (raw == null) throw Exception('Null response from SmartTube getLiveChat');
+    return _decodeJson(raw, LiveChatPage.fromJson);
   }
 }
 

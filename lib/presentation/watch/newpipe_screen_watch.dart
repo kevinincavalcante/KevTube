@@ -17,6 +17,7 @@ import 'widgets/ambient_glow.dart';
 import 'widgets/newpipe/comment_widgets.dart';
 import 'widgets/newpipe/description_section.dart';
 import 'widgets/newpipe/like_section.dart';
+import 'widgets/newpipe/live_chat_panel.dart';
 import 'widgets/newpipe/related_video_section.dart';
 import 'widgets/newpipe/subscribe_section.dart';
 
@@ -572,12 +573,15 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                                               locals: locals,
                                                               watchInfo:
                                                                   watchInfo)
-                                                  : NewPipeCommentSection(
-                                                      videoId: widget.id,
-                                                      state: state,
-                                                      height: height,
-                                                      locals: locals,
-                                                    ),
+                                                  : watchInfo.isLive == true
+                                                      ? LiveChatPanel(
+                                                          videoId: widget.id)
+                                                      : NewPipeCommentSection(
+                                                          videoId: widget.id,
+                                                          state: state,
+                                                          height: height,
+                                                          locals: locals,
+                                                        ),
                                         ],
                                       ),
                                     ),

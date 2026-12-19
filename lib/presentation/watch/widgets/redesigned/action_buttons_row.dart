@@ -9,6 +9,7 @@ import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
 import 'package:fluxtube/core/services/ryd_service.dart';
 import 'package:fluxtube/generated/l10n.dart';
+import 'package:fluxtube/presentation/watch/widgets/newpipe/live_chat_panel.dart';
 
 /// Redesigned action buttons row with labeled style (like YouTube)
 /// Each button has an icon on top and label text below
@@ -134,7 +135,11 @@ class ActionButtonsRow extends StatelessWidget {
                     icon: isCommentActive
                         ? CupertinoIcons.bubble_left_bubble_right_fill
                         : CupertinoIcons.bubble_left_bubble_right,
-                    label: S.of(context).comments,
+                    label: isLive
+                        ? liveChatStringsFor(
+                                Localizations.localeOf(context).languageCode)
+                            .liveChat
+                        : S.of(context).comments,
                     onTap: onTapComment,
                     isActive: isCommentActive,
                   );

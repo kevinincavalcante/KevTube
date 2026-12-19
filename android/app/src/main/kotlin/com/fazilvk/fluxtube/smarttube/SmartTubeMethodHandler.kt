@@ -34,6 +34,16 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
                     ?: return result.error("MISSING_ARG", "Video ID is required", null)
                 launchString(result) { engine.getStreamInfo(id, fast = true) }
             }
+            "getLiveChatStart" -> {
+                val id = call.argument<String>("id")
+                    ?: return result.error("MISSING_ARG", "Video ID is required", null)
+                launchString(result) { engine.getLiveChatStart(id) }
+            }
+            "getLiveChat" -> {
+                val continuation = call.argument<String>("continuation")
+                    ?: return result.error("MISSING_ARG", "Continuation is required", null)
+                launchString(result) { engine.getLiveChat(continuation) }
+            }
             else -> result.notImplemented()
         }
     }

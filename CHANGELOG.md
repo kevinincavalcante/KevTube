@@ -12,6 +12,7 @@
 - New **SmartTube** YouTube service (Android, in Settings → YouTube service): playback extraction now runs on the MediaServiceCore engine (the same core behind the SmartTube/LiTube players) — multi-client player requests, native cipher solving and BotGuard PoTokens hosted in hidden WebViews — instead of the GrayJay plugin, so the first video after a cold start begins in a few seconds. Home, search, comments, channels and your FUTO login keep using GrayJay, whichever service is selected.
 - Comments in another language can now be translated on-device (ML Kit): a Translate button appears under foreign-language comments; the first tap downloads that language pair once, then translation runs fully offline — comment text never leaves the phone. Toggle in Settings → Video → Translate comments (on by default).
 - Faster cold starts: search suggestions no longer pile up behind each other on the engine queue (only the latest query runs; stale ones are coalesced away), and the personalized Home feed is now cached on disk — reopening the app renders the last feed instantly and refreshes it in the background instead of showing a skeleton.
+- Live streams now have a proper live-chat panel: when a video is live, the Comments button becomes "Live chat" and opens the real-time chat (polled from the MediaServiceCore engine with server-driven pacing, auto-scroll that un-sticks when you scroll up, superchat/member badges) instead of the comments section. Read-only for now; sending messages needs a signed-in SmartTube session.
 
 ### v0.10.2
 

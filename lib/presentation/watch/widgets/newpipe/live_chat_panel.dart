@@ -1,0 +1,382 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:fluxtube/domain/watch/models/newpipe/newpipe_live_chat_resp.dart';
+import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
+import 'package:fluxtube/widgets/thumbnail_image.dart';
+
+/// UI strings for the live-chat panel, keyed by language code (feature-local
+/// strings pattern, see comment_translation_service.dart).
+class LiveChatStrings {
+  final String liveChat;
+  final String connecting;
+  final String loadFailed;
+  final String retry;
+
+  const LiveChatStrings({
+    required this.liveChat,
+    required this.connecting,
+    required this.loadFailed,
+    required this.retry,
+  });
+}
+
+const _enLiveChatStrings = LiveChatStrings(
+  liveChat: 'Live chat',
+  connecting: 'Connecting to chat…',
+  loadFailed: 'Could not load the live chat.',
+  retry: 'Retry',
+);
+
+const _liveChatStringsByLanguage = <String, LiveChatStrings>{
+  'pt': LiveChatStrings(
+    liveChat: 'Chat ao vivo',
+    connecting: 'Conectando ao chat…',
+    loadFailed: 'Não foi possível carregar o chat ao vivo.',
+    retry: 'Tentar de novo',
+  ),
+  'es': LiveChatStrings(
+    liveChat: 'Chat en vivo',
+    connecting: 'Conectando al chat…',
+    loadFailed: 'No se pudo cargar el chat en vivo.',
+    retry: 'Reintentar',
+  ),
+  'fr': LiveChatStrings(
+    liveChat: 'Chat en direct',
+    connecting: 'Connexion au chat…',
+    loadFailed: 'Impossible de charger le chat en direct.',
+    retry: 'Réessayer',
+  ),
+  'de': LiveChatStrings(
+    liveChat: 'Live-Chat',
+    connecting: 'Verbinde mit Chat…',
+    loadFailed: 'Live-Chat konnte nicht geladen werden.',
+    retry: 'Erneut versuchen',
+  ),
+  'it': LiveChatStrings(
+    liveChat: 'Chat dal vivo',
+    connecting: 'Connessione alla chat…',
+    loadFailed: 'Impossibile caricare la chat dal vivo.',
+    retry: 'Riprova',
+  ),
+  'ru': LiveChatStrings(
+    liveChat: 'Чат прямой трансляции',
+    connecting: 'Подключение к чату…',
+    loadFailed: 'Не удалось загрузить чат прямой трансляции.',
+    retry: 'Повторить',
+  ),
+  'uk': LiveChatStrings(
+    liveChat: 'Чат прямої трансляції',
+    connecting: 'Підключення до чату…',
+    loadFailed: 'Не вдалося завантажити чат прямої трансляції.',
+    retry: 'Спробувати ще раз',
+  ),
+  'pl': LiveChatStrings(
+    liveChat: 'Czat na żywo',
+    connecting: 'Łączenie z czatem…',
+    loadFailed: 'Nie udało się wczytać czatu na żywo.',
+    retry: 'Spróbuj ponownie',
+  ),
+  'ar': LiveChatStrings(
+    liveChat: 'الدردشة المباشرة',
+    connecting: 'جارٍ الاتصال بالدردشة…',
+    loadFailed: 'تعذّر تحميل الدردشة المباشرة.',
+    retry: 'إعادة المحاولة',
+  ),
+  'ja': LiveChatStrings(
+    liveChat: 'ライブチャット',
+    connecting: 'チャットに接続中…',
+    loadFailed: 'ライブチャットを読み込めませんでした。',
+    retry: '再試行',
+  ),
+  'ko': LiveChatStrings(
+    liveChat: '실시간 채팅',
+    connecting: '채팅 연결 중…',
+    loadFailed: '실시간 채팅을 불러올 수 없습니다.',
+    retry: '다시 시도',
+  ),
+  'zh': LiveChatStrings(
+    liveChat: '直播聊天',
+    connecting: '正在连接聊天…',
+    loadFailed: '无法加载直播聊天。',
+    retry: '重试',
+  ),
+};
+
+LiveChatStrings liveChatStringsFor(String languageCode) =>
+    _liveChatStringsByLanguage[languageCode.toLowerCase()] ??
+    _enLiveChatStrings;
+
+/// Read-only live-chat panel for live streams (SmartTube V2 polling).
+///
+/// Polls with the server-provided wait hint, sticks to the bottom while
+/// the reader is near it, and un-sticks when they scroll up. Sending
+/// messages is out of scope for this iteration (requires a signed-in
+/// SmartTube session).
+class LiveChatPanel extends StatefulWidget {
+  const LiveChatPanel({super.key, required this.videoId});
+
+  final String videoId;
+
+  @override
+  State<LiveChatPanel> createState() => _LiveChatPanelState();
+}
+
+class _LiveChatPanelState extends State<LiveChatPanel> {
+  static const _maxMessages = 250;
+
+  final _scrollController = ScrollController();
+  final _messages = <LiveChatMessage>[];
+  String? _nextKey;
+  Timer? _timer;
+  bool _loading = true;
+  bool _error = false;
+  bool _stickBottom = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+    _start();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    _stickBottom = position.pixels >= position.maxScrollExtent - 96;
+  }
+
+  Future<void> _start() async {
+    setState(() {
+      _loading = _messages.isEmpty;
+      _error = false;
+    });
+    try {
+      final page = await SmartTubeChannel.getLiveChatStart(widget.videoId);
+      _apply(page);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = true;
+      });
+      _schedule(3000);
+    }
+  }
+
+  Future<void> _poll() async {
+    final key = _nextKey;
+    if (key == null || key.isEmpty) {
+      _schedule(3000);
+      return;
+    }
+    try {
+      final page = await SmartTubeChannel.getLiveChat(key);
+      _apply(page);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _error = true);
+      _schedule(3000);
+    }
+  }
+
+  void _apply(LiveChatPage page) {
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _error = false;
+      _nextKey = page.nextKey;
+      if (page.removals.isNotEmpty) {
+        final removedIds = page.removals.toSet();
+        _messages.removeWhere(
+            (m) => m.id != null && removedIds.contains(m.id));
+      }
+      _messages.addAll(page.messages);
+      if (_messages.length > _maxMessages) {
+        _messages.removeRange(0, _messages.length - _maxMessages);
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_stickBottom &&
+          mounted &&
+          _scrollController.hasClients &&
+          _messages.isNotEmpty) {
+        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+      }
+    });
+    _schedule(page.waitMs);
+  }
+
+  void _schedule(int waitMs) {
+    _timer?.cancel();
+    if (!mounted) return;
+    _timer = Timer(Duration(milliseconds: waitMs.clamp(700, 5000)), _poll);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = liveChatStringsFor(
+        Localizations.localeOf(context).languageCode);
+    final theme = Theme.of(context);
+
+    if (_loading && _messages.isEmpty) {
+      return SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.62,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 12),
+              Text(
+                strings.connecting,
+                style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_error && _messages.isEmpty) {
+      return SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.62,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.wifi_off,
+                  size: 36, color: theme.colorScheme.onSurfaceVariant),
+              const SizedBox(height: 12),
+              Text(
+                strings.loadFailed,
+                style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 8),
+              TextButton(onPressed: _start, child: Text(strings.retry)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.62,
+      child: ListView.builder(
+        controller: _scrollController,
+        padding: const EdgeInsets.only(top: 4, bottom: 12),
+        itemCount: _messages.length,
+        itemBuilder: (context, index) {
+          return _LiveChatTile(message: _messages[index]);
+        },
+      ),
+    );
+  }
+}
+
+class _LiveChatTile extends StatelessWidget {
+  const _LiveChatTile({required this.message});
+
+  final LiveChatMessage message;
+
+  String? get _timeLabel {
+    final timestampUs = message.timestampUs;
+    if (timestampUs == null) return null;
+    final date = DateTime.fromMicrosecondsSinceEpoch(timestampUs);
+    final hh = date.hour.toString().padLeft(2, '0');
+    final mm = date.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
+  }
+
+  IconData? get _badgeIcon {
+    final kind = message.kind ?? '';
+    if (kind.contains('PaidMessage')) return Icons.attach_money;
+    if (kind.contains('Membership')) return Icons.emoji_events_outlined;
+    if (kind.contains('PaidSticker')) return Icons.sticker_outlined;
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final mutedColor = theme.colorScheme.onSurfaceVariant;
+    final badgeIcon = _badgeIcon;
+    final timeLabel = _timeLabel;
+    final photo = message.photo;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (photo != null && photo.isNotEmpty)
+            ClipOval(
+              child: ThumbnailImage.small(
+                url: photo,
+                width: 32,
+                height: 32,
+              ),
+            )
+          else
+            CircleAvatar(
+              radius: 16,
+              child: Icon(Icons.person, size: 16,
+                  color: theme.colorScheme.onSurfaceVariant),
+            ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        message.author ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                    if (badgeIcon != null) ...[
+                      const SizedBox(width: 4),
+                      Icon(badgeIcon, size: 13, color: Colors.amber),
+                    ],
+                    if (timeLabel != null) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        timeLabel,
+                        style: TextStyle(fontSize: 11, color: mutedColor),
+                      ),
+                    ],
+                  ],
+                ),
+                if ((message.text ?? '').isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      message.text!,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
