@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.Cache
 import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -46,12 +47,16 @@ class GrayJayEngine(private val appContext: Context) {
     private val nextAsyncId = AtomicLong(1L)
 
     private val okHttp = OkHttpClient.Builder()
+        .cache(Cache(File(appContext.cacheDir, "grayjay_http_cache"), 50L * 1024L * 1024L))
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
+
+    @Volatile
+    private var cipherWarmedUp = false
 
     private val streamCache = ConcurrentHashMap<String, CachedPayload>()
     private val streamCacheTtlMs = 5 * 60 * 1000L
@@ -136,6 +141,29 @@ class GrayJayEngine(private val appContext: Context) {
 
     suspend fun warmUp() {
         runCatching { ensureReady() }
+    }
+
+    /**
+     * Pre-warms YouTube's player JS, remote cipher solver, and BotGuard PoToken
+     * in the background so the user's first video opens in ~1-2s instead of ~19s.
+     */
+    suspend fun warmUpCipher() {
+        if (cipherWarmedUp) return
+        runCatching {
+            ensureReady()
+            if (cipherWarmedUp) return
+            val t0 = System.currentTimeMillis()
+            // "Me at the zoo" — permanent lightweight YouTube video
+            runJsAsyncString(
+                "__kevGetStreamInfo(\"jNQXAC9IVRw\", true)",
+                "warmUpCipher",
+                timeoutMs = 55_000L,
+            )
+            cipherWarmedUp = true
+            Log.d(TAG, "warmUpCipher() finished in ${System.currentTimeMillis() - t0}ms")
+        }.onFailure { e ->
+            Log.w(TAG, "warmUpCipher() failed: ${e.message}")
+        }
     }
 
     private fun bindHostFunctions(qjs: QuickJs) {
@@ -370,6 +398,7 @@ class GrayJayEngine(private val appContext: Context) {
             timeoutMs = 50_000L,
         )
         Log.d(TAG, "getStreamInfo($videoId, fast=$fast) completed in ${System.currentTimeMillis() - t0}ms")
+        cipherWarmedUp = true
         val existing = streamCache[videoId]
         if (!fast || existing == null || !existing.isFull || (now - existing.timestampMs > streamCacheTtlMs)) {
             streamCache[videoId] = CachedPayload(json, now, isFull = !fast)

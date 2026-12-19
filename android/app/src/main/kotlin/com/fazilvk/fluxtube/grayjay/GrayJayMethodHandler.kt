@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -25,8 +26,13 @@ class GrayJayMethodHandler(private val activity: Activity) : MethodChannel.Metho
     private val gson = Gson()
 
     init {
-        // Warm up QuickJS + GrayJay bytecode in the background so the first video/search doesn't stall.
-        scope.launch { engine.warmUp() }
+        // Warm up QuickJS + GrayJay bytecode immediately, then pre-warm player JS,
+        // cipher solver, and BotGuard after a short delay so Home loads first.
+        scope.launch {
+            engine.warmUp()
+            delay(3_000L)
+            engine.warmUpCipher()
+        }
     }
 
     @Volatile
