@@ -62,6 +62,18 @@ class GrayJayEngine(private val appContext: Context) {
     private val streamCache = ConcurrentHashMap<String, CachedPayload>()
     private val streamCacheTtlMs = 5 * 60 * 1000L
 
+    // Concurrent getStreamInfo callers for the same video (tap prefetch +
+    // watch screen) share one resolution instead of queueing the evalMutex
+    // twice.
+    private val streamInFlight =
+        ConcurrentHashMap<String, CompletableDeferred<String>>()
+
+    // Set when a real video resolution begins; the background warm-up
+    // (dummy "Me at the zoo" stream) becomes pointless at that point and
+    // must not queue a 10-20s BotGuard resolution behind the user's video.
+    @Volatile
+    private var realStreamRequested = false
+
     // --- Plugin saveState persistence -----------------------------------------
     // The plugin's enable() fetches YouTube's context pages with
     // Accept-Language: en-US and pre-fetches the home page from them; the first
@@ -247,10 +259,10 @@ class GrayJayEngine(private val appContext: Context) {
      * in the background so the user's first video opens in ~1-2s instead of ~19s.
      */
     suspend fun warmUpCipher() {
-        if (cipherWarmedUp) return
+        if (cipherWarmedUp || realStreamRequested) return
         runCatching {
             ensureReady()
-            if (cipherWarmedUp) return
+            if (cipherWarmedUp || realStreamRequested) return
             val t0 = System.currentTimeMillis()
             // "Me at the zoo" — permanent lightweight YouTube video
             runJsAsyncString(
@@ -510,19 +522,42 @@ class GrayJayEngine(private val appContext: Context) {
                 return cached.json
             }
         }
-        val t0 = System.currentTimeMillis()
-        val json = runJsAsyncString(
-            "__kevGetStreamInfo(${gson.toJson(videoId)}, ${if (fast) "true" else "false"})",
-            "getStreamInfo",
-            timeoutMs = 50_000L,
-        )
-        Log.d(TAG, "getStreamInfo($videoId, fast=$fast) completed in ${System.currentTimeMillis() - t0}ms")
-        cipherWarmedUp = true
-        val existing = streamCache[videoId]
-        if (!fast || existing == null || !existing.isFull || (now - existing.timestampMs > streamCacheTtlMs)) {
-            streamCache[videoId] = CachedPayload(json, now, isFull = !fast)
+
+        val key = "$videoId|$fast"
+        while (true) {
+            val existing = streamInFlight[key]
+            if (existing != null) {
+                Log.d(TAG, "getStreamInfo($videoId, fast=$fast) joined in-flight resolution")
+                return existing.await()
+            }
+            val own = CompletableDeferred<String>()
+            if (streamInFlight.putIfAbsent(key, own) != null) continue
+
+            realStreamRequested = true
+            val t0 = System.currentTimeMillis()
+            try {
+                val json = runJsAsyncString(
+                    "__kevGetStreamInfo(${gson.toJson(videoId)}, ${if (fast) "true" else "false"})",
+                    "getStreamInfo",
+                    timeoutMs = 50_000L,
+                )
+                Log.d(TAG, "getStreamInfo($videoId, fast=$fast) completed in ${System.currentTimeMillis() - t0}ms")
+                cipherWarmedUp = true
+                val existingCache = streamCache[videoId]
+                if (!fast || existingCache == null || !existingCache.isFull ||
+                    (now - existingCache.timestampMs > streamCacheTtlMs)
+                ) {
+                    streamCache[videoId] = CachedPayload(json, now, isFull = !fast)
+                }
+                own.complete(json)
+                return json
+            } catch (e: Exception) {
+                own.completeExceptionally(e)
+                throw e
+            } finally {
+                streamInFlight.remove(key)
+            }
         }
-        return json
     }
 
     suspend fun search(query: String, filter: String, nextPage: String?): String {

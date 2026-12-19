@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dartz/dartz.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -352,6 +354,21 @@ class WatchBloc extends Bloc<WatchEvent, WatchState> {
         isPipEnabled: false,
       );
       emit(newState);
+
+      // Start resolving the stream the moment the user taps, in parallel with
+      // navigation, so the watch screen's own fetch hits the cache or shares
+      // the in-flight resolution (the GrayJay engine dedups concurrent calls
+      // for the same video). On a cold start this also makes the tapped video
+      // - not the background warm-up dummy - pay the one-time BotGuard cost.
+      final videoId = event.details.id;
+      if (videoId.isNotEmpty) {
+        unawaited(
+          watchService.getNewPipeVideoDataFast(id: videoId).then(
+                (_) {},
+                onError: (_) {},
+              ),
+        );
+      }
     });
 
     // INVIDIOUS
