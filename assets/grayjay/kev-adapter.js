@@ -253,6 +253,188 @@
     return 'https://www.youtube.com/channel/' + s;
   }
 
+  // --- KevTube PoToken persistence (experiment) ----------------------------
+  // The plugin's saveState only persists its Innertube clientContext; the
+  // BotGuard PoTokens minted during a session live in the generator's
+  // generatedTokens map and are lost on process death, so every cold start
+  // pays the full BotGuard VM initialization before the first stream
+  // resolves. The plugin checks the global `existingBotguard` before
+  // creating a real generator, so when unexpired tokens were persisted in
+  // the saveState we install a stand-in generator that hands them out and
+  // the VM is never initialized. Ids without a restored token delegate to
+  // the real generator. Snapshot validity is capped at 2h; the engine
+  // invalidates the restored tokens if a stream resolution fails.
+  let __kevRestoredPoTokens = null;
+  let __kevLastSaveStateJson = '';
+
+  function __kevPoLog(msg) {
+    try {
+      if (typeof console !== 'undefined' && console.log) console.log(msg);
+    } catch (_) {}
+  }
+
+  function __kevPoLookup(id) {
+    const map = __kevRestoredPoTokens;
+    if (map) {
+      const now = Date.now();
+      if (id) {
+        const key = String(id);
+        const direct = map[key];
+        if (direct && direct.t && direct.exp > now) return direct.t;
+        // Newer plugin builds key entries by a binding key that embeds the
+        // id (e.g. "session:<visitorData>"), so fall back to a suffix match.
+        for (const k in map) {
+          if (k.length > key.length && k.endsWith(key)) {
+            const e = map[k];
+            if (e && e.t && e.exp > now) return e.t;
+          }
+        }
+      }
+      // Fall back to the session (visitor-bound) token: those entries are
+      // keyed by the long visitorData string, unlike 11-char video ids.
+      let best = null;
+      for (const k in map) {
+        const e = map[k];
+        if (!e || !e.t || e.exp <= now) continue;
+        if (k.length > 20 && (!best || e.exp > best.exp)) best = e;
+      }
+      if (best) return best.t;
+      for (const k in map) {
+        const e = map[k];
+        if (e && e.t && e.exp > now && (!best || e.exp > best.exp)) best = e;
+      }
+      if (best) return best.t;
+    }
+    return null;
+  }
+
+  function __kevPoDelegate(method, args) {
+    const cb = args.find(a => typeof a === 'function');
+    try {
+      if (global.existingBotguard && global.existingBotguard.__kevFake) {
+        global.existingBotguard = undefined;
+      }
+      if (typeof tryGetBotguard === 'function') {
+        __kevPoLog('[KevPoToken] no restored token for ' + method + ', delegating to real BotGuard');
+        tryGetBotguard(real => {
+          try { real[method].apply(real, args); }
+          catch (_) { if (cb) cb(undefined); }
+        });
+        return;
+      }
+    } catch (_) {}
+    if (cb) cb(undefined);
+  }
+
+  const __kevFakeBotguard = {
+    __kevFake: true,
+    provenance: 'engine',
+    generatedTokens: {},
+    getTokenOrCreate: function () {
+      const token = __kevPoLookup(arguments[0] || arguments[1]);
+      if (token) {
+        const cb = arguments[2];
+        if (typeof cb === 'function') cb(token);
+        return;
+      }
+      __kevPoDelegate('getTokenOrCreate', Array.prototype.slice.call(arguments));
+    },
+    getTokenOrCreateCustom: function () {
+      const token = __kevPoLookup(arguments[0]);
+      if (token) {
+        const cb = arguments[1];
+        if (typeof cb === 'function') cb(token);
+        return;
+      }
+      __kevPoDelegate('getTokenOrCreateCustom', Array.prototype.slice.call(arguments));
+    },
+    refreshMinter: function (cb) { if (typeof cb === 'function') cb(true); },
+    generateBase64: function () {
+      const token = __kevPoLookup(arguments[0] || arguments[1]);
+      if (token) {
+        const cb = arguments[2];
+        if (typeof cb === 'function') cb(token);
+        return;
+      }
+      __kevPoDelegate('generateBase64', Array.prototype.slice.call(arguments));
+    },
+  };
+
+  function __kevApplyRestoredPoTokens(toks) {
+    const now = Date.now();
+    const fresh = {};
+    let count = 0;
+    if (toks && typeof toks === 'object') {
+      for (const k in toks) {
+        const e = toks[k];
+        if (e && typeof e.t === 'string' && e.t.length > 0 && typeof e.exp === 'number' && e.exp > now) {
+          fresh[k] = { t: e.t, exp: e.exp };
+          count++;
+        }
+      }
+    }
+    if (count > 0) {
+      __kevRestoredPoTokens = fresh;
+      __kevFakeBotguard.generatedTokens = {};
+      for (const k in fresh) {
+        __kevFakeBotguard.generatedTokens[k] = {
+          tokenBase64: fresh[k].t,
+          expires: Math.max(0, Math.round((fresh[k].exp - now) / 1000)),
+        };
+      }
+      global.existingBotguard = __kevFakeBotguard;
+      __kevPoLog('[KevPoToken] restored ' + count + ' PoToken(s); BotGuard VM init will be skipped');
+    } else {
+      __kevRestoredPoTokens = null;
+      try {
+        if (global.existingBotguard && global.existingBotguard.__kevFake) {
+          global.existingBotguard = undefined;
+        }
+      } catch (_) {}
+    }
+  }
+
+  function __kevMergePoTokens(stateStr) {
+    try {
+      const now = Date.now();
+      const maxExp = now + 2 * 60 * 60 * 1000;
+      const out = {};
+      const inst = global.existingBotguard;
+      if (inst && inst.__kevFake && __kevRestoredPoTokens) {
+        for (const k in __kevRestoredPoTokens) {
+          const e = __kevRestoredPoTokens[k];
+          if (e && e.t && e.exp > now) out[k] = { t: e.t, exp: e.exp };
+        }
+      } else if (inst && !inst.__kevFake && inst.generatedTokens) {
+        for (const k in inst.generatedTokens) {
+          const v = inst.generatedTokens[k];
+          if (!v || !v.tokenBase64) continue;
+          let exp = 0;
+          if (typeof v.refreshAtMs === 'number' && v.refreshAtMs > 0) {
+            exp = v.refreshAtMs;
+          } else if (typeof v.expires === 'number') {
+            if (v.expires > 1e11) {
+              exp = v.expires;
+            } else {
+              const base = (typeof v.createdAtMs === 'number' && v.createdAtMs > 0) ? v.createdAtMs : now;
+              exp = base + v.expires * 1000;
+            }
+          }
+          if (!exp) exp = maxExp;
+          if (exp > maxExp) exp = maxExp;
+          if (exp <= now) continue;
+          out[k] = { t: v.tokenBase64, exp: exp };
+        }
+      }
+      if (!Object.keys(out).length) return stateStr;
+      const parsed = JSON.parse(stateStr);
+      parsed.__kevPoTokens = out;
+      return JSON.stringify(parsed);
+    } catch (_) {
+      return stateStr;
+    }
+  }
+
   global.__kevEnable = function (configJsonStr, settingsJsonStr, saveStateStr) {
     const conf = typeof configJsonStr === 'string' ? JSON.parse(configJsonStr) : (configJsonStr || {});
     const userSettings = settingsJsonStr ? (typeof settingsJsonStr === 'string' ? JSON.parse(settingsJsonStr) : settingsJsonStr) : {};
@@ -273,10 +455,29 @@
       }
     }
     const merged = Object.assign(defaults, userSettings);
+    // KevTube experiment: pull any persisted PoTokens out of the saveState
+    // (see __kevMergePoTokens) and install the stand-in BotGuard generator
+    // before the plugin enables, then hand the plugin its state without our
+    // extra field.
+    let cleanSaveStateStr = saveStateStr || undefined;
+    try {
+      if (typeof cleanSaveStateStr === 'string' &&
+          cleanSaveStateStr.indexOf('__kevPoTokens') !== -1) {
+        const parsedState = JSON.parse(cleanSaveStateStr);
+        const toks = parsedState.__kevPoTokens;
+        delete parsedState.__kevPoTokens;
+        cleanSaveStateStr = JSON.stringify(parsedState);
+        __kevApplyRestoredPoTokens(toks);
+      } else {
+        __kevApplyRestoredPoTokens(null);
+      }
+    } catch (_) {
+      __kevApplyRestoredPoTokens(null);
+    }
     // With a saved state the plugin skips the en-US context fetch AND marks the
     // en-US home prefetch as consumed, so getHome() fetches the real
     // authenticated home (personalized feed) instead of a global one.
-    source.enable(conf, merged, saveStateStr || undefined);
+    source.enable(conf, merged, cleanSaveStateStr);
     return JSON.stringify({ ok: true });
   };
 
@@ -284,7 +485,41 @@
     try {
       if (typeof source.saveState !== 'function') return '';
       const state = source.saveState();
-      return (state && typeof state === 'string') ? state : '';
+      if (!state || typeof state !== 'string') return '';
+      const merged = __kevMergePoTokens(state);
+      __kevLastSaveStateJson = merged;
+      return merged;
+    } catch (_) {
+      return '';
+    }
+  };
+
+  // Returns the full saveState (now including any minted PoTokens) only when
+  // it changed since the last __kevSaveState call, so the engine can persist
+  // fresh tokens without rewriting SharedPreferences on every request.
+  global.__kevSnapshotPoTokens = function () {
+    try {
+      const before = __kevLastSaveStateJson;
+      const s = global.__kevSaveState();
+      if (!s || s === before) return '';
+      __kevPoLog('[KevPoToken] snapshot updated (' + s.length + ' bytes)');
+      return s;
+    } catch (_) {
+      return '';
+    }
+  };
+
+  // Drops the stand-in generator and any restored tokens (used by the engine
+  // when a stream resolution fails, e.g. a restored token was rejected), so
+  // the next request initializes the real BotGuard again.
+  global.__kevInvalidatePoTokens = function () {
+    try {
+      __kevRestoredPoTokens = null;
+      if (global.existingBotguard && global.existingBotguard.__kevFake) {
+        global.existingBotguard = undefined;
+      }
+      __kevPoLog('[KevPoToken] invalidated; real BotGuard will be used from now on');
+      return global.__kevSaveState() || '';
     } catch (_) {
       return '';
     }

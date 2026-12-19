@@ -26,14 +26,21 @@ class GrayJayMethodHandler(private val activity: Activity) : MethodChannel.Metho
     private val gson = Gson()
 
     init {
-        // Warm up QuickJS + GrayJay bytecode immediately, then pre-warm player JS,
-        // cipher solver, and BotGuard after a short delay so Home loads first.
+        // Warm up QuickJS + GrayJay bytecode immediately. The cipher/BotGuard
+        // warm-up is triggered as soon as the first Home feed lands (see
+        // getHomeFeed below) so it never races the initial Home load; the
+        // delayed backstop covers sessions that never visit Home. Both paths
+        // are guarded in the engine (cipherWarmedUp / realStreamRequested /
+        // warmupInFlight), so extra triggers are no-ops.
         scope.launch {
             engine.warmUp()
-            delay(3_000L)
+            delay(12_000L)
             engine.warmUpCipher()
         }
     }
+
+    @Volatile
+    private var homeWarmupTriggered = false
 
     @Volatile
     private var pendingLoginResult: MethodChannel.Result? = null
@@ -95,7 +102,14 @@ class GrayJayMethodHandler(private val activity: Activity) : MethodChannel.Metho
                 val repliesPage = call.argument<String>("repliesPage") ?: return missingArg(result, "repliesPage is required")
                 launchString(result) { engine.getCommentReplies(repliesPage) }
             }
-            "getHomeFeed" -> launchString(result) { engine.getHomeFeed() }
+            "getHomeFeed" -> launchString(result) {
+                val feed = engine.getHomeFeed()
+                if (!homeWarmupTriggered) {
+                    homeWarmupTriggered = true
+                    scope.launch { engine.warmUpCipher() }
+                }
+                feed
+            }
             "getShorts" -> {
                 val nextPage = call.argument<String>("nextPage")
                 launchString(result) { engine.getShorts(nextPage) }

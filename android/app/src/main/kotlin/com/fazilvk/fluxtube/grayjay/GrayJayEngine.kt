@@ -30,6 +30,7 @@ import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -73,6 +74,10 @@ class GrayJayEngine(private val appContext: Context) {
     // must not queue a 10-20s BotGuard resolution behind the user's video.
     @Volatile
     private var realStreamRequested = false
+
+    // Guards against two warm-up triggers (Home-done and the init backstop)
+    // queueing a second dummy resolution behind the first one.
+    private val warmupInFlight = AtomicBoolean(false)
 
     // --- Plugin saveState persistence -----------------------------------------
     // The plugin's enable() fetches YouTube's context pages with
@@ -124,6 +129,30 @@ class GrayJayEngine(private val appContext: Context) {
             val state = qjs.evaluate<String>("__kevSaveState();", "saveState")
             persistSaveState(state)
         }.onFailure { Log.w(TAG, "Failed to capture plugin saveState: ${it.message}") }
+    }
+
+    /**
+     * Persists the plugin saveState (which now embeds any freshly minted
+     * BotGuard PoTokens, see the adapter) when it changed. No-op when the
+     * adapter reports no changes.
+     */
+    private suspend fun snapshotPoTokens() {
+        runCatching { runJsString("__kevSnapshotPoTokens();", "snapPo") }
+            .getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { persistSaveState(it) }
+    }
+
+    /**
+     * Drops restored PoTokens after a failed resolution (e.g. the server
+     * rejected a restored token) and persists the clean state, so the next
+     * cold start initializes the real BotGuard again.
+     */
+    private suspend fun invalidatePoTokens() {
+        runCatching { runJsString("__kevInvalidatePoTokens();", "invalidatePo") }
+            .getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { persistSaveState(it) }
     }
     // ---------------------------------------------------------------------------
 
@@ -260,20 +289,26 @@ class GrayJayEngine(private val appContext: Context) {
      */
     suspend fun warmUpCipher() {
         if (cipherWarmedUp || realStreamRequested) return
-        runCatching {
-            ensureReady()
-            if (cipherWarmedUp || realStreamRequested) return
-            val t0 = System.currentTimeMillis()
-            // "Me at the zoo" — permanent lightweight YouTube video
-            runJsAsyncString(
-                "__kevGetStreamInfo(\"jNQXAC9IVRw\", true)",
-                "warmUpCipher",
-                timeoutMs = 55_000L,
-            )
-            cipherWarmedUp = true
-            Log.d(TAG, "warmUpCipher() finished in ${System.currentTimeMillis() - t0}ms")
-        }.onFailure { e ->
-            Log.w(TAG, "warmUpCipher() failed: ${e.message}")
+        if (!warmupInFlight.compareAndSet(false, true)) return
+        try {
+            runCatching {
+                ensureReady()
+                if (cipherWarmedUp || realStreamRequested) return
+                val t0 = System.currentTimeMillis()
+                // "Me at the zoo" — permanent lightweight YouTube video
+                runJsAsyncString(
+                    "__kevGetStreamInfo(\"jNQXAC9IVRw\", true)",
+                    "warmUpCipher",
+                    timeoutMs = 55_000L,
+                )
+                cipherWarmedUp = true
+                snapshotPoTokens()
+                Log.d(TAG, "warmUpCipher() finished in ${System.currentTimeMillis() - t0}ms")
+            }.onFailure { e ->
+                Log.w(TAG, "warmUpCipher() failed: ${e.message}")
+            }
+        } finally {
+            warmupInFlight.set(false)
         }
     }
 
@@ -550,8 +585,10 @@ class GrayJayEngine(private val appContext: Context) {
                     streamCache[videoId] = CachedPayload(json, now, isFull = !fast)
                 }
                 own.complete(json)
+                snapshotPoTokens()
                 return json
             } catch (e: Exception) {
+                invalidatePoTokens()
                 own.completeExceptionally(e)
                 throw e
             } finally {
