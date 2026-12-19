@@ -212,7 +212,7 @@ class SmartTubeEngine(private val appContext: Context) {
 
     private fun videoFormatJson(format: PlayerFormat, isVideoOnly: Boolean): JsonObject {
         val mime = format.mimeType
-        val container = mime?.substringAfter('/').substringBefore(';')
+        val container = mime?.substringAfter('/')?.substringBefore(';')
         val resolution = format.qualityLabel
             ?: if (format.width != null && format.height != null) "${format.width}x${format.height}" else null
         return JsonObject().apply {
@@ -236,7 +236,7 @@ class SmartTubeEngine(private val appContext: Context) {
 
     private fun audioFormatJson(format: PlayerFormat): JsonObject {
         val mime = format.mimeType
-        val container = mime?.substringAfter('/').substringBefore(';')
+        val container = mime?.substringAfter('/')?.substringBefore(';')
         val track = format.audioTrack
         val trackType = when {
             track?.autoDubbed == true -> "DUBBED"
