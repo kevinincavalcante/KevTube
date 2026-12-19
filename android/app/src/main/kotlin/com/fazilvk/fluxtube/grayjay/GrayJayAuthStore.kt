@@ -78,29 +78,44 @@ class GrayJayAuthStore(context: Context) {
     ) {
         val domain = domainOf(url) ?: return
 
-        val hasCookie = existingHeaderNames.any { it.equals("cookie", ignoreCase = true) }
-        if (!hasCookie) {
-            val merged = LinkedHashMap<String, String>()
-            // 1. Ephemeral session cookies
-            val jar = ephemeralJars[clientId]
-            if (jar != null) {
-                for ((dom, kvs) in jar) {
-                    if (domainMatches(domain, dom)) {
-                        merged.putAll(kvs)
-                    }
+        // The plugin sends its own Cookie header on some requests (e.g.
+        // "PREF=hl=en&gl=US" on home/context page fetches). Append the session
+        // and auth cookies to any existing value instead of skipping: skipping
+        // made every home reload fetch an anonymous, en-US/gl=US page even
+        // when the user was logged in.
+        val existingCookieValue = headersBuilder["Cookie"]
+
+        val merged = LinkedHashMap<String, String>()
+        // 1. Ephemeral session cookies
+        val jar = ephemeralJars[clientId]
+        if (jar != null) {
+            for ((dom, kvs) in jar) {
+                if (domainMatches(domain, dom)) {
+                    merged.putAll(kvs)
                 }
             }
-            // 2. Authenticated account cookies when requested
-            if (useAuth && isLoggedIn()) {
-                for ((dom, kvs) in authCookies) {
-                    if (domainMatches(domain, dom)) {
-                        merged.putAll(kvs)
-                    }
+        }
+        // 2. Authenticated account cookies when requested
+        if (useAuth && isLoggedIn()) {
+            for ((dom, kvs) in authCookies) {
+                if (domainMatches(domain, dom)) {
+                    merged.putAll(kvs)
                 }
             }
-            if (merged.isNotEmpty()) {
-                val cookieHeader = merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
-                headersBuilder.add("Cookie", cookieHeader)
+        }
+        if (merged.isNotEmpty()) {
+            val existingPairs = existingCookieValue
+                ?.split(";")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?: emptyList()
+            // Cookies already present in the request keep precedence (e.g. PREF)
+            val existingNames = existingPairs.map { it.substringBefore('=').trim().lowercase() }.toSet()
+            val extra = merged.entries.filter { it.key.lowercase() !in existingNames }
+            if (extra.isNotEmpty()) {
+                val combined = (existingPairs + extra.map { "${it.key}=${it.value}" }).joinToString("; ")
+                if (existingCookieValue != null) headersBuilder.set("Cookie", combined)
+                else headersBuilder.add("Cookie", combined)
             }
         }
 

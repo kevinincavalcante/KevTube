@@ -143,6 +143,7 @@ class GrayJayMethodHandler(private val activity: Activity) : MethodChannel.Metho
     private fun handleLogout(result: MethodChannel.Result) {
         scope.launch {
             engine.authStore.clearLoginSession()
+            engine.clearSavedState()
             runCatching { engine.reEnable() }
             mainHandler.post { result.success(true) }
         }

@@ -253,7 +253,7 @@
     return 'https://www.youtube.com/channel/' + s;
   }
 
-  global.__kevEnable = function (configJsonStr, settingsJsonStr) {
+  global.__kevEnable = function (configJsonStr, settingsJsonStr, saveStateStr) {
     const conf = typeof configJsonStr === 'string' ? JSON.parse(configJsonStr) : (configJsonStr || {});
     const userSettings = settingsJsonStr ? (typeof settingsJsonStr === 'string' ? JSON.parse(settingsJsonStr) : settingsJsonStr) : {};
     if (userSettings.region && typeof userSettings.region === 'string' && userSettings.region.length === 2) {
@@ -273,8 +273,21 @@
       }
     }
     const merged = Object.assign(defaults, userSettings);
-    source.enable(conf, merged);
+    // With a saved state the plugin skips the en-US context fetch AND marks the
+    // en-US home prefetch as consumed, so getHome() fetches the real
+    // authenticated home (personalized feed) instead of a global one.
+    source.enable(conf, merged, saveStateStr || undefined);
     return JSON.stringify({ ok: true });
+  };
+
+  global.__kevSaveState = function () {
+    try {
+      if (typeof source.saveState !== 'function') return '';
+      const state = source.saveState();
+      return (state && typeof state === 'string') ? state : '';
+    } catch (_) {
+      return '';
+    }
   };
 
   global.__kevSearchSuggestions = function (query) {

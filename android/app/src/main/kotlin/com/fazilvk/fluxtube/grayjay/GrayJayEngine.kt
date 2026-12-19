@@ -62,6 +62,59 @@ class GrayJayEngine(private val appContext: Context) {
     private val streamCache = ConcurrentHashMap<String, CachedPayload>()
     private val streamCacheTtlMs = 5 * 60 * 1000L
 
+    // --- Plugin saveState persistence -----------------------------------------
+    // The plugin's enable() fetches YouTube's context pages with
+    // Accept-Language: en-US and pre-fetches the home page from them; the first
+    // getHome() then returns that global en-US feed. When a saveState is passed,
+    // enable() skips that fetch entirely and marks the prefetch as consumed, so
+    // getHome() fetches the real authenticated home (personalized feed) instead
+    // of the en-US prefetch. Persist the state across engine restarts, gated on
+    // the login session and a max age so stale contexts self-heal.
+    private val saveStateMaxAgeMs = 7L * 24 * 60 * 60 * 1000L
+
+    private fun statePrefs() =
+        appContext.getSharedPreferences("grayjay_plugin_state", Context.MODE_PRIVATE)
+
+    private fun loadSaveState(): String? {
+        val prefs = statePrefs()
+        val stateWasAuth = prefs.getBoolean("save_state_auth", false)
+        if (stateWasAuth != authStore.isLoggedIn()) return null
+        val ts = prefs.getLong("save_state_ts", 0L)
+        if (ts <= 0L || System.currentTimeMillis() - ts > saveStateMaxAgeMs) return null
+        return prefs.getString("save_state", null)
+    }
+
+    private fun persistSaveState(saveStateJson: String?) {
+        val prefs = statePrefs()
+        if (saveStateJson.isNullOrBlank()) {
+            prefs.edit().remove("save_state").apply()
+            return
+        }
+        prefs.edit()
+            .putString("save_state", saveStateJson)
+            .putBoolean("save_state_auth", authStore.isLoggedIn())
+            .putLong("save_state_ts", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun clearSavedState() {
+        statePrefs().edit().clear().apply()
+    }
+
+    private fun enableExpression(configJson: String, settingsJson: String): String {
+        val saveState = loadSaveState()
+        val saveStateArg = saveState?.let { ", ${gson.toJson(it)}" } ?: ""
+        return "__kevEnable(${gson.toJson(configJson)}, ${gson.toJson(settingsJson)}$saveStateArg);"
+    }
+
+    private fun captureAndPersistSaveState(qjs: QuickJs) {
+        runCatching {
+            val state = qjs.evaluate<String>("__kevSaveState();", "saveState")
+            persistSaveState(state)
+        }.onFailure { Log.w(TAG, "Failed to capture plugin saveState: ${it.message}") }
+    }
+    // ---------------------------------------------------------------------------
+
     @Volatile
     private var quickJs: QuickJs? = null
 
@@ -125,8 +178,8 @@ class GrayJayEngine(private val appContext: Context) {
 
                 qjs.evaluate<Any?>(adapter, "kev-adapter.js")
                 val settingsJson = gson.toJson(mapOf("region" to deviceRegionCode()))
-                val enableExpr = "__kevEnable(${gson.toJson(configJson)}, ${gson.toJson(settingsJson)});"
-                qjs.evaluate<String>(enableExpr, "enable")
+                qjs.evaluate<String>(enableExpression(configJson, settingsJson), "enable")
+                captureAndPersistSaveState(qjs)
 
                 quickJs = qjs
                 Log.d(TAG, "ensureReady() finished in ${System.currentTimeMillis() - t0}ms (bytecodeCache=$evaluatedFromCache, region=${deviceRegionCode()})")
@@ -165,6 +218,23 @@ class GrayJayEngine(private val appContext: Context) {
             gson.toJson(root)
         } catch (_: Exception) {
             rawBody
+        }
+    }
+
+    /**
+     * The plugin's HTML page requests (home/context) carry the cookie
+     * "PREF=hl=en&gl=US", which forces US/global content even for logged-in
+     * users in other regions. Keep hl=en (the plugin's parsers rely on
+     * English text) but point gl at the device region so home/trending pages
+     * return regional content.
+     */
+    private fun localizePrefCookie(headersBuilder: okhttp3.Headers.Builder) {
+        val cookie = headersBuilder["Cookie"] ?: return
+        if (!cookie.contains("gl=US")) return
+        val region = deviceRegionCode()
+        val localized = cookie.replace(Regex("(PREF=[^;]*?)gl=US"), "$1gl=$region")
+        if (localized != cookie) {
+            headersBuilder.set("Cookie", localized)
         }
     }
 
@@ -298,6 +368,11 @@ class GrayJayEngine(private val appContext: Context) {
             headersBuilder = headersBuilder,
             existingHeaderNames = existingNames,
         )
+        // Regionalize the plugin's PREF cookie (gl=US -> device region) on
+        // YouTube page/API requests; no-op when no Cookie header is present.
+        if (url.contains("youtube.com")) {
+            localizePrefCookie(headersBuilder)
+        }
 
         val contentType = rawHeaders.entries
             .firstOrNull { it.key.equals("content-type", ignoreCase = true) }
@@ -419,7 +494,11 @@ class GrayJayEngine(private val appContext: Context) {
         }
         val configJson = withContext(Dispatchers.IO) { readAsset("assets/grayjay/YoutubeConfig.json") }
         val settingsJson = gson.toJson(mapOf("region" to deviceRegionCode()))
-        runJsString("__kevEnable(${gson.toJson(configJson)}, ${gson.toJson(settingsJson)});", "reEnable")
+        runJsString(enableExpression(configJson, settingsJson), "reEnable")
+        // reEnable happens after login/logout: persist a fresh state so the next
+        // engine start restores the matching (auth or anon) plugin context.
+        runCatching { runJsString("__kevSaveState();", "saveState") }
+            .getOrNull()?.let { persistSaveState(it) }
     }
 
     suspend fun getStreamInfo(videoId: String, fast: Boolean): String {
