@@ -1,15 +1,18 @@
 // ignore_for_file: public_member_api_docs, sort_constructors_first
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/application.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:injectable/injectable.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fluxtube/core/enums.dart';
 import 'package:fluxtube/domain/core/failure/main_failure.dart';
 import 'package:fluxtube/domain/home/home_services.dart';
 import 'package:fluxtube/domain/home_recommendation/home_recommendation_service.dart';
+import 'package:fluxtube/domain/search/models/newpipe/newpipe_search_resp.dart';
 import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/trending/models/invidious/invidious_trending_resp.dart';
 import 'package:fluxtube/domain/trending/models/newpipe/newpipe_trending_resp.dart';
@@ -271,6 +274,25 @@ class TrendingBloc extends Bloc<TrendingEvent, TrendingState> {
       if (state.personalizedFeedResult.isNotEmpty && state.isPersonalizedFeedCacheValid) {
         return emit(state);
       }
+      // Cold start: hydrate from the disk cache so Home renders the last
+      // feed immediately instead of a skeleton. Freshness follows the same
+      // 30-minute rule as the in-memory cache - a stale entry renders now
+      // and the fetch below refreshes it in the background.
+      if (state.personalizedFeedResult.isEmpty) {
+        final cached = await _loadFeedDiskCache();
+        if (cached != null && cached.isNotEmpty && !emit.isDone) {
+          final cachedAt = await _loadFeedDiskCacheTime();
+          emit(state.copyWith(
+            personalizedFeedResult: cached,
+            fetchPersonalizedFeedStatus: ApiStatus.loaded,
+            personalizedFeedDisplayCount: cached.length.clamp(0, 10),
+            hasMorePersonalizedContent: true,
+            personalizedFeedQueryOffset: 4,
+            personalizedFeedLastFetched: cachedAt,
+          ));
+          if (state.isPersonalizedFeedCacheValid) return;
+        }
+      }
       await _fetchPersonalizedFeed(event, emit);
     });
 
@@ -327,6 +349,7 @@ class TrendingBloc extends Bloc<TrendingEvent, TrendingState> {
               ...state.personalizedFeedResult,
               ...uniqueItems
             ];
+            unawaited(_saveFeedDiskCache(updatedList));
             emit(state.copyWith(
               personalizedFeedResult: updatedList,
               personalizedFeedDisplayCount: updatedList.length,
@@ -342,7 +365,11 @@ class TrendingBloc extends Bloc<TrendingEvent, TrendingState> {
   }
 
   Future<void> _fetchPersonalizedFeed(dynamic event, Emitter<TrendingState> emit) async {
-    emit(state.copyWith(fetchPersonalizedFeedStatus: ApiStatus.loading));
+    // Keep the loaded status (and any disk-cached items on screen) during a
+    // background refresh; only show the skeleton when there is nothing yet.
+    if (state.personalizedFeedResult.isEmpty) {
+      emit(state.copyWith(fetchPersonalizedFeedStatus: ApiStatus.loading));
+    }
 
     // Initial load: fetch 4 queries worth of content
     final result = await homeRecommendationService.getPersonalizedFeed(
@@ -363,6 +390,7 @@ class TrendingBloc extends Bloc<TrendingEvent, TrendingState> {
       },
       (items) {
         if (!emit.isDone) {
+          unawaited(_saveFeedDiskCache(items));
           emit(state.copyWith(
             personalizedFeedResult: items,
             fetchPersonalizedFeedStatus: ApiStatus.loaded,
@@ -421,6 +449,53 @@ class TrendingBloc extends Bloc<TrendingEvent, TrendingState> {
             lastUsedRegion: settingsBloc.state.defaultRegion,
             newPipeTrendingLastFetched: DateTime.now()));
     emit(_state);
+  }
+
+  // --- Personalized feed disk cache ---------------------------------------
+  // The in-memory cache dies with the process, so every cold start showed
+  // a skeleton until GrayJay answered. Persist the last feed locally and
+  // hydrate from it on start (see GetPersonalizedFeed handler).
+  static const _feedCacheKey = 'personalized_feed_cache_v1';
+  static const _feedCacheTsKey = 'personalized_feed_cache_ts_v1';
+
+  Future<List<NewPipeSearchItem>?> _loadFeedDiskCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_feedCacheKey);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      final items = decoded
+          .map((e) => NewPipeSearchItem.fromJson(e as Map<String, dynamic>))
+          .toList();
+      return items.isEmpty ? null : items;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<DateTime?> _loadFeedDiskCacheTime() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_feedCacheTsKey);
+      return raw == null ? null : DateTime.tryParse(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _saveFeedDiskCache(List<dynamic> items) async {
+    try {
+      final typed = items.whereType<NewPipeSearchItem>().take(40).toList();
+      if (typed.isEmpty) return;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+          _feedCacheKey, jsonEncode(typed.map((e) => e.toJson()).toList()));
+      await prefs.setString(
+          _feedCacheTsKey, DateTime.now().toIso8601String());
+    } catch (_) {
+      // Best-effort cache: failures must never break the feed.
+      return;
+    }
   }
 
   @override

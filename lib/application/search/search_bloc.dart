@@ -18,6 +18,13 @@ part 'search_bloc.freezed.dart';
 class SearchBloc extends Bloc<SearchEvent, SearchState> {
   final SearchService searchService;
   final SearchHistoryService searchHistoryService;
+
+  // Suggestion coalescing: at most one suggestion request in flight.
+  // Newer queries replace the pending one instead of queueing stale calls
+  // behind the (single-mutex) GrayJay engine, where they piled up and
+  // starved everything behind them (notably the Home feed).
+  GetSearchSuggestion? _pendingSuggestion;
+  bool _suggestionRunning = false;
   SearchBloc(
     this.searchService,
     this.searchHistoryService,
@@ -34,14 +41,25 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
       }
     });
 
-    //get suggestions
+    //get suggestions (coalesced: one in flight, latest query wins)
     on<GetSearchSuggestion>((event, emit) async {
-      if (event.serviceType == YouTubeServices.invidious.name) {
-        await _fetchInvidiousSearchSuggestion(event, emit);
-      } else if (isOnDeviceYouTubeService(event.serviceType)) {
-        await _fetchNewPipeSearchSuggestion(event, emit);
-      } else {
-        await _fetchPipedSearchSuggestion(event, emit);
+      _pendingSuggestion = event;
+      if (_suggestionRunning) return;
+      _suggestionRunning = true;
+      try {
+        while (_pendingSuggestion != null && !emit.isDone) {
+          final current = _pendingSuggestion!;
+          _pendingSuggestion = null;
+          if (current.serviceType == YouTubeServices.invidious.name) {
+            await _fetchInvidiousSearchSuggestion(current, emit);
+          } else if (isOnDeviceYouTubeService(current.serviceType)) {
+            await _fetchNewPipeSearchSuggestion(current, emit);
+          } else {
+            await _fetchPipedSearchSuggestion(current, emit);
+          }
+        }
+      } finally {
+        _suggestionRunning = false;
       }
     });
 
