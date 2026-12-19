@@ -30,9 +30,12 @@ class HomeRecommendationImpl implements HomeRecommendationService {
     try {
       final stopwatch = Stopwatch()..start();
 
-      // When GrayJay is active and the user opted into YouTube login,
-      // prefer their real personalized YouTube Home feed first.
-      if (serviceType == YouTubeServices.grayjay.name &&
+      // When an on-device engine is active and the user opted into YouTube
+      // login, prefer their real personalized YouTube Home feed first. The
+      // GrayJay engine (and its login) is present regardless of the selected
+      // playback source - e.g. SmartTube only replaces stream resolution -
+      // so this must not be gated on the GrayJay *service* alone.
+      if (isOnDeviceYouTubeService(serviceType) &&
           await GrayJayChannel.getAuthStatus()) {
         try {
           var homeItems = await GrayJayChannel.getHomeFeed();
@@ -70,11 +73,13 @@ class HomeRecommendationImpl implements HomeRecommendationService {
       }
 
       // GrayJay executes inside a single-threaded QuickJS mutex; cap parallel
-      // fallback queries so Home loads faster when logged out.
-      final effectiveQueryLimit = serviceType == YouTubeServices.grayjay.name
+      // fallback queries so Home loads faster when logged out (or when the
+      // logged home feed is unavailable). Applies to every on-device service
+      // because the fallback searches still route through GrayJay.
+      final effectiveQueryLimit = isOnDeviceYouTubeService(serviceType)
           ? math.min(queryLimit, 2)
           : queryLimit;
-      final effectiveResultsPerQuery = serviceType == YouTubeServices.grayjay.name
+      final effectiveResultsPerQuery = isOnDeviceYouTubeService(serviceType)
           ? math.max(resultsPerQuery, 10)
           : resultsPerQuery;
 
@@ -223,9 +228,12 @@ class HomeRecommendationImpl implements HomeRecommendationService {
     try {
       final stopwatch = Stopwatch()..start();
 
-      // When GrayJay is active and the user opted into YouTube login,
-      // prefer their real personalized YouTube Home feed first.
-      if (serviceType == YouTubeServices.grayjay.name &&
+      // When an on-device engine is active and the user opted into YouTube
+      // login, prefer their real personalized YouTube Home feed first. The
+      // GrayJay engine (and its login) is present regardless of the selected
+      // playback source - e.g. SmartTube only replaces stream resolution -
+      // so this must not be gated on the GrayJay *service* alone.
+      if (isOnDeviceYouTubeService(serviceType) &&
           await GrayJayChannel.getAuthStatus()) {
         try {
           var homeItems = await GrayJayChannel.getHomeFeed();
@@ -262,9 +270,9 @@ class HomeRecommendationImpl implements HomeRecommendationService {
         }
       }
 
-      // Use default trending topics (fewer on GrayJay due to single-threaded QuickJS mutex)
-      final topicCount = serviceType == YouTubeServices.grayjay.name ? 2 : 5;
-      final perTopic = serviceType == YouTubeServices.grayjay.name ? 10 : 4;
+      // Use default trending topics (fewer on-device due to single-threaded QuickJS mutex)
+      final topicCount = isOnDeviceYouTubeService(serviceType) ? 2 : 5;
+      final perTopic = isOnDeviceYouTubeService(serviceType) ? 10 : 4;
       final topics = DefaultTopic.defaultTopics.take(topicCount).toList();
 
       log('[Recommendation] Fetching default feed with ${topics.length} topics in parallel');
