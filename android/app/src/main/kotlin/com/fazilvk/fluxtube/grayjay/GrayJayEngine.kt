@@ -151,7 +151,7 @@ class GrayJayEngine(private val appContext: Context) {
         return "$lang-$region,$lang;q=0.9"
     }
 
-    private fun localizeShortsBody(rawBody: String?): String? {
+    private fun localizeFeedBody(rawBody: String?): String? {
         if (rawBody.isNullOrBlank()) return rawBody
         return try {
             val root = JsonParser.parseString(rawBody).asJsonObject
@@ -268,23 +268,24 @@ class GrayJayEngine(private val appContext: Context) {
         val useAuth = op.useAuth == true
         val method = (op.method ?: if (op.body != null) "POST" else "GET").uppercase()
         val rawHeaders = op.headers ?: emptyMap()
-        val isShortsReelApi = url.contains("/youtubei/v1/reel/")
+        val isLocalizedFeedApi = url.contains("/youtubei/v1/reel/") ||
+            url.contains("/youtubei/v1/browse")
 
         val headersBuilder = Headers.Builder()
         val existingNames = HashSet<String>()
         for ((k, v) in rawHeaders) {
             if (v == null) continue
-            if (isShortsReelApi && k.equals("accept-language", ignoreCase = true)) {
+            if (isLocalizedFeedApi && k.equals("accept-language", ignoreCase = true)) {
                 continue
             }
             headersBuilder.add(k, v)
             existingNames.add(k)
         }
-        if (isShortsReelApi) {
+        if (isLocalizedFeedApi) {
             val acceptLang = deviceAcceptLanguage()
             headersBuilder.add("Accept-Language", acceptLang)
             existingNames.add("Accept-Language")
-            Log.d(TAG, "Shorts API $method useAuth=$useAuth acceptLang=$acceptLang $url")
+            Log.d(TAG, "Feed API $method useAuth=$useAuth acceptLang=$acceptLang $url")
         }
         if (existingNames.none { it.equals("user-agent", ignoreCase = true) }) {
             headersBuilder.add("User-Agent", DEFAULT_USER_AGENT)
@@ -304,7 +305,7 @@ class GrayJayEngine(private val appContext: Context) {
             ?.toMediaTypeOrNull()
             ?: "application/json; charset=utf-8".toMediaTypeOrNull()
 
-        val effectiveBody = if (isShortsReelApi) localizeShortsBody(op.body) else op.body
+        val effectiveBody = if (isLocalizedFeedApi) localizeFeedBody(op.body) else op.body
         val requestBody = when {
             method == "GET" || method == "HEAD" -> null
             effectiveBody != null -> effectiveBody.toRequestBody(contentType)

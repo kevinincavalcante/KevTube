@@ -1,5 +1,6 @@
 import 'dart:developer';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:dartz/dartz.dart';
 import 'package:fluxtube/core/enums.dart';
 import 'package:fluxtube/domain/core/failure/main_failure.dart';
@@ -34,8 +35,13 @@ class HomeRecommendationImpl implements HomeRecommendationService {
       if (serviceType == YouTubeServices.grayjay.name &&
           await GrayJayChannel.getAuthStatus()) {
         try {
-          final homeItems = await GrayJayChannel.getHomeFeed();
+          var homeItems = await GrayJayChannel.getHomeFeed();
+          if (homeItems.isEmpty) {
+            debugPrint('[KevTube] GrayJay getHomeFeed() returned 0 items, retrying once...');
+            homeItems = await GrayJayChannel.getHomeFeed();
+          }
           if (homeItems.isNotEmpty) {
+            debugPrint('[KevTube] GrayJay getHomeFeed() OK (${homeItems.length} items)');
             final mapped = homeItems
                 .map((v) => NewPipeSearchItem(
                       url: v.url,
@@ -56,7 +62,9 @@ class HomeRecommendationImpl implements HomeRecommendationService {
                 .toList();
             return Right(mapped);
           }
+          debugPrint('[KevTube] GrayJay getHomeFeed() still empty after retry; using local feed');
         } catch (e) {
+          debugPrint('[KevTube] GrayJay getHomeFeed() failed: $e');
           log('[Recommendation] GrayJay getHomeFeed failed, falling back to local feed: $e');
         }
       }
@@ -220,8 +228,13 @@ class HomeRecommendationImpl implements HomeRecommendationService {
       if (serviceType == YouTubeServices.grayjay.name &&
           await GrayJayChannel.getAuthStatus()) {
         try {
-          final homeItems = await GrayJayChannel.getHomeFeed();
+          var homeItems = await GrayJayChannel.getHomeFeed();
+          if (homeItems.isEmpty) {
+            debugPrint('[KevTube] GrayJay getHomeFeed() returned 0 items, retrying once...');
+            homeItems = await GrayJayChannel.getHomeFeed();
+          }
           if (homeItems.isNotEmpty) {
+            debugPrint('[KevTube] GrayJay getHomeFeed() OK (${homeItems.length} items)');
             final mapped = homeItems
                 .map((v) => NewPipeSearchItem(
                       url: v.url,
@@ -242,7 +255,9 @@ class HomeRecommendationImpl implements HomeRecommendationService {
                 .toList();
             return Right(mapped);
           }
+          debugPrint('[KevTube] GrayJay getHomeFeed() still empty after retry; using local feed');
         } catch (e) {
+          debugPrint('[KevTube] GrayJay getHomeFeed() failed: $e');
           log('[Recommendation] GrayJay getHomeFeed failed, falling back to local feed: $e');
         }
       }
