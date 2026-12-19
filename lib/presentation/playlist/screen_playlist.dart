@@ -5,6 +5,7 @@ import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/colors.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/enums.dart';
+import 'package:fluxtube/core/operations/time_operations.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/widgets/widgets.dart';
@@ -345,6 +346,8 @@ class ScreenPlaylist extends StatelessWidget {
     required String? uploadedDate,
     required bool? uploaderVerified,
   }) {
+    final relativeDate = formatRelativeDate(context, uploadedDate);
+
     return InkWell(
       onTap: () {
         BlocProvider.of<WatchBloc>(context).add(
@@ -466,11 +469,11 @@ class ScreenPlaylist extends StatelessWidget {
                       ],
                     ],
                   ),
-                  if (views != null || uploadedDate != null)
+                  if (views != null || relativeDate.isNotEmpty)
                     Text(
                       [
                         if (views != null) '${_formatCount(views)} views',
-                        if (uploadedDate != null) uploadedDate,
+                        if (relativeDate.isNotEmpty) relativeDate,
                       ].join(' • '),
                       style: TextStyle(
                         color: kGreyColor,

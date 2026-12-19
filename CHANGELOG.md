@@ -1,5 +1,13 @@
 ## Changelog
 
+### v0.10.2
+
+###### Improvements
+
+- Upload dates and comment timestamps now show YouTube-style relative text ("2 hours ago", "9 days ago" / "há 9 dias") instead of the raw date format. Applied everywhere the date appears: search, trending, watch, related videos, channels, home, playlists, comments and Shorts.
+- Relative dates are translated in all 12 app languages, with correct plural forms (Russian, Ukrainian, Polish and Arabic included). The "(edited)" marker on comments is translated too.
+- All the timestamp shapes the extractors deliver (ISO dates, epoch seconds, and YouTube's own English relative text) are normalized into the app language. Unparseable placeholders such as "0" are hidden, and already-relative or live markers ("Streaming", "Ao vivo") pass through untouched.
+
 ### v0.10.1
 
 ###### Improvements

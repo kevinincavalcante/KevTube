@@ -8,6 +8,7 @@ import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/colors.dart';
 import 'package:fluxtube/core/enums.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
+import 'package:fluxtube/core/operations/time_operations.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_comments_resp.dart';
 import 'package:fluxtube/generated/l10n.dart';
@@ -286,6 +287,9 @@ class _ModernCommentCard extends StatelessWidget {
     );
     final likeCount = comment.likeCount ?? 0;
     final replyCount = comment.replyCount ?? 0;
+    // "2 days ago" the way YouTube renders it; timestamps from the
+    // extractors are normalized here.
+    final commentDate = formatRelativeDate(context, comment.uploadDate);
 
     return AnimatedListItem(
       index: index,
@@ -361,12 +365,12 @@ class _ModernCommentCard extends StatelessWidget {
                         Icon(CupertinoIcons.checkmark_seal_fill,
                             size: 12, color: scheme.onSurfaceVariant),
                       ],
-                      // YouTube already appends "(edited)" to this text.
-                      if (comment.uploadDate != null &&
-                          comment.uploadDate!.isNotEmpty)
+                      // Relative date; "(edited)" comes localized when the
+                      // extractor appends it in English.
+                      if (commentDate.isNotEmpty)
                         Flexible(
                           child: Text(
-                            '  ·  ${comment.uploadDate!}',
+                            '  ·  $commentDate',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: metaStyle,

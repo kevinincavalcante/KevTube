@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:fluxtube/widgets/thumbnail_image.dart';
 import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
+import 'package:fluxtube/core/operations/time_operations.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:intl/intl.dart';
 
@@ -66,18 +67,11 @@ class ViewRowWidget extends StatelessWidget {
         ? ''
         : '${viewCount >= 1000 ? NumberFormat.compact().format(viewCount) : viewCount} ${locals.videoViews(viewCount)}';
 
-    String formattedDate;
+    // YouTube-style relative upload date ("2 hours ago", "há 9 dias").
     final rawDate = uploadedDate ?? '';
-    if (rawDate.isEmpty || rawDate == locals.noUploadDate) {
-      formattedDate = '';
-    } else {
-      try {
-        formattedDate =
-            DateFormat('yyyy-MM-dd  hh:mm a').format(DateTime.parse(rawDate));
-      } catch (_) {
-        formattedDate = rawDate;
-      }
-    }
+    final formattedDate = rawDate.isEmpty || rawDate == locals.noUploadDate
+        ? ''
+        : formatRelativeDate(context, rawDate);
 
     final style = Theme.of(context).textTheme.bodySmall?.copyWith(
           color: Theme.of(context).colorScheme.onSurfaceVariant,

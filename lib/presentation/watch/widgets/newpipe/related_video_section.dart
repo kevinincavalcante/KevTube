@@ -7,6 +7,7 @@ import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/colors.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
+import 'package:fluxtube/core/operations/time_operations.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_related.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
@@ -503,6 +504,8 @@ class _LargeVideoCard extends StatelessWidget {
 
     if (videoId.isEmpty) return const SizedBox.shrink();
 
+    final relativeDate = formatRelativeDate(context, video.uploadDate);
+
     return AnimatedListItem(
       index: index,
       child: ScaleTap(
@@ -640,7 +643,7 @@ class _LargeVideoCard extends StatelessWidget {
                                     ),
                                   ],
                                   if (video.viewCount != null &&
-                                      video.uploadDate != null)
+                                      relativeDate.isNotEmpty)
                                     Padding(
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 6),
@@ -653,10 +656,10 @@ class _LargeVideoCard extends StatelessWidget {
                                         ),
                                       ),
                                     ),
-                                  if (video.uploadDate != null)
+                                  if (relativeDate.isNotEmpty)
                                     Flexible(
                                       child: Text(
-                                        video.uploadDate!,
+                                        relativeDate,
                                         style:
                                             theme.textTheme.bodySmall?.copyWith(
                                           color: isDark

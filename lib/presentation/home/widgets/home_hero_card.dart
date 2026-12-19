@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
+import 'package:fluxtube/core/operations/time_operations.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/widgets/thumbnail_image.dart';
 
@@ -134,7 +135,7 @@ class HomeHeroCard extends StatelessWidget {
                       ),
                       AppSpacing.height4,
                       Text(
-                        _buildMetaText(locals),
+                        _buildMetaText(context, locals),
                         style: theme.textTheme.labelMedium?.copyWith(
                           color: Colors.white.withValues(alpha: 0.85),
                         ),
@@ -152,14 +153,15 @@ class HomeHeroCard extends StatelessWidget {
     );
   }
 
-  String _buildMetaText(S locals) {
+  String _buildMetaText(BuildContext context, S locals) {
     final parts = <String>[channelName];
     if (views != null && views! > 0) {
       final formatted = formatCount(views.toString());
       parts.add('$formatted ${locals.videoViews(views!)}');
     }
     if (uploadedDate != null && uploadedDate!.isNotEmpty) {
-      parts.add(uploadedDate!);
+      final relative = formatRelativeDate(context, uploadedDate);
+      if (relative.isNotEmpty) parts.add(relative);
     }
     return parts.join('  •  ');
   }

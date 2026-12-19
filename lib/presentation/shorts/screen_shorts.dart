@@ -10,6 +10,7 @@ import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/enums.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
+import 'package:fluxtube/core/operations/time_operations.dart';
 import 'package:fluxtube/domain/watch/models/piped/comments/comment.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_comments_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_stream.dart';
@@ -1091,6 +1092,7 @@ class _CommentTile extends StatelessWidget {
       fontSize: 12,
     );
     final likes = int.tryParse(likeCount) ?? 0;
+    final relativeTime = formatRelativeDate(context, time);
     Widget placeholder() => ColoredBox(
           color: scheme.surfaceContainerHighest,
           child: SizedBox.square(
@@ -1150,10 +1152,10 @@ class _CommentTile extends StatelessWidget {
                       Icon(CupertinoIcons.checkmark_seal_fill,
                           size: 12, color: scheme.onSurfaceVariant),
                     ],
-                    if (time.isNotEmpty)
+                    if (relativeTime.isNotEmpty)
                       Flexible(
                         child: Text(
-                          '  ·  $time',
+                          '  ·  $relativeTime',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: metaStyle,
