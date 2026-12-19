@@ -69,7 +69,8 @@ class NewPipeExoPlayer extends StatefulWidget {
   State<NewPipeExoPlayer> createState() => _NewPipeExoPlayerState();
 }
 
-class _NewPipeExoPlayerState extends State<NewPipeExoPlayer> {
+class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
+    with WidgetsBindingObserver {
   static const _speeds = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
   // The native ExoPlayer is shared across the inline and fullscreen views, so
@@ -123,6 +124,8 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer> {
   Timer? _sleepTimer;
   late List<VideoChapter> _chapters;
   bool _autoAdvanced = false;
+  bool _isFullscreenRouteOpen = false;
+  bool _autoFullscreenSuppressed = false;
   late PlaybackConfiguration _config;
   late List<StreamQualityInfo> _qualities;
   late List<AudioTrackInfo> _audioTracks;
@@ -134,6 +137,7 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _qualities = NewPipeStreamHelper.getAvailableQualities(widget.watchInfo);
     _audioTracks = NewPipeStreamHelper.getAvailableAudioTracks(
       widget.watchInfo.audioStreams ?? [],
@@ -198,7 +202,19 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncFullscreenWithOrientation();
+  }
+
+  @override
+  void didChangeMetrics() {
+    _syncFullscreenWithOrientation();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _historyTimer?.cancel();
     _hideTimer?.cancel();
     _sleepTimer?.cancel();
@@ -965,59 +981,108 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer> {
     ];
   }
 
+  /// Rotating to landscape opens fullscreen (YouTube-style); rotating back to
+  /// portrait closes it again. The fullscreen route itself handles the close,
+  /// so here we only push it once per rotation, suppressing re-entry until the
+  /// device returns to portrait.
+  void _syncFullscreenWithOrientation() {
+    if (!Platform.isAndroid || widget.isFullscreen) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.isFullscreen) return;
+      final isLandscape =
+          MediaQuery.orientationOf(context) == Orientation.landscape;
+      if (!isLandscape) {
+        _autoFullscreenSuppressed = false;
+        return;
+      }
+      if (_autoFullscreenSuppressed ||
+          _isFullscreenRouteOpen ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      unawaited(_autoEnterFullscreen());
+    });
+  }
+
+  Future<void> _autoEnterFullscreen() async {
+    // Never hijack Picture-in-Picture: the shrunk activity window reports
+    // landscape, and fullscreen would otherwise open inside the pip window.
+    try {
+      if (await _pipService.checkIsInPipMode()) return;
+    } catch (_) {
+      // Channel not ready means no pip is active.
+    }
+    // A broken player (no streams yet / error state) stays inline.
+    if (!mounted || _isFullscreenRouteOpen) return;
+    if (_errorMessage != null || !_config.isValid) return;
+    await _enterFullscreen();
+  }
+
   Future<void> _enterFullscreen() async {
     if (widget.isFullscreen) {
       await _exitFullscreen();
       return;
     }
-
-    final position =
-        await _channel?.invokeMethod<int>('getPosition') ?? _positionMs;
-    if (!mounted) return;
-    final fullscreenKey = GlobalKey<_NewPipeExoPlayerState>();
-    final returnedState =
-        await Navigator.of(context).push<_FullscreenPlaybackState>(
-      MaterialPageRoute(
-        builder: (_) => _NewPipeExoFullscreenRoute(
-          playerKey: fullscreenKey,
-          player: NewPipeExoPlayer(
-            key: fullscreenKey,
-            watchInfo: widget.watchInfo,
-            videoId: widget.videoId,
-            playbackPosition: position ~/ 1000,
-            defaultQuality: _currentQuality == 'Auto'
-                ? widget.defaultQuality
-                : _currentQuality,
-            videoFitMode: _fitMode,
-            skipInterval: widget.skipInterval,
-            preferAdaptivePlayback: _currentQuality == 'Auto',
-            sponsorSegments: widget.sponsorSegments,
-            isFullscreen: true,
-            isAutoPipEnabled: widget.isAutoPipEnabled,
-            initialQuality: _currentQuality,
-            initialAudioTrackId: _currentAudioTrackId,
-            initialSubtitleCode: _currentSubtitle,
-            initialSpeed: _speed,
+    if (_isFullscreenRouteOpen) return;
+    _isFullscreenRouteOpen = true;
+    try {
+      final position =
+          await _channel?.invokeMethod<int>('getPosition') ?? _positionMs;
+      if (!mounted) return;
+      final lockLandscapeOnEnter =
+          MediaQuery.orientationOf(context) == Orientation.portrait;
+      final fullscreenKey = GlobalKey<_NewPipeExoPlayerState>();
+      final returnedState =
+          await Navigator.of(context).push<_FullscreenPlaybackState>(
+        MaterialPageRoute(
+          builder: (_) => _NewPipeExoFullscreenRoute(
+            playerKey: fullscreenKey,
+            lockLandscapeOnEnter: lockLandscapeOnEnter,
+            player: NewPipeExoPlayer(
+              key: fullscreenKey,
+              watchInfo: widget.watchInfo,
+              videoId: widget.videoId,
+              playbackPosition: position ~/ 1000,
+              defaultQuality: _currentQuality == 'Auto'
+                  ? widget.defaultQuality
+                  : _currentQuality,
+              videoFitMode: _fitMode,
+              skipInterval: widget.skipInterval,
+              preferAdaptivePlayback: _currentQuality == 'Auto',
+              sponsorSegments: widget.sponsorSegments,
+              isFullscreen: true,
+              isAutoPipEnabled: widget.isAutoPipEnabled,
+              initialQuality: _currentQuality,
+              initialAudioTrackId: _currentAudioTrackId,
+              initialSubtitleCode: _currentSubtitle,
+              initialSpeed: _speed,
+            ),
           ),
         ),
-      ),
-    );
-    if (returnedState != null) {
-      setState(() {
-        _isBuffering = false;
-        _currentQuality = returnedState.quality;
-        _currentAudioTrackId = returnedState.audioTrackId;
-        _currentSubtitle = returnedState.subtitleCode;
-        _speed = returnedState.speed;
-        _fitMode = returnedState.fitMode;
-      });
-      await _channel?.invokeMethod('reattach');
-      await _changeFitMode(returnedState.fitMode);
-      await _seekTo(returnedState.positionSeconds * 1000);
-      await _changeSpeed(returnedState.speed);
-      if (returnedState.subtitleCode != null) {
-        await _loadSubtitle(returnedState.subtitleCode);
+      );
+      if (returnedState != null) {
+        setState(() {
+          _isBuffering = false;
+          _currentQuality = returnedState.quality;
+          _currentAudioTrackId = returnedState.audioTrackId;
+          _currentSubtitle = returnedState.subtitleCode;
+          _speed = returnedState.speed;
+          _fitMode = returnedState.fitMode;
+        });
+        await _channel?.invokeMethod('reattach');
+        await _changeFitMode(returnedState.fitMode);
+        await _seekTo(returnedState.positionSeconds * 1000);
+        await _changeSpeed(returnedState.speed);
+        if (returnedState.subtitleCode != null) {
+          await _loadSubtitle(returnedState.subtitleCode);
+        }
       }
+      if (mounted) {
+        _autoFullscreenSuppressed =
+            MediaQuery.orientationOf(context) == Orientation.landscape;
+      }
+    } finally {
+      _isFullscreenRouteOpen = false;
     }
   }
 
@@ -1918,27 +1983,70 @@ class _NewPipeExoFullscreenRoute extends StatefulWidget {
   const _NewPipeExoFullscreenRoute({
     required this.playerKey,
     required this.player,
+    required this.lockLandscapeOnEnter,
   });
 
   final GlobalKey<_NewPipeExoPlayerState> playerKey;
   final Widget player;
+  final bool lockLandscapeOnEnter;
 
   @override
   State<_NewPipeExoFullscreenRoute> createState() =>
       _NewPipeExoFullscreenRouteState();
 }
 
-class _NewPipeExoFullscreenRouteState
-    extends State<_NewPipeExoFullscreenRoute> {
+class _NewPipeExoFullscreenRouteState extends State<_NewPipeExoFullscreenRoute>
+    with WidgetsBindingObserver {
+  bool _landscapeReached = false;
+  bool _closing = false;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky));
-    unawaited(SystemChrome.setPreferredOrientations([
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]));
+    if (widget.lockLandscapeOnEnter) {
+      // Manual fullscreen from portrait keeps the old behavior: locked
+      // landscape until the user leaves fullscreen themselves.
+      unawaited(SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]));
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _exitOnPortrait();
+  }
+
+  @override
+  void didChangeMetrics() {
+    _exitOnPortrait();
+  }
+
+  // Auto (unlocked) fullscreen: once landscape has been reached, rotating back
+  // to portrait closes it. Locked (manual) fullscreen never auto-exits.
+  void _exitOnPortrait() {
+    if (widget.lockLandscapeOnEnter) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _closing) return;
+      if (MediaQuery.orientationOf(context) == Orientation.landscape) {
+        _landscapeReached = true;
+        return;
+      }
+      if (!_landscapeReached) return;
+      _closing = true;
+      unawaited(widget.playerKey.currentState?._exitFullscreen());
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   @override
