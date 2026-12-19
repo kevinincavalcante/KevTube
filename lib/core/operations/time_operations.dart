@@ -96,7 +96,6 @@ String _render(
   final text = Intl.plural(
     count,
     locale: languageCode,
-    zero: forms.zero?.replaceAll('{n}', n),
     one: forms.one?.replaceAll('{n}', n),
     two: forms.two?.replaceAll('{n}', n),
     few: forms.few?.replaceAll('{n}', n),
@@ -160,7 +159,6 @@ const Map<String, int> _englishUnits = {
 /// select them.
 class _UnitForms {
   const _UnitForms({
-    this.zero,
     this.one,
     this.two,
     this.few,
@@ -168,7 +166,6 @@ class _UnitForms {
     required this.other,
   });
 
-  final String? zero;
   final String? one;
   final String? two;
   final String? few;
