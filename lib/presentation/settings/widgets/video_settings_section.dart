@@ -3,9 +3,11 @@ import 'dart:io';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:fluxtube/application/settings/comment_translation_cubit.dart';
 import 'package:fluxtube/application/settings/settings_bloc.dart';
 import 'package:fluxtube/application/trending/trending_bloc.dart';
 import 'package:fluxtube/core/enums.dart';
+import 'package:fluxtube/core/services/comment_translation_service.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/presentation/settings/widgets/settings_components.dart';
@@ -267,6 +269,22 @@ class VideoSettingsSection extends StatelessWidget {
                 subtitle: locals.autoPipDescription,
                 value: state.isAutoPipEnabled,
                 onChanged: (_) => context.read<SettingsBloc>().add(SettingsEvent.toggleAutoPip()),
+              ),
+            // On-device comment translation (ML Kit, Android only)
+            if (Platform.isAndroid)
+              BlocBuilder<CommentTranslationCubit, bool>(
+                builder: (context, enabled) {
+                  final strings = commentTranslationStringsFor(
+                      Localizations.localeOf(context).languageCode);
+                  return SettingsSwitchTile(
+                    icon: Icons.translate,
+                    title: strings.settingTitle,
+                    subtitle: strings.settingDescription,
+                    value: enabled,
+                    onChanged: (_) =>
+                        context.read<CommentTranslationCubit>().toggle(),
+                  );
+                },
               ),
             SettingsSwitchTile(
               icon: CupertinoIcons.doc_text_search,

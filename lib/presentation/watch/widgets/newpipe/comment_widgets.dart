@@ -12,6 +12,7 @@ import 'package:fluxtube/core/operations/time_operations.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_comments_resp.dart';
 import 'package:fluxtube/generated/l10n.dart';
+import 'package:fluxtube/presentation/watch/widgets/newpipe/translatable_comment_text.dart';
 import 'package:fluxtube/widgets/indicator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -509,40 +510,46 @@ class _CommentTextWidgetState extends State<_CommentTextWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final textSpan = _parseCommentText(context, widget.text);
+    return TranslatableCommentText(
+      text: widget.text,
+      builder: (context, displayText) {
+        final textSpan = _parseCommentText(context, displayText);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text.rich(
-          textSpan,
-          maxLines: _isExpanded ? null : 4,
-          overflow: _isExpanded ? TextOverflow.visible : TextOverflow.ellipsis,
-        ),
-        if (_shouldShowReadMore())
-          GestureDetector(
-            onTap: () => setState(() => _isExpanded = !_isExpanded),
-            child: Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                _isExpanded
-                    ? widget.locals.showLessText
-                    : widget.locals.readMoreText,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text.rich(
+              textSpan,
+              maxLines: _isExpanded ? null : 4,
+              overflow:
+                  _isExpanded ? TextOverflow.visible : TextOverflow.ellipsis,
+            ),
+            if (_shouldShowReadMore(displayText))
+              GestureDetector(
+                onTap: () => setState(() => _isExpanded = !_isExpanded),
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    _isExpanded
+                        ? widget.locals.showLessText
+                        : widget.locals.readMoreText,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
 
-  bool _shouldShowReadMore() {
+  bool _shouldShowReadMore(String text) {
     // Simple heuristic: show read more if text is longer than ~200 chars or has many newlines
-    return widget.text.length > 200 || widget.text.split('\n').length > 4;
+    return text.length > 200 || text.split('\n').length > 4;
   }
 
   TextSpan _parseCommentText(BuildContext context, String htmlText) {

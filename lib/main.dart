@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:fluxtube/application/download/download_bloc.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/application/saved/saved_bloc.dart';
+import 'package:fluxtube/application/settings/comment_translation_cubit.dart';
 import 'package:fluxtube/application/settings/settings_bloc.dart';
 import 'package:fluxtube/application/subscribe/subscribe_bloc.dart';
 import 'package:fluxtube/application/trending/trending_bloc.dart';
@@ -100,6 +101,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         BlocProvider(create: (context) => getIt<TrendingBloc>()),
         BlocProvider(create: (context) => getIt<WatchBloc>()),
         BlocProvider(create: (context) => getIt<SettingsBloc>()),
+        BlocProvider(create: (context) => CommentTranslationCubit()),
         BlocProvider(create: (context) => getIt<SavedBloc>()),
         BlocProvider(create: (context) => getIt<SubscribeBloc>()),
         BlocProvider(create: (context) => getIt<DownloadBloc>()),
