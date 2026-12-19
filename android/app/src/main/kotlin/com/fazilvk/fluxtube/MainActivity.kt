@@ -5,8 +5,11 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Rational
 import android.view.WindowManager
+import androidx.lifecycle.Lifecycle
 import androidx.media3.common.util.UnstableApi
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -36,6 +39,8 @@ class MainActivity: AudioServiceFragmentActivity() {
     private var isVideoPlaying = false
     private var videoAspectRatio: Rational = Rational(16, 9)
     private var sourceRectHint: Rect? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingPipDismissal: Runnable? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -221,6 +226,44 @@ class MainActivity: AudioServiceFragmentActivity() {
             // Ignore - Flutter engine may have been detached
             e.printStackTrace()
         }
+
+        if (isInPictureInPictureMode) {
+            cancelPendingPipDismissal()
+        } else if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            // Leaving PiP without the activity resuming means the user closed
+            // the window (X / swipe-away / back). Expanding the window instead
+            // resumes first, so debounce briefly and only report a dismissal
+            // when the activity is still not resumed.
+            schedulePipDismissalCheck()
+        }
+    }
+
+    private fun schedulePipDismissalCheck() {
+        cancelPendingPipDismissal()
+        pendingPipDismissal = Runnable {
+            pendingPipDismissal = null
+            try {
+                if (isDestroyed || isFinishing) return@Runnable
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@Runnable
+                pipChannel?.invokeMethod("onPipDismissed", null)
+            } catch (e: Exception) {
+                // Ignore - Flutter engine may have been detached
+                e.printStackTrace()
+            }
+        }
+        mainHandler.postDelayed(pendingPipDismissal!!, 500)
+    }
+
+    private fun cancelPendingPipDismissal() {
+        pendingPipDismissal?.let { mainHandler.removeCallbacks(it) }
+        pendingPipDismissal = null
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Expanding PiP resumes the activity before the dismissal debounce
+        // fires; cancel it so tapping the window doesn't end playback.
+        cancelPendingPipDismissal()
     }
 
     @Suppress("DEPRECATION")
@@ -233,6 +276,7 @@ class MainActivity: AudioServiceFragmentActivity() {
 
     override fun onDestroy() {
         // Clear PiP channel to prevent callbacks after destruction
+        cancelPendingPipDismissal()
         pipChannel?.setMethodCallHandler(null)
         pipChannel = null
         newPipeHandler?.dispose()

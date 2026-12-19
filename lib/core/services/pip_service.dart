@@ -19,6 +19,7 @@ class PipService {
   // Callbacks for PiP state changes
   final List<void Function(bool)> _pipModeListeners = [];
   final List<void Function()> _nextActionListeners = [];
+  final List<void Function()> _pipDismissedListeners = [];
 
   /// Whether the device is currently in PiP mode
   bool get isInPipMode => _isInPipMode;
@@ -37,6 +38,17 @@ class PipService {
           // Notify all listeners
           for (final listener in _pipModeListeners) {
             listener(isInPipMode);
+          }
+          break;
+        case 'onPipDismissed':
+          // The user closed the PiP window (X / swipe-away) while the app
+          // stayed in the background: the video must end, not keep playing
+          // invisible.
+          _isInPipMode = false;
+          log('[PipService] PiP dismissed by the user');
+          for (final listener
+              in List<void Function()>.from(_pipDismissedListeners)) {
+            listener();
           }
           break;
         case 'onPipNext':
@@ -65,6 +77,16 @@ class PipService {
 
   void removeNextActionListener(void Function() listener) {
     _nextActionListeners.remove(listener);
+  }
+
+  /// Add a listener notified when the system PiP window is closed by the user
+  /// (X / swipe-away) instead of being expanded back to fullscreen.
+  void addPipDismissedListener(void Function() listener) {
+    _pipDismissedListeners.add(listener);
+  }
+
+  void removePipDismissedListener(void Function() listener) {
+    _pipDismissedListeners.remove(listener);
   }
 
   /// Check if PiP is supported on this device

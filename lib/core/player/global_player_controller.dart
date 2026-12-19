@@ -14,6 +14,7 @@ class GlobalPlayerController extends ChangeNotifier {
   factory GlobalPlayerController() => _instance;
   GlobalPlayerController._internal() {
     _pipService.addPipModeListener(_onSystemPipModeChanged);
+    _pipService.addPipDismissedListener(_onPipDismissed);
   }
 
   bool _isPipMode = false;
@@ -42,6 +43,22 @@ class GlobalPlayerController extends ChangeNotifier {
     _isSystemPipMode = isInPipMode;
     log('[GlobalPlayer] System PiP mode changed: $isInPipMode');
     notifyListeners();
+  }
+
+  bool _isHandlingPipDismissal = false;
+
+  /// The system PiP window was closed (X / swipe-away / back) while the
+  /// activity stayed in the background: end playback instead of letting the
+  /// video keep playing invisible.
+  Future<void> _onPipDismissed() async {
+    log('[GlobalPlayer] System PiP dismissed: ending playback');
+    if (!hasNativeExoPlayer || _isHandlingPipDismissal) return;
+    _isHandlingPipDismissal = true;
+    try {
+      await stopAndClear();
+    } finally {
+      _isHandlingPipDismissal = false;
+    }
   }
 
   String? get currentVideoId => _nativeVideoId;
