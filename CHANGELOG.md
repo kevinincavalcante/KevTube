@@ -7,6 +7,7 @@
 - Rotating the phone to landscape now opens fullscreen automatically, YouTube-style, and rotating back to portrait closes it again. Manual fullscreen (button) keeps the previous locked-landscape behaviour.
 - The automatic fullscreen is skipped while Picture-in-Picture is active, while no streams are resolved yet, and when the player is showing an error.
 - Closing the Picture-in-Picture window (X / swipe-away) now ends the video instead of leaving it playing invisible in the background.
+- While a cold-start stream is still resolving (the first video can take ~20s warming up the engine), the player area now shows the video thumbnail behind the spinner in 16:9 instead of a plain black box, and the channel row (avatar, name, verified badge, subscribe button) renders right away from the tap-time info. Views, likes and related videos still show the skeleton until the watch payload arrives.
 
 ### v0.10.2
 

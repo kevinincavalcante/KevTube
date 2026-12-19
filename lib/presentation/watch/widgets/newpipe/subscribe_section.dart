@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
 import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
+import 'package:fluxtube/domain/watch/models/basic_info.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/widgets/common_video_description_widget.dart';
@@ -14,11 +15,17 @@ class NewPipeChannelInfoSection extends StatelessWidget {
     required this.watchInfo,
     required this.locals,
     required this.state,
+    this.fallbackInfo,
   });
 
   final NewPipeWatchResp watchInfo;
   final S locals;
   final WatchState state;
+
+  /// Tap-time details (channel name/avatar/id/verified) known before the
+  /// watch payload arrives, so the channel row can render while the stream
+  /// is still resolving on a cold start instead of showing a skeleton.
+  final VideoBasicInfo? fallbackInfo;
 
   @override
   Widget build(BuildContext context) {
@@ -26,10 +33,22 @@ class NewPipeChannelInfoSection extends StatelessWidget {
       visible: !state.isTapComments,
       child: BlocBuilder<SubscribeBloc, SubscribeState>(
         builder: (context, subscribeState) {
-          final String? channelId = _extractChannelId(watchInfo.uploaderUrl);
+          final fallback = fallbackInfo;
+          final fallbackChannelId = fallback?.channelId;
+          final String? channelId =
+              _extractChannelId(watchInfo.uploaderUrl) ??
+                  (fallbackChannelId != null && fallbackChannelId.isNotEmpty
+                      ? fallbackChannelId
+                      : null);
           if (channelId == null) return const SizedBox();
 
           final bool isSubscribed = subscribeState.channelInfo?.id == channelId;
+          final channelName =
+              watchInfo.uploaderName ?? fallback?.channelName;
+          final avatarUrl =
+              watchInfo.uploaderAvatarUrl ?? fallback?.channelThumbnailUrl;
+          final isVerified =
+              watchInfo.uploaderVerified ?? fallback?.uploaderVerified ?? false;
 
           return GestureDetector(
             onTap: () {
@@ -43,15 +62,15 @@ class NewPipeChannelInfoSection extends StatelessWidget {
               context.pushNamed('channel', pathParameters: {
                 'channelId': channelId,
               }, queryParameters: {
-                'avatarUrl': watchInfo.uploaderAvatarUrl,
+                'avatarUrl': avatarUrl,
               });
             },
             child: SubscribeRowWidget(
               subscribed: isSubscribed,
-              uploaderUrl: watchInfo.uploaderAvatarUrl,
+              uploaderUrl: avatarUrl,
               subcount: watchInfo.uploaderSubscriberCount?.toString(),
-              uploader: watchInfo.uploaderName ?? locals.noUploaderName,
-              isVerified: watchInfo.uploaderVerified ?? false,
+              uploader: channelName ?? locals.noUploaderName,
+              isVerified: isVerified,
               onSubscribeTap: () {
                 if (isSubscribed) {
                   BlocProvider.of<SubscribeBloc>(context)
@@ -61,10 +80,10 @@ class NewPipeChannelInfoSection extends StatelessWidget {
                       SubscribeEvent.addSubscribe(
                           channelInfo: Subscribe(
                               id: channelId,
-                              channelName: watchInfo.uploaderName ??
-                                  locals.noUploaderName,
-                              isVerified: watchInfo.uploaderVerified ?? false,
-                              avatarUrl: watchInfo.uploaderAvatarUrl)));
+                              channelName:
+                                  channelName ?? locals.noUploaderName,
+                              isVerified: isVerified,
+                              avatarUrl: avatarUrl)));
                 }
               },
             ),

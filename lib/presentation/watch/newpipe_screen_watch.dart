@@ -366,6 +366,20 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                         });
                                       }
 
+                                      // Thumbnail known from the tap, shown
+                                      // behind the spinner while the stream
+                                      // is still resolving (a cold start can
+                                      // take ~20s on the first video).
+                                      final basicDetails =
+                                          state.selectedVideoBasicDetails;
+                                      final thumbUrl =
+                                          (basicDetails != null &&
+                                                      basicDetails.id ==
+                                                          widget.id
+                                                  ? basicDetails.thumbnailUrl
+                                                  : null) ??
+                                              state.newPipeWatchResp.thumbnailUrl;
+
                                       // Show player if either condition is true
                                       return (shouldShowPlayer || canShowPlayer)
                                           ? NewPipeExoPlayer(
@@ -397,11 +411,36 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                                       settingsState
                                                           .isAutoPipEnabled,
                                                 )
-                                          : Container(
-                                              height: 200,
-                                              color: kBlackColor,
-                                              child: Center(
-                                                child: cIndicator(context),
+                                          : AspectRatio(
+                                              aspectRatio: 16 / 9,
+                                              child: Stack(
+                                                fit: StackFit.expand,
+                                                children: [
+                                                  if (thumbUrl != null &&
+                                                      thumbUrl.isNotEmpty)
+                                                    ThumbnailImage(
+                                                      url: thumbUrl,
+                                                      placeholder: (_, __) =>
+                                                          const SizedBox
+                                                              .shrink(),
+                                                      errorWidget:
+                                                          (_, __, ___) =>
+                                                              const SizedBox
+                                                                  .shrink(),
+                                                    )
+                                                  else
+                                                    const ColoredBox(
+                                                        color: kBlackColor),
+                                                  ColoredBox(
+                                                    color: Colors.black
+                                                        .withValues(
+                                                            alpha: 0.45),
+                                                  ),
+                                                  Center(
+                                                    child:
+                                                        cIndicator(context),
+                                                  ),
+                                                ],
                                               ),
                                             );
                                     },
@@ -480,7 +519,23 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                                       ApiStatus.initial ||
                                                   state.fetchNewPipeWatchInfoStatus ==
                                                       ApiStatus.loading)
-                                              ? const ShimmerSubscribeWidget()
+                                              ? ((state
+                                                              .selectedVideoBasicDetails
+                                                              ?.id ==
+                                                          widget.id) &&
+                                                      (state
+                                                              .selectedVideoBasicDetails
+                                                              ?.channelId
+                                                              ?.isNotEmpty ??
+                                                          false))
+                                                  ? NewPipeChannelInfoSection(
+                                                      state: state,
+                                                      watchInfo: watchInfo,
+                                                      locals: locals,
+                                                      fallbackInfo: state
+                                                          .selectedVideoBasicDetails,
+                                                    )
+                                                  : const ShimmerSubscribeWidget()
                                               : NewPipeChannelInfoSection(
                                                   state: state,
                                                   watchInfo: watchInfo,
