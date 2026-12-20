@@ -299,9 +299,27 @@ class _NewPipeChannelTabContentState extends State<NewPipeChannelTabContent> {
     );
   }
 
+  String _extractVideoId(String? url) {
+    if (url == null || url.isEmpty) return '';
+    final uri = Uri.tryParse(url);
+    if (uri != null) {
+      final vParam = uri.queryParameters['v'];
+      if (vParam != null && vParam.isNotEmpty) return vParam;
+      final segments = uri.pathSegments;
+      final shortsIndex = segments.indexOf('shorts');
+      if (shortsIndex != -1 && shortsIndex + 1 < segments.length) {
+        return segments[shortsIndex + 1];
+      }
+      if (uri.host.contains('youtu.be') && segments.isNotEmpty) {
+        return segments.first;
+      }
+    }
+    return url.split('=').last;
+  }
+
   void _onShortTap(BuildContext context, List<NewPipeRelatedStream> content, int index) {
     final shortItems = content.map((item) {
-      final videoId = item.url?.split('=').last ?? '';
+      final videoId = _extractVideoId(item.url);
       return ShortItem(
         id: videoId,
         title: item.name,

@@ -374,10 +374,10 @@ class NewPipeMethodHandler(private val appContext: Context) : MethodChannel.Meth
 
         scope.launch {
             try {
-                val url = if (channelId.startsWith("http")) {
-                    channelId
-                } else {
-                    "https://www.youtube.com/channel/$channelId"
+                val url = when {
+                    channelId.startsWith("http") -> channelId
+                    channelId.startsWith("@") -> "https://www.youtube.com/$channelId"
+                    else -> "https://www.youtube.com/channel/$channelId"
                 }
 
                 val channelInfo = ChannelInfo.getInfo(ServiceList.YouTube, url)
@@ -481,12 +481,22 @@ class NewPipeMethodHandler(private val appContext: Context) : MethodChannel.Meth
 
         scope.launch {
             try {
-                // Create the link handler from the tab data
-                val linkHandler = ServiceList.YouTube.channelTabLHFactory.fromQuery(
-                    tabId ?: tabUrl,
-                    contentFilters,
-                    ""
-                )
+                // Create the link handler from the tab data; fall back to
+                // fromUrl(tabUrl) when tabId is missing, a full URL, or
+                // rejected by fromQuery (common for Shorts/Streams tabs).
+                val linkHandler = try {
+                    if (!tabId.isNullOrBlank() && !tabId.startsWith("http")) {
+                        ServiceList.YouTube.channelTabLHFactory.fromQuery(
+                            tabId,
+                            contentFilters,
+                            ""
+                        )
+                    } else {
+                        ServiceList.YouTube.channelTabLHFactory.fromUrl(tabUrl)
+                    }
+                } catch (_: Exception) {
+                    ServiceList.YouTube.channelTabLHFactory.fromUrl(tabUrl)
+                }
                 val tabExtractor = ServiceList.YouTube.getChannelTabExtractor(linkHandler)
 
                 val response = if (nextPageJson != null) {
