@@ -55,6 +55,22 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
                     ?: return result.error("MISSING_ARG", "Replies page token is required", null)
                 launchString(result) { engine.getCommentReplies(replyKey) }
             }
+            "search" -> {
+                val query = call.argument<String>("query").orEmpty()
+                val filter = call.argument<String>("filter") ?: "all"
+                val continuation = call.argument<String>("nextPage")
+                if (query.isBlank() && continuation.isNullOrBlank()) {
+                    return result.error("MISSING_ARG", "Query or continuation is required", null)
+                }
+                launchString(result) { engine.search(query, filter, continuation) }
+            }
+            "getSearchSuggestions" -> {
+                val query = call.argument<String>("query").orEmpty()
+                if (query.isBlank()) {
+                    return result.success("[]")
+                }
+                launchString(result) { engine.getSearchSuggestions(query) }
+            }
             else -> result.notImplemented()
         }
     }

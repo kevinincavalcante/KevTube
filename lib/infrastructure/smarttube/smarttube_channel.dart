@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:flutter/services.dart';
+import 'package:fluxtube/domain/search/models/newpipe/newpipe_search_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_comments_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_live_chat_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
@@ -78,6 +79,38 @@ class SmartTubeChannel {
       throw Exception('Null response from SmartTube getCommentReplies');
     }
     return _decodeJson(raw, NewPipeCommentsResp.fromJson);
+  }
+
+  /// Fast native InnerTube search via SmartTube V2 (`loadSearchLight`).
+  /// Continuation tokens returned by this call carry the `st:` prefix.
+  static Future<NewPipeSearchResp> search({
+    required String query,
+    required String filter,
+    String? nextPage,
+  }) async {
+    final raw = await _channel.invokeMethod<String>(
+      'search',
+      {
+        'query': query,
+        'filter': filter,
+        if (nextPage != null) 'nextPage': nextPage,
+      },
+    );
+    if (raw == null) {
+      throw Exception('Null response from SmartTube search');
+    }
+    return _decodeJson(raw, NewPipeSearchResp.fromJson);
+  }
+
+  /// Fast direct autocomplete suggestions via `suggestqueries.google.com`.
+  static Future<List<String>> getSearchSuggestions(String query) async {
+    final raw = await _channel.invokeMethod<String>(
+      'getSearchSuggestions',
+      {'query': query},
+    );
+    if (raw == null) return [];
+    final decoded = jsonDecode(raw) as List<dynamic>;
+    return decoded.map((s) => s.toString()).toList();
   }
 }
 

@@ -10,6 +10,7 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.CommentPage
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpClient
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpReply
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpRequest
+import com.liskovsoft.youtubeapi.videoinfo.V2.MediaItem
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlaybackLoad
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlaybackSession
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerChallenge
@@ -29,6 +30,8 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.WatchPage
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadChat
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadCommentReplies
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadComments
+import com.liskovsoft.youtubeapi.videoinfo.V2.loadSearchLight
+import com.liskovsoft.youtubeapi.videoinfo.V2.loadSearchSuggestions
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadWatch
 import com.liskovsoft.youtubeapi.videoinfo.V2.transportError
 import okhttp3.OkHttpClient
@@ -107,6 +110,137 @@ class SmartTubeEngine(private val appContext: Context) {
         watchExecutor.shutdownNow()
         cipherSolver.releaseRuntime()
         minter.invalidate()
+    }
+
+    // --- Search & suggestions -------------------------------------------------
+
+    fun search(query: String, filter: String, continuation: String?): String {
+        val started = System.currentTimeMillis()
+        val rawContinuation = continuation?.removePrefix(SMARTTUBE_TOKEN_PREFIX)
+            ?.takeIf { it.isNotBlank() }
+        val params = if (rawContinuation == null) {
+            when (filter.lowercase(Locale.US)) {
+                "videos" -> "EgIQAQ=="
+                "channels" -> "EgIQAg=="
+                "playlists" -> "EgIQAw=="
+                else -> null
+            }
+        } else {
+            null
+        }
+        val context = requestContext()
+        val result = loadSearchLight(
+            text = if (rawContinuation == null) query else null,
+            context = context,
+            params = params,
+            continuation = rawContinuation,
+            http = httpBridge,
+        )
+        if (!result.ok) {
+            throw IOException(
+                "SMARTTUBE_SEARCH_${result.error?.code ?: "ERROR"}: ${result.error?.detail.orEmpty()}",
+            )
+        }
+        val page = result.value!!
+        val items = JsonArray()
+        val seen = HashSet<String>()
+        fun addItem(item: MediaItem) {
+            val id = item.id.trim()
+            if (id.isEmpty() || item.kind == "post") return
+            if (!seen.add("${item.kind}:$id")) return
+            val obj = searchItemJson(item) ?: return
+            items.add(obj)
+        }
+        for (item in page.items) addItem(item)
+        for (group in page.groups) {
+            for (item in group.items) addItem(item)
+        }
+        val nextToken = page.nextKey?.takeIf { it.isNotBlank() }?.let { "$SMARTTUBE_TOKEN_PREFIX$it" }
+        val root = JsonObject().apply {
+            add("items", items)
+            putStr("nextPage", nextToken)
+            putStr("searchSuggestion", null)
+            putBool("isCorrectedSearch", false)
+        }
+        Log.d(
+            TAG,
+            "search(${query.take(32)}, filter=$filter, page=${rawContinuation != null}) " +
+                "-> ${items.size()} items in ${System.currentTimeMillis() - started}ms",
+        )
+        return gson.toJson(root)
+    }
+
+    fun getSearchSuggestions(query: String): String {
+        // No identity() bootstrap needed for autocomplete: keep cold-start
+        // suggestions instant via a direct suggestqueries.google.com GET.
+        val context = RequestContext(
+            language = deviceLanguageCode(),
+            region = deviceRegionCode(),
+        )
+        val result = loadSearchSuggestions(
+            text = query,
+            context = context,
+            http = httpBridge,
+        )
+        if (!result.ok) {
+            throw IOException(
+                "SMARTTUBE_SUGGEST_${result.error?.code ?: "ERROR"}: ${result.error?.detail.orEmpty()}",
+            )
+        }
+        return gson.toJson(result.value.orEmpty())
+    }
+
+    private fun searchItemJson(item: MediaItem): JsonObject? {
+        return when (item.kind) {
+            "channel" -> JsonObject().apply {
+                putStr("url", "https://www.youtube.com/channel/${item.id}")
+                putStr("name", item.title)
+                putStr("thumbnailUrl", item.thumbnail)
+                putStr("type", "CHANNEL")
+                putNum(
+                    "subscriberCount",
+                    item.videoCountText?.let(::parseCount) ?: item.viewCount?.let(::parseCount),
+                )
+            }
+            "playlist" -> JsonObject().apply {
+                val listId = item.playlistId ?: item.id
+                putStr("url", "https://www.youtube.com/playlist?list=$listId")
+                putStr("name", item.title)
+                putStr("thumbnailUrl", item.thumbnail)
+                putStr("type", "PLAYLIST")
+                putStr("uploaderName", item.author)
+                putNum("streamCount", item.videoCountText?.let(::parseCount))
+            }
+            else -> {
+                if (item.id.length != 11) return null
+                val isShort = item.kind == "shorts"
+                JsonObject().apply {
+                    putStr(
+                        "url",
+                        if (isShort) {
+                            "https://www.youtube.com/shorts/${item.id}"
+                        } else {
+                            "https://www.youtube.com/watch?v=${item.id}"
+                        },
+                    )
+                    putStr("name", item.title)
+                    putStr("thumbnailUrl", item.thumbnail)
+                    putStr("type", "STREAM")
+                    putStr("uploaderName", item.author)
+                    putStr(
+                        "uploaderUrl",
+                        item.channelId?.let { "https://www.youtube.com/channel/$it" },
+                    )
+                    putStr("uploaderAvatarUrl", item.authorThumbnail)
+                    putNum("duration", parseDurationText(item.duration) ?: -1)
+                    putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
+                    putStr("uploadDate", item.published)
+                    putBool("isLive", item.live)
+                    putBool("isShort", isShort)
+                    putStr("contentAvailability", "AVAILABLE")
+                }
+            }
+        }
     }
 
     // --- Stream resolution ---------------------------------------------------
@@ -708,6 +842,7 @@ class SmartTubeEngine(private val appContext: Context) {
 
     private companion object {
         const val TAG = "SmartTubeEngine"
+        const val SMARTTUBE_TOKEN_PREFIX = "st:"
         const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"

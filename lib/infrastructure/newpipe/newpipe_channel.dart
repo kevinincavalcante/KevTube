@@ -387,12 +387,39 @@ class NewPipeChannel {
     }
   }
 
+  static bool _isSmartTubeToken(String? token) =>
+      token != null && token.startsWith('st:');
+
   /// Search for videos, channels, or playlists
   static Future<NewPipeSearchResp> search({
     required String query,
     required String filter,
     String? nextPage,
   }) async {
+    if ((useSmartTubePlayback && Platform.isAndroid) &&
+        (nextPage == null || _isSmartTubeToken(nextPage))) {
+      final sw = Stopwatch()..start();
+      try {
+        final resp = await SmartTubeChannel.search(
+          query: query,
+          filter: filter,
+          nextPage: nextPage,
+        );
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] SmartTube search($query) OK (${sw.elapsedMilliseconds}ms)',
+          tag: 'SMARTTUBE',
+        );
+        return resp;
+      } catch (e) {
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] SmartTube search($query) failed (${sw.elapsedMilliseconds}ms): $e; falling back',
+          tag: 'SMARTTUBE',
+        );
+        if (nextPage != null) rethrow;
+      }
+    }
     if (nextPage != null && !_isGrayJayToken(nextPage)) {
       return _newPipeSearch(query: query, filter: filter, nextPage: nextPage);
     }
@@ -431,6 +458,24 @@ class NewPipeChannel {
 
   /// Get search suggestions for autocomplete
   static Future<List<String>> getSearchSuggestions(String query) async {
+    if (useSmartTubePlayback && Platform.isAndroid) {
+      final sw = Stopwatch()..start();
+      try {
+        final suggestions = await SmartTubeChannel.getSearchSuggestions(query);
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] SmartTube getSearchSuggestions($query) OK (${sw.elapsedMilliseconds}ms)',
+          tag: 'SMARTTUBE',
+        );
+        return suggestions;
+      } catch (e) {
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] SmartTube getSearchSuggestions($query) failed (${sw.elapsedMilliseconds}ms): $e; falling back',
+          tag: 'SMARTTUBE',
+        );
+      }
+    }
     return _route(
       'getSearchSuggestions',
       () => GrayJayChannel.getSearchSuggestions(query),
