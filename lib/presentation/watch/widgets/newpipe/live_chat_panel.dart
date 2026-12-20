@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_live_chat_resp.dart';
+import 'package:fluxtube/core/services/log_collector.dart';
 import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 import 'package:fluxtube/widgets/thumbnail_image.dart';
 
@@ -165,7 +166,10 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
     try {
       final page = await SmartTubeChannel.getLiveChatStart(widget.videoId);
       _apply(page);
-    } catch (_) {
+    } catch (e) {
+      LogCollector()
+          .log('[KevTube] LiveChat start(${widget.videoId}) failed: $e',
+              tag: 'SMARTTUBE');
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -184,7 +188,9 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
     try {
       final page = await SmartTubeChannel.getLiveChat(key);
       _apply(page);
-    } catch (_) {
+    } catch (e) {
+      LogCollector()
+          .log('[KevTube] LiveChat poll failed: $e', tag: 'SMARTTUBE');
       if (!mounted) return;
       setState(() => _error = true);
       _schedule(3000);
@@ -193,6 +199,11 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
 
   void _apply(LiveChatPage page) {
     if (!mounted) return;
+    LogCollector().log(
+        '[KevTube] LiveChat page: ${page.messages.length} messages, ' +
+            'removals=${page.removals.length}, ' +
+            'nextKey=${page.nextKey != null}, waitMs=${page.waitMs}',
+        tag: 'SMARTTUBE');
     setState(() {
       _loading = false;
       _nextKey = page.nextKey;
