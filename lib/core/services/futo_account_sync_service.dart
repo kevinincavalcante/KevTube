@@ -278,7 +278,12 @@ class FutoAccountSyncService {
               if (raw != null && raw.isNotEmpty) {
                 map = jsonDecode(raw) as Map<String, dynamic>;
               }
-            } catch (_) {}
+            } catch (e) {
+              LogCollector().log(
+                'FUTO auth playlist WL failed: $e',
+                tag: 'FUTO_SYNC',
+              );
+            }
           }
           if (map == null) {
             try {
@@ -296,7 +301,12 @@ class FutoAccountSyncService {
                 if (raw != null && raw.isNotEmpty) {
                   map = jsonDecode(raw) as Map<String, dynamic>;
                 }
-              } catch (_) {}
+              } catch (e) {
+                LogCollector().log(
+                  'FUTO auth playlist $id failed: $e',
+                  tag: 'FUTO_SYNC',
+                );
+              }
             }
           }
           if (map == null) return null;
@@ -305,6 +315,10 @@ class FutoAccountSyncService {
           final count = (map['streamCount'] as num?)?.toInt() ??
               (map['videos'] as List<dynamic>? ?? const []).length;
           if (count <= 0 || title == null || title.isEmpty) {
+            LogCollector().log(
+              'FUTO playlist $id skipped: title="$title" count=$count',
+              tag: 'FUTO_SYNC',
+            );
             return null;
           }
           return FutoPlaylistSummary(

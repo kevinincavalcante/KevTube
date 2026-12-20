@@ -46,9 +46,13 @@ class GrayJayAccountClient(
         val root = postInnerTube("browse", body)
 
         val header = findFirstObject(root, "playlistHeaderRenderer")
+            ?: findFirstObject(root, "playlistSidebarPrimaryInfoRenderer")
         val metadata = findFirstObject(root, "playlistMetadataRenderer")
+        val pageHeader = findFirstObject(root, "pageHeaderViewModel")
 
         val title = readText(header?.get("title"))
+            ?: readText(pageHeader?.getAsJsonObject("title")?.getAsJsonObject("dynamicTextViewModel")?.get("text"))
+            ?: pageHeader?.getAsJsonObject("title")?.getAsJsonObject("dynamicTextViewModel")?.getAsJsonObject("text")?.get("content")?.asString
             ?: metadata?.get("title")?.asString
             ?: if (cleanId == "WL") "Watch Later" else cleanId
         val uploader = readText(header?.get("ownerText"))
@@ -172,7 +176,9 @@ class GrayJayAccountClient(
             .add("User-Agent", DESKTOP_UA)
             .add("Content-Type", "application/json")
             .add("Origin", "https://www.youtube.com")
+            .add("X-Origin", "https://www.youtube.com")
             .add("Referer", "https://www.youtube.com/")
+            .add("X-Goog-AuthUser", "0")
             .add("X-YouTube-Client-Name", "1")
             .add("X-YouTube-Client-Version", CLIENT_VERSION)
 
@@ -181,18 +187,23 @@ class GrayJayAccountClient(
             url = url,
             useAuth = true,
             headersBuilder = headersBuilder,
-            existingHeaderNames = setOf("content-type", "origin", "referer"),
+            existingHeaderNames = setOf("content-type", "origin", "referer", "authorization"),
         )
 
+        // Always compute a fresh SAPISIDHASH from the current cookies instead
+        // of reusing a potentially stale Authorization header saved at login time.
         val cookieHeader = headersBuilder["Cookie"].orEmpty()
-        if (headersBuilder["Authorization"].isNullOrBlank()) {
-            val sapisid = extractCookie(cookieHeader, "__Secure-3PAPISID")
-                ?: extractCookie(cookieHeader, "SAPISID")
-                ?: extractCookie(cookieHeader, "__Secure-1PAPISID")
-            if (!sapisid.isNullOrBlank()) {
-                val ts = System.currentTimeMillis() / 1000L
-                val hash = sha1Hex("$ts $sapisid https://www.youtube.com")
-                headersBuilder.add("Authorization", "SAPISIDHASH ${ts}_$hash")
+        val sapisid = extractCookie(cookieHeader, "SAPISID")
+            ?: extractCookie(cookieHeader, "__Secure-3PAPISID")
+            ?: extractCookie(cookieHeader, "__Secure-1PAPISID")
+        if (!sapisid.isNullOrBlank()) {
+            val ts = System.currentTimeMillis() / 1000L
+            val hash = sha1Hex("$ts $sapisid https://www.youtube.com")
+            headersBuilder.set("Authorization", "SAPISIDHASH ${ts}_$hash")
+        } else {
+            val fallbackAuth = authStore.getAuthHeader()
+            if (!fallbackAuth.isNullOrBlank()) {
+                headersBuilder.set("Authorization", fallbackAuth)
             }
         }
 
