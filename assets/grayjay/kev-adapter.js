@@ -852,4 +852,34 @@
     const subs = source.getUserSubscriptions() || [];
     return JSON.stringify(subs.map((u) => String(u)));
   };
+
+  global.__kevGetUserPlaylists = function () {
+    if (typeof source.getUserPlaylists !== 'function') return JSON.stringify([]);
+    try {
+      const playlists = source.getUserPlaylists() || [];
+      return JSON.stringify(Array.isArray(playlists) ? playlists.map((u) => String(u)) : []);
+    } catch (e) {
+      log('getUserPlaylists failed: ' + (e && e.message ? e.message : e));
+      return JSON.stringify([]);
+    }
+  };
+
+  global.__kevGetUserHistory = function () {
+    if (typeof source.getUserHistory !== 'function') {
+      return JSON.stringify({ videos: [], nextPage: null });
+    }
+    try {
+      const pager = source.getUserHistory();
+      const list = pager && Array.isArray(pager.results) ? pager.results : [];
+      const videos = list.map(mapItem).filter(Boolean);
+      const nextToken = storePager(pager);
+      return JSON.stringify({
+        videos,
+        nextPage: nextToken,
+      });
+    } catch (e) {
+      log('getUserHistory failed: ' + (e && e.message ? e.message : e));
+      return JSON.stringify({ videos: [], nextPage: null });
+    }
+  };
 })(globalThis);

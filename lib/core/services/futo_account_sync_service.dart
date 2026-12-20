@@ -1,0 +1,309 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:fluxtube/application/application.dart';
+import 'package:fluxtube/core/enums.dart';
+import 'package:fluxtube/core/services/log_collector.dart';
+import 'package:fluxtube/domain/saved/models/local_store.dart';
+import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
+import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
+import 'package:fluxtube/infrastructure/newpipe/newpipe_channel.dart';
+
+class FutoPlaylistSummary {
+  final String id;
+  final String title;
+  final String? thumbnailUrl;
+  final int videoCount;
+
+  const FutoPlaylistSummary({
+    required this.id,
+    required this.title,
+    this.thumbnailUrl,
+    this.videoCount = 0,
+  });
+}
+
+/// Phase 1 read-only sync from the logged-in FUTO (GrayJay) YouTube session:
+/// - Subscriptions -> merged into SubscribeBloc (local profile store)
+/// - History -> merged into SavedBloc (local profile store)
+/// - Playlists -> loaded for display in the Library Playlists tab
+class FutoAccountSyncService {
+  FutoAccountSyncService._();
+  static final FutoAccountSyncService instance = FutoAccountSyncService._();
+
+  static const _newPipeChannel = MethodChannel('com.fazilvk.fluxtube/newpipe');
+
+  bool _syncingSubs = false;
+  bool _syncingHistory = false;
+  bool _loadingPlaylists = false;
+  List<FutoPlaylistSummary> _cachedPlaylists = [];
+
+  bool _isSupportedService(String ytService) =>
+      Platform.isAndroid &&
+      (ytService == YouTubeServices.grayjay.name ||
+          ytService == YouTubeServices.smarttube.name);
+
+  Future<bool> _isLoggedIn() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await GrayJayChannel.getAuthStatus();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String _extractChannelId(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null) {
+      final segs = uri.pathSegments;
+      final chIdx = segs.indexOf('channel');
+      if (chIdx != -1 && chIdx + 1 < segs.length) {
+        return segs[chIdx + 1];
+      }
+      final handle = segs.firstWhere(
+        (s) => s.startsWith('@'),
+        orElse: () => '',
+      );
+      if (handle.isNotEmpty) return handle;
+    }
+    return trimmed;
+  }
+
+  String _extractPlaylistId(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null) {
+      final list = uri.queryParameters['list'];
+      if (list != null && list.isNotEmpty) return list;
+    }
+    return trimmed;
+  }
+
+  String _extractVideoId(String? url) {
+    if (url == null || url.isEmpty) return '';
+    final uri = Uri.tryParse(url);
+    if (uri != null) {
+      final v = uri.queryParameters['v'];
+      if (v != null && v.isNotEmpty) return v;
+      final segs = uri.pathSegments;
+      final shortsIdx = segs.indexOf('shorts');
+      if (shortsIdx != -1 && shortsIdx + 1 < segs.length) {
+        return segs[shortsIdx + 1];
+      }
+      if (uri.host.contains('youtu.be') && segs.isNotEmpty) {
+        return segs.first;
+      }
+    }
+    return url.split('=').last;
+  }
+
+  Future<int> syncSubscriptions(BuildContext context, {int maxNew = 25}) async {
+    if (_syncingSubs) return 0;
+    final settingsState = context.read<SettingsBloc>().state;
+    if (!_isSupportedService(settingsState.ytService)) return 0;
+    if (!await _isLoggedIn()) return 0;
+    if (!context.mounted) return 0;
+
+    _syncingSubs = true;
+    final profileName = settingsState.currentProfile;
+    final subscribeBloc = context.read<SubscribeBloc>();
+    final existingIds =
+        subscribeBloc.state.subscribedChannels.map((c) => c.id).toSet();
+
+    try {
+      final urls = await GrayJayChannel.getUserSubscriptions();
+      final missingIds = <String>[];
+      for (final rawUrl in urls) {
+        final id = _extractChannelId(rawUrl);
+        if (id.isNotEmpty && !existingIds.contains(id) && !missingIds.contains(id)) {
+          missingIds.add(id);
+        }
+      }
+      final targets = missingIds.take(maxNew).toList();
+      if (targets.isEmpty) {
+        LogCollector().log(
+          'FUTO subscriptions already up to date (remote=${urls.length}, local=${existingIds.length})',
+          tag: 'FUTO_SYNC',
+        );
+        return 0;
+      }
+
+      var added = 0;
+      const chunkSize = 4;
+      for (var i = 0; i < targets.length; i += chunkSize) {
+        final chunk = targets.skip(i).take(chunkSize).toList();
+        final resolved = await Future.wait(chunk.map((id) async {
+          try {
+            final info = await NewPipeChannel.getChannel(id);
+            final realId = (info.id != null && info.id!.isNotEmpty) ? info.id! : id;
+            return Subscribe(
+              id: realId,
+              channelName: (info.name != null && info.name!.isNotEmpty) ? info.name! : id,
+              isVerified: info.isVerified,
+              avatarUrl: info.avatarUrl,
+              profileName: profileName,
+            );
+          } catch (_) {
+            return Subscribe(
+              id: id,
+              channelName: id,
+              profileName: profileName,
+            );
+          }
+        }));
+
+        if (!context.mounted) break;
+        for (final sub in resolved) {
+          if (existingIds.add(sub.id)) {
+            subscribeBloc.add(SubscribeEvent.addSubscribe(
+              channelInfo: sub,
+              profileName: profileName,
+            ));
+            added++;
+          }
+        }
+      }
+
+      LogCollector().log(
+        'FUTO subscriptions synced: added=$added (remote=${urls.length})',
+        tag: 'FUTO_SYNC',
+      );
+      return added;
+    } catch (e) {
+      LogCollector().log('FUTO subscriptions sync failed: $e', tag: 'FUTO_SYNC');
+      return 0;
+    } finally {
+      _syncingSubs = false;
+    }
+  }
+
+  Future<int> syncHistory(BuildContext context, {int maxNew = 30}) async {
+    if (_syncingHistory) return 0;
+    final settingsState = context.read<SettingsBloc>().state;
+    if (!_isSupportedService(settingsState.ytService)) return 0;
+    if (!await _isLoggedIn()) return 0;
+    if (!context.mounted) return 0;
+
+    _syncingHistory = true;
+    final profileName = settingsState.currentProfile;
+    final savedBloc = context.read<SavedBloc>();
+    final existingHistoryIds =
+        savedBloc.state.localSavedHistoryVideos.map((v) => v.id).toSet();
+    final existingSavedIds =
+        savedBloc.state.localSavedVideos.map((v) => v.id).toSet();
+
+    try {
+      final resp = await GrayJayChannel.getUserHistory();
+      final items = resp.videos ?? const [];
+      var added = 0;
+      for (final item in items.take(maxNew)) {
+        final id = _extractVideoId(item.url);
+        if (id.isEmpty || existingHistoryIds.contains(id)) continue;
+        existingHistoryIds.add(id);
+        final uploaderId = item.uploaderUrl != null
+            ? _extractChannelId(item.uploaderUrl!)
+            : null;
+        savedBloc.add(SavedEvent.addVideoInfo(
+          videoInfo: LocalStoreVideoInfo(
+            id: id,
+            title: item.name,
+            views: item.viewCount,
+            thumbnail: item.thumbnailUrl,
+            uploadedDate: item.uploadDate,
+            uploaderName: item.uploaderName,
+            uploaderId: uploaderId,
+            uploaderAvatar: item.uploaderAvatarUrl,
+            uploaderVerified: item.uploaderVerified,
+            duration: item.duration,
+            isLive: item.isLive,
+            isHistory: true,
+            isSaved: existingSavedIds.contains(id),
+            time: DateTime.now(),
+            profileName: profileName,
+          ),
+          profileName: profileName,
+        ));
+        added++;
+      }
+      LogCollector().log(
+        'FUTO history synced: added=$added (remote=${items.length})',
+        tag: 'FUTO_SYNC',
+      );
+      return added;
+    } catch (e) {
+      LogCollector().log('FUTO history sync failed: $e', tag: 'FUTO_SYNC');
+      return 0;
+    } finally {
+      _syncingHistory = false;
+    }
+  }
+
+  Future<List<FutoPlaylistSummary>> loadUserPlaylists({
+    required String ytService,
+    bool forceRefresh = false,
+  }) async {
+    if (!_isSupportedService(ytService)) return const [];
+    if (!forceRefresh && _cachedPlaylists.isNotEmpty) return _cachedPlaylists;
+    if (_loadingPlaylists) return _cachedPlaylists;
+    if (!await _isLoggedIn()) return const [];
+
+    _loadingPlaylists = true;
+    try {
+      final urls = await GrayJayChannel.getUserPlaylists();
+      final ids = <String>[];
+      for (final rawUrl in urls) {
+        final id = _extractPlaylistId(rawUrl);
+        if (id.isNotEmpty && !ids.contains(id)) ids.add(id);
+      }
+
+      final summaries = <FutoPlaylistSummary>[];
+      final targets = ids.take(20).toList();
+      const chunkSize = 4;
+      for (var i = 0; i < targets.length; i += chunkSize) {
+        final chunk = targets.skip(i).take(chunkSize).toList();
+        final resolved = await Future.wait(chunk.map((id) async {
+          try {
+            final raw = await _newPipeChannel.invokeMethod<String>(
+              'getPlaylist',
+              {'id': id},
+            );
+            if (raw != null) {
+              final map = jsonDecode(raw) as Map<String, dynamic>;
+              final title = (map['name'] as String?)?.trim();
+              final thumb = map['thumbnailUrl'] as String?;
+              final count = (map['streamCount'] as num?)?.toInt() ?? 0;
+              return FutoPlaylistSummary(
+                id: id,
+                title: (title != null && title.isNotEmpty) ? title : id,
+                thumbnailUrl: thumb,
+                videoCount: count,
+              );
+            }
+          } catch (_) {
+            // Keep playlist ID clickable even if metadata fetch fails.
+          }
+          return FutoPlaylistSummary(id: id, title: id);
+        }));
+        summaries.addAll(resolved);
+      }
+
+      _cachedPlaylists = summaries;
+      LogCollector().log(
+        'FUTO playlists loaded: count=${summaries.length}',
+        tag: 'FUTO_SYNC',
+      );
+      return summaries;
+    } catch (e) {
+      LogCollector().log('FUTO playlists load failed: $e', tag: 'FUTO_SYNC');
+      return _cachedPlaylists;
+    } finally {
+      _loadingPlaylists = false;
+    }
+  }
+}

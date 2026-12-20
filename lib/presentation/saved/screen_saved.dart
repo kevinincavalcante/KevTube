@@ -8,6 +8,7 @@ import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/colors.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/enums.dart';
+import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
 import 'package:fluxtube/domain/saved/models/local_store.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
@@ -102,6 +103,8 @@ class _ScreenSavedState extends State<ScreenSaved>
     final currentProfile = context.read<SettingsBloc>().state.currentProfile;
     BlocProvider.of<SavedBloc>(context)
         .add(SavedEvent.getAllVideoInfoList(profileName: currentProfile));
+    // Phase 1 FUTO account sync: merge watch history from the signed-in account.
+    FutoAccountSyncService.instance.syncHistory(context);
   }
 
   @override

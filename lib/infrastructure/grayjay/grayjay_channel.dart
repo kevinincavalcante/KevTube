@@ -76,6 +76,19 @@ class GrayJayChannel {
     return list.map((e) => e.toString()).toList();
   }
 
+  static Future<List<String>> getUserPlaylists() async {
+    final raw = await _channel.invokeMethod<String>('getUserPlaylists');
+    if (raw == null) return [];
+    final list = jsonDecode(raw) as List<dynamic>;
+    return list.map((e) => e.toString()).toList();
+  }
+
+  static Future<NewPipeChannelResp> getUserHistory() async {
+    final raw = await _channel.invokeMethod<String>('getUserHistory');
+    if (raw == null) return NewPipeChannelResp(videos: []);
+    return _decodeJson(raw, NewPipeChannelResp.fromJson);
+  }
+
   static Future<NewPipeWatchResp> getStreamInfo(String videoId) async {
     final raw = await _channel.invokeMethod<String>(
       'getStreamInfo',

@@ -4,6 +4,7 @@ import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/enums.dart';
+import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/trending/models/newpipe/newpipe_trending_resp.dart';
 import 'package:fluxtube/domain/trending/models/piped/trending_resp.dart';
@@ -59,6 +60,8 @@ class _ScreenSubscriptionsState extends State<ScreenSubscriptions>
     final currentProfile = context.read<SettingsBloc>().state.currentProfile;
     BlocProvider.of<SubscribeBloc>(context)
         .add(SubscribeEvent.getAllSubscribeList(profileName: currentProfile));
+    // Phase 1 FUTO account sync: pull real subscribed channels when signed in.
+    FutoAccountSyncService.instance.syncSubscriptions(context);
 
     // Also load feed data
     final subscribeState = context.read<SubscribeBloc>().state;

@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/constants.dart';
+import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/domain/playlist/models/local_playlist.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/infrastructure/playlist/local_playlist_service.dart';
@@ -16,12 +19,32 @@ class PlaylistsSection extends StatefulWidget {
 
 class _PlaylistsSectionState extends State<PlaylistsSection> {
   final LocalPlaylistService _service = LocalPlaylistService();
+  List<FutoPlaylistSummary> _futoPlaylists = const [];
+  bool _futoLoaded = false;
 
   @override
   void initState() {
     super.initState();
     _service.addListener(_onChanged);
     _service.load();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_futoLoaded) {
+      _futoLoaded = true;
+      _loadFutoPlaylists();
+    }
+  }
+
+  Future<void> _loadFutoPlaylists() async {
+    final ytService = context.read<SettingsBloc>().state.ytService;
+    final items = await FutoAccountSyncService.instance.loadUserPlaylists(
+      ytService: ytService,
+    );
+    if (!mounted) return;
+    setState(() => _futoPlaylists = items);
   }
 
   @override
@@ -39,10 +62,11 @@ class _PlaylistsSectionState extends State<PlaylistsSection> {
     final playlists = _service.playlists;
     final locals = S.of(context);
 
-    if (playlists.isEmpty) {
+    if (playlists.isEmpty && _futoPlaylists.isEmpty) {
       return _buildEmptyState(locals);
     }
 
+    final totalCount = _futoPlaylists.length + playlists.length;
     return GridView.builder(
       padding: EdgeInsets.fromLTRB(
         AppSpacing.lg,
@@ -56,9 +80,24 @@ class _PlaylistsSectionState extends State<PlaylistsSection> {
         crossAxisSpacing: AppSpacing.md,
         childAspectRatio: 1.4,
       ),
-      itemCount: playlists.length,
+      itemCount: totalCount,
       itemBuilder: (context, index) {
-        final playlist = playlists[index];
+        if (index < _futoPlaylists.length) {
+          final remote = _futoPlaylists[index];
+          return AnimatedListItem(
+            index: index,
+            child: ScaleTap(
+              enableHaptic: false,
+              onTap: () => context.pushNamed(
+                'playlist',
+                pathParameters: {'playlistId': remote.id},
+              ),
+              scaleDown: 0.97,
+              child: _FutoPlaylistCard(playlist: remote),
+            ),
+          );
+        }
+        final playlist = playlists[index - _futoPlaylists.length];
         return AnimatedListItem(
           index: index,
           child: ScaleTap(
@@ -181,6 +220,74 @@ class _PlaylistCard extends StatelessWidget {
           AppSpacing.height4,
           Text(
             locals.videoCountLabel(playlist.videoIds.length),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FutoPlaylistCard extends StatelessWidget {
+  const _FutoPlaylistCard({required this.playlist});
+
+  final FutoPlaylistSummary playlist;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final locals = S.of(context);
+
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainer,
+        borderRadius: AppRadius.borderLg,
+        border: Border.all(
+          color: colorScheme.primary.withValues(alpha: 0.25),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.cloud_done_outlined,
+                size: AppIconSize.lg,
+                color: colorScheme.primary,
+              ),
+              const Spacer(),
+              if (playlist.videoCount > 0)
+                Text(
+                  '${playlist.videoCount}',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+            ],
+          ),
+          AppSpacing.height8,
+          Text(
+            playlist.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          AppSpacing.height4,
+          Text(
+            playlist.videoCount > 0
+                ? locals.videoCountLabel(playlist.videoCount)
+                : 'YouTube',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(

@@ -115,6 +115,8 @@ class GrayJayMethodHandler(private val activity: Activity) : MethodChannel.Metho
                 launchString(result) { engine.getShorts(nextPage) }
             }
             "getUserSubscriptions" -> launchString(result) { engine.getUserSubscriptions() }
+            "getUserPlaylists" -> launchString(result) { engine.getUserPlaylists() }
+            "getUserHistory" -> launchString(result) { engine.getUserHistory() }
             "getLastError" -> result.success(engine.getLastError())
             else -> result.notImplemented()
         }

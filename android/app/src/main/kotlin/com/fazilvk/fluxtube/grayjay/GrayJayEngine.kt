@@ -659,6 +659,14 @@ class GrayJayEngine(private val appContext: Context) {
         return runJsString("__kevGetUserSubscriptions()", "getUserSubscriptions")
     }
 
+    suspend fun getUserPlaylists(): String {
+        return runJsString("__kevGetUserPlaylists()", "getUserPlaylists")
+    }
+
+    suspend fun getUserHistory(): String {
+        return runJsString("__kevGetUserHistory()", "getUserHistory")
+    }
+
     fun getLastError(): String? = lastErrorMessage
 
     fun dispose() {
