@@ -159,6 +159,20 @@ class FluxTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
+  Future<void> onTaskRemoved() async {
+    // User swiped the app away from Recents: they meant "close", not
+    // "minimize". The audio_service plugin forwards the task-removed
+    // event here, but its default implementation is a no-op - and the
+    // foreground mediaPlayback service keeps the shared ExoPlayer
+    // audible after the task is gone. Stop playback (same path as the
+    // notification stop button) so closing the app silences it.
+    // Minimizing via the home gesture does not fire this event, so
+    // background playback with notification controls is unaffected.
+    log('[AudioHandler] Task removed by user - stopping playback');
+    await stop();
+  }
+
+  @override
   Future<void> seek(Duration position) async {
     await ExoPlayerNotificationBridge.instance.seek(position);
     await _onSeek?.call(position);
