@@ -200,9 +200,9 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
   void _apply(LiveChatPage page) {
     if (!mounted) return;
     LogCollector().log(
-        '[KevTube] LiveChat page: ${page.messages.length} messages, ' +
-            'removals=${page.removals.length}, ' +
-            'nextKey=${page.nextKey != null}, waitMs=${page.waitMs}',
+        '[KevTube] LiveChat page: ${page.messages.length} messages, '
+        'removals=${page.removals.length}, '
+        'nextKey=${page.nextKey != null}, waitMs=${page.waitMs}',
         tag: 'SMARTTUBE');
     setState(() {
       _loading = false;
