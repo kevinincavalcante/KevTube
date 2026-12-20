@@ -698,6 +698,13 @@ class WatchBloc extends Bloc<WatchEvent, WatchState> {
       // Toggle comments - store the new value before emit
       final newTapCommentsValue = !state.isTapComments;
 
+      // Live streams show the live chat instead of the comments section:
+      // only toggle the panel, do not spend a GrayJay call on comments.
+      if (state.newPipeWatchResp.isLive == true) {
+        emit(state.copyWith(isTapComments: newTapCommentsValue));
+        return;
+      }
+
       // Create the new state with loading status
       final loadingState = state.copyWith(
         newPipeComments: NewPipeCommentsResp(),
