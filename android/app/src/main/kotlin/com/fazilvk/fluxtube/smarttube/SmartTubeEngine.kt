@@ -6,6 +6,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.liskovsoft.youtubeapi.videoinfo.V2.ChatPage
+import com.liskovsoft.youtubeapi.videoinfo.V2.CommentPage
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpClient
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpReply
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpRequest
@@ -26,6 +27,8 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.RequestContext
 import com.liskovsoft.youtubeapi.videoinfo.V2.TokenPurpose
 import com.liskovsoft.youtubeapi.videoinfo.V2.WatchPage
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadChat
+import com.liskovsoft.youtubeapi.videoinfo.V2.loadCommentReplies
+import com.liskovsoft.youtubeapi.videoinfo.V2.loadComments
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadWatch
 import com.liskovsoft.youtubeapi.videoinfo.V2.transportError
 import okhttp3.OkHttpClient
@@ -230,6 +233,89 @@ class SmartTubeEngine(private val appContext: Context) {
         root.putStr("nextKey", page.nextKey)
         root.putNum("waitMs", page.waitMs.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt())
         return gson.toJson(root)
+    }
+
+    // --- Comments ---------------------------------------------------------------
+
+    /**
+     * Comment page for [videoId]. Without a continuation this resolves the
+     * comments key from the watch page internally (same shape as the live
+     * chat: the source of truth is the SmartTube V2 core, and the language
+     * follows the device context). [continuation] must come from a previous
+     * SmartTube page - GrayJay and core tokens are not interchangeable.
+     */
+    fun getComments(videoId: String, continuation: String?): String {
+        val started = System.currentTimeMillis()
+        val context = requestContext()
+        val page = if (continuation.isNullOrBlank()) {
+            loadComments(videoId, context, http = httpBridge).okOrThrow("getComments($videoId)")
+        } else {
+            loadComments(videoId, context, continuation, http = httpBridge)
+                .okOrThrow("getComments($videoId) continuation")
+        }
+        val json = commentsJson(page)
+        Log.d(
+            TAG,
+            "getComments($videoId) ok: ${page.comments.size} comments, " +
+                "nextKey=${page.nextKey != null}, total=${page.total ?: "n/a"} " +
+                "(${System.currentTimeMillis() - started}ms)",
+        )
+        return json
+    }
+
+    /** Replies for a token taken from a SmartTube comment ([Comment.replyKey]). */
+    fun getCommentReplies(replyKey: String): String {
+        val started = System.currentTimeMillis()
+        val page = loadCommentReplies(replyKey, requestContext(), httpBridge)
+            .okOrThrow("getCommentReplies")
+        Log.d(
+            TAG,
+            "getCommentReplies ok: ${page.comments.size} replies, " +
+                "nextKey=${page.nextKey != null} (${System.currentTimeMillis() - started}ms)",
+        )
+        return commentsJson(page)
+    }
+
+    /**
+     * Maps the V2 core CommentPage onto the NewPipe comments JSON the Dart
+     * side already parses (same field names as the GrayJay/NewPipe handlers).
+     * Counts arrive as localized display strings ("1,2 mil"), so they go
+     * through the same parseCount used for video metadata.
+     */
+    private fun commentsJson(page: CommentPage): String {
+        val root = JsonObject()
+        val comments = JsonArray()
+        for (comment in page.comments) {
+            comments.add(JsonObject().apply {
+                putStr("id", comment.id)
+                putStr("text", comment.text)
+                putStr("authorName", comment.author)
+                putStr("authorUrl", comment.authorId?.let { "https://www.youtube.com/channel/$it" })
+                putStr("authorAvatarUrl", comment.authorPhoto)
+                putBool("authorVerified", comment.isVerified)
+                putNum("likeCount", comment.likeCount?.let(::parseCount))
+                putNum("replyCount", comment.replyCount?.let(::parseCount))
+                putBool("isPinned", comment.isPinned)
+                putBool("isHearted", comment.isHearted == true)
+                putBool("isEdited", false)
+                putStr("uploadDate", comment.published)
+                putStr("repliesPage", comment.replyKey)
+            })
+        }
+        root.add("comments", comments)
+        root.putStr("nextPage", page.nextKey)
+        root.putNum("commentCount", page.total?.let(::parseCount))
+        root.putBool("isDisabled", page.turnedOff)
+        return gson.toJson(root)
+    }
+
+    private fun <T> ReadResult<T>.okOrThrow(what: String): T {
+        if (!ok) {
+            val code = error?.code
+            Log.w(TAG, "$what failed: $code")
+            throw IOException("$what failed: $code")
+        }
+        return value!!
     }
 
     private fun buildResponseJson(videoId: String, load: PlaybackLoad, watch: WatchPage?): String {

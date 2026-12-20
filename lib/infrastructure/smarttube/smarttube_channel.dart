@@ -2,14 +2,15 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:flutter/services.dart';
+import 'package:fluxtube/domain/watch/models/newpipe/newpipe_comments_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_live_chat_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
 
-/// Playback-only channel to the SmartTube (MediaServiceCore) engine.
+/// Channel to the SmartTube (MediaServiceCore) engine.
 ///
-/// Feed, search, comments, channels and the FUTO login keep going through
-/// the GrayJay channel; this channel only resolves stream info for the
-/// player when the SmartTube service is selected.
+/// Stream info (player), the live chat and the comments panels route here
+/// when the SmartTube service is selected; feed, home, search, channels and
+/// the FUTO login keep going through the GrayJay channel.
 class SmartTubeChannel {
   static const _channel = MethodChannel('com.fazilvk.fluxtube/smarttube');
 
@@ -50,6 +51,33 @@ class SmartTubeChannel {
     );
     if (raw == null) throw Exception('Null response from SmartTube getLiveChat');
     return _decodeJson(raw, LiveChatPage.fromJson);
+  }
+
+  /// First comment page for [videoId], or the next page when [continuation]
+  /// is set (tokens are engine-local: only feed SmartTube continuations
+  /// back into this method).
+  static Future<NewPipeCommentsResp> getComments(
+    String videoId, {
+    String? continuation,
+  }) async {
+    final raw = await _channel.invokeMethod<String>(
+      'getComments',
+      {'id': videoId, 'continuation': continuation},
+    );
+    if (raw == null) throw Exception('Null response from SmartTube getComments');
+    return _decodeJson(raw, NewPipeCommentsResp.fromJson);
+  }
+
+  /// Replies for a token taken from a SmartTube comment's `repliesPage`.
+  static Future<NewPipeCommentsResp> getCommentReplies(String replyKey) async {
+    final raw = await _channel.invokeMethod<String>(
+      'getCommentReplies',
+      {'repliesPage': replyKey},
+    );
+    if (raw == null) {
+      throw Exception('Null response from SmartTube getCommentReplies');
+    }
+    return _decodeJson(raw, NewPipeCommentsResp.fromJson);
   }
 }
 

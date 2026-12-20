@@ -476,7 +476,29 @@ class NewPipeChannel {
   }
 
   /// Get comments for a video
+  /// Comments. With the SmartTube service selected they come from the
+  /// SmartTube engine — the same source as the live chat — falling back to
+  /// GrayJay when it fails. Without SmartTube, GrayJay-primary routing
+  /// applies as before.
   static Future<NewPipeCommentsResp> getComments(String videoId) async {
+    if (useSmartTubePlayback && Platform.isAndroid) {
+      final sw = Stopwatch()..start();
+      try {
+        final resp = await SmartTubeChannel.getComments(videoId);
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] SmartTube getComments($videoId) OK (${sw.elapsedMilliseconds}ms)',
+          tag: 'SMARTTUBE',
+        );
+        return resp;
+      } catch (e) {
+        sw.stop();
+        final msg =
+            '[KevTube] SmartTube getComments($videoId) failed (${sw.elapsedMilliseconds}ms): $e; using GrayJay fallback';
+        dev.log(msg);
+        LogCollector().log(msg, tag: 'SMARTTUBE');
+      }
+    }
     return _route(
       'getComments($videoId)',
       () => GrayJayChannel.getComments(videoId),
@@ -500,13 +522,37 @@ class NewPipeChannel {
     );
   }
 
-  /// Get more comments (pagination)
+  /// Get more comments (pagination). Continuation tokens are engine-local:
+  /// GrayJay tokens (`gj_page_*`) only work in GrayJay, SmartTube/innertube
+  /// tokens only in SmartTube. With SmartTube selected, non-GrayJay tokens
+  /// route there; the NewPipe extractor stays as a last resort for
+  /// non-SmartTube services. There is no GrayJay fallback here because a
+  /// SmartTube continuation cannot be replayed against GrayJay.
   static Future<NewPipeCommentsResp> getMoreComments({
     required String videoId,
     required String nextPage,
   }) async {
     if (_isGrayJayToken(nextPage)) {
       return GrayJayChannel.getMoreComments(videoId: videoId, nextPage: nextPage);
+    }
+    if (useSmartTubePlayback && Platform.isAndroid) {
+      final sw = Stopwatch()..start();
+      try {
+        final resp =
+            await SmartTubeChannel.getComments(videoId, continuation: nextPage);
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] SmartTube getMoreComments($videoId) OK (${sw.elapsedMilliseconds}ms)',
+          tag: 'SMARTTUBE',
+        );
+        return resp;
+      } catch (e) {
+        sw.stop();
+        final msg =
+            '[KevTube] SmartTube getMoreComments($videoId) failed (${sw.elapsedMilliseconds}ms): $e';
+        dev.log(msg);
+        LogCollector().log(msg, tag: 'SMARTTUBE');
+      }
     }
     try {
       final result = await _channel.invokeMethod<String>(
@@ -528,13 +574,33 @@ class NewPipeChannel {
     }
   }
 
-  /// Get comment replies
+  /// Get comment replies. Same token rules as [getMoreComments]: the token
+  /// decides the engine, SmartTube tokens route through SmartTube when that
+  /// service is selected.
   static Future<NewPipeCommentsResp> getCommentReplies({
     required String videoId,
     required String repliesPage,
   }) async {
     if (_isGrayJayToken(repliesPage)) {
       return GrayJayChannel.getCommentReplies(repliesPage: repliesPage);
+    }
+    if (useSmartTubePlayback && Platform.isAndroid) {
+      final sw = Stopwatch()..start();
+      try {
+        final resp = await SmartTubeChannel.getCommentReplies(repliesPage);
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] SmartTube getCommentReplies($videoId) OK (${sw.elapsedMilliseconds}ms)',
+          tag: 'SMARTTUBE',
+        );
+        return resp;
+      } catch (e) {
+        sw.stop();
+        final msg =
+            '[KevTube] SmartTube getCommentReplies($videoId) failed (${sw.elapsedMilliseconds}ms): $e';
+        dev.log(msg);
+        LogCollector().log(msg, tag: 'SMARTTUBE');
+      }
     }
     try {
       final result = await _channel.invokeMethod<String>(

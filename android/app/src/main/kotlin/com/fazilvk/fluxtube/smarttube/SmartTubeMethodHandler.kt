@@ -44,6 +44,17 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
                     ?: return result.error("MISSING_ARG", "Continuation is required", null)
                 launchString(result) { engine.getLiveChat(continuation) }
             }
+            "getComments" -> {
+                val id = call.argument<String>("id")
+                    ?: return result.error("MISSING_ARG", "Video ID is required", null)
+                val continuation = call.argument<String>("continuation")
+                launchString(result) { engine.getComments(id, continuation) }
+            }
+            "getCommentReplies" -> {
+                val replyKey = call.argument<String>("repliesPage")
+                    ?: return result.error("MISSING_ARG", "Replies page token is required", null)
+                launchString(result) { engine.getCommentReplies(replyKey) }
+            }
             else -> result.notImplemented()
         }
     }
