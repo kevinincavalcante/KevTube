@@ -159,12 +159,16 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
   }
 
   Future<void> _start() async {
+    LogCollector().log(
+        '[KevTube] LiveChat start requested for ${widget.videoId}',
+        tag: 'SMARTTUBE');
     setState(() {
       _loading = _messages.isEmpty;
       _error = false;
     });
     try {
-      final page = await SmartTubeChannel.getLiveChatStart(widget.videoId);
+      final page = await SmartTubeChannel.getLiveChatStart(widget.videoId)
+          .timeout(const Duration(seconds: 40));
       _apply(page);
     } catch (e) {
       LogCollector()
@@ -186,7 +190,8 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
       return;
     }
     try {
-      final page = await SmartTubeChannel.getLiveChat(key);
+      final page = await SmartTubeChannel.getLiveChat(key)
+          .timeout(const Duration(seconds: 40));
       _apply(page);
     } catch (e) {
       LogCollector()
