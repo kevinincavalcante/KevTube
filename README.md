@@ -1,26 +1,48 @@
 # KevTube
 
-Fork do [FluxTube](https://github.com/mu-fazil-vk/FluxTube) mantendo a interface e player nativo (Media3/ExoPlayer), com **múltiplos motores de extração do YouTube selecionáveis** no Android: o plugin oficial da **FUTO GrayJay** ([futo-org/grayjay-plugin-youtube](https://github.com/futo-org/grayjay-plugin-youtube)) rodando embarcado em **QuickJS** (`quickjs-kt`), o motor nativo **SmartTube/MediaServiceCore** (o mesmo core dos players SmartTube/LiTube) para reprodução rápida, **NewPipe Extractor** como alternativa on-device e **Invidious** como fonte remota. O motor de feed/login é sempre o GrayJay — incluindo o login opcional da FUTO — independente da fonte de reprodução escolhida.
+Fork do [FluxTube](https://github.com/mu-fazil-vk/FluxTube) mantendo a interface moderna (*Kinetic Obsidian*) e o player nativo (**Media3 / ExoPlayer**), com **múltiplos motores do YouTube selecionáveis** no Android:
+
+- **SmartTube (`MediaServiceCore` V2)** *(padrão)*: reprodução rápida, busca, sugestões de pesquisa, comentários e chat ao vivo em tempo real.
+- **GrayJay (FUTO)**: plugin oficial ([futo-org/grayjay-plugin-youtube](https://github.com/futo-org/grayjay-plugin-youtube)) rodando embarcado em **QuickJS** (`quickjs-kt`), usado para o login opcional na conta Google/FUTO e feeds personalizados (**Home** e **Shorts**).
+- **NewPipe Extractor**: alternativa on-device, usada também para páginas de canais (contagens e abas no idioma do aparelho) e playlists públicas.
+- **Invidious**: fonte remota opcional.
 
 ## Recursos principais
 
-- **Motor principal GrayJay (FUTO)**: extração on-device em QuickJS com suporte a BotGuard/PoToken e decifração de streams.
-- **Fonte SmartTube (MediaServiceCore)**: reprodução via motor nativo Kotlin do SmartTube/LiTube — múltiplos clientes Innertube, solver de cipher EJS e minter de PoToken BgUtils em WebViews ocultas. Primeiro vídeo após abrir o app em poucos segundos, em vez dos ~20s de aquecimento do plugin JS. Home, busca, comentários e o login FUTO continuam no GrayJay.
-- **Fallback automático para NewPipe**: se o solver remoto da FUTO der timeout em um player recém-lançado, as chamadas de extração caem automaticamente para o `NewPipeMethodHandler`.
-- **Login opcional na conta YouTube**: disponível em *Settings → Video → YouTube Account (Optional)* via WebView (`GrayJayLoginActivity`) para personalizar o feed da Home com `source.getHome()`, mantendo credenciais apenas no dispositivo.
-- **Build automático via GitHub Actions**: workflow em [.github/workflows/android-ci.yml](.github/workflows/android-ci.yml) gera os APKs (`debug` instalável direto e `release` por ABI) sem exigir SDK local.
+- **Reprodução rápida com SmartTube (`MediaServiceCore` V2)**: múltiplos clientes Innertube, solver de cipher **EJS** e minter de PoToken **BgUtils/BotGuard** em WebViews ocultas. O primeiro vídeo após abrir o app começa em poucos segundos.
+- **Busca e autocomplete instantâneos**: com SmartTube selecionado, pesquisa (`loadSearch`) e sugestões (`suggestqueries.google.com`) vão direto via OkHttp, sem precisar acordar o runtime QuickJS no cold start.
+- **Login opcional via FUTO / GrayJay**: disponível em *Configurações → Vídeo → YouTube Account (Optional)* via WebView (`GrayJayLoginActivity`), mantendo cookies e credenciais apenas no dispositivo.
+- **Sincronização real da conta Google (FUTO)**:
+  - **Home e Shorts personalizados** pelo feed da conta logada (com carregamento inicial rápido e prefetch em segundo plano).
+  - **Inscrições** e **Histórico** sincronizados automaticamente nas abas do app.
+  - **Playlists públicas e privadas** (incluindo *Assistir mais tarde / `WL`*), com leitura autenticada via `SAPISIDHASH` e ocultação automática de playlists vazias/inacessíveis.
+  - **Ações reais na conta**: botão **Salvar** espelha no *Assistir mais tarde (`WL`)* e **Inscrever/Desinscrever** espelha diretamente no YouTube (`GrayJayAccountClient.kt`).
+- **Chat ao vivo (somente leitura)**: em transmissões ao vivo, o painel de comentários vira **Live chat** com polling guiado pelo servidor via MediaServiceCore.
+- **Tradução offline de comentários (ML Kit)**: botão de traduzir em comentários em outro idioma (baixa o par de idiomas uma vez e depois traduz 100% no aparelho).
+- **Canais e playlists no idioma do aparelho**: `FluxTubeDownloader` fixa `Accept-Language`, cookie `PREF` e `context.client.hl` no locale do dispositivo; playlists carregam via extractor nativo (com fallback autenticado FUTO para privadas/`WL`).
+- **Player nativo e PiP aprimorado**: ExoPlayer compartilhado entre inline, tela cheia e Picture-in-Picture, com rotação automática para paisagem, retomada confiável ao maximizar o PiP e parada automática ao fechar o app nos Recentes.
+- **Build automático via GitHub Actions**: workflows em [.github/workflows/android-ci.yml](.github/workflows/android-ci.yml) e [.github/workflows/android-draft-release.yml](.github/workflows/android-draft-release.yml) geram os APKs (`release` assinado por ABI) automaticamente ao subir tags `v*`.
 
-## Estrutura da integração GrayJay
+## Como os motores se dividem (modo SmartTube + login FUTO)
 
-- `assets/grayjay/` — `YoutubeScript.js`, `YoutubeConfig.json`, `qjs-bootstrap.js`, `host-bridge.js` e `kev-adapter.js` (tradutor para o contrato `NewPipe*Resp`).
-- `android/app/src/main/kotlin/com/fazilvk/fluxtube/grayjay/` — `GrayJayEngine.kt` (QuickJS + OkHttp síncrono + cache de bytecode), `GrayJayMethodHandler.kt`, `GrayJayAuthStore.kt`, `GrayJayLoginActivity.kt`.
-- `lib/infrastructure/grayjay/grayjay_channel.dart` e `lib/infrastructure/newpipe/newpipe_channel.dart` — ponte Flutter + roteamento com fallback.
+| Área | Motor |
+| --- | --- |
+| Login e sessão | GrayJay / FUTO (`GrayJayAuthStore`) |
+| Feed Home e Shorts | GrayJay / FUTO (personalizado pela conta) |
+| Streaming (vídeo/áudio) | SmartTube V2 → ExoPlayer |
+| Busca e sugestões | SmartTube V2 |
+| Comentários e chat ao vivo | SmartTube V2 (fallback GrayJay) |
+| Canais e playlists públicas | NewPipe Extractor (locale do aparelho) |
+| Playlists privadas (`WL`), Salvar, Inscrever | InnerTube autenticado (`GrayJayAccountClient` + `SAPISIDHASH`) |
 
-## Estrutura da integração SmartTube (MediaServiceCore)
+## Estrutura principal
 
-- `android/app/src/main/kotlin/com/fazilvk/fluxtube/smarttube/` — `SmartTubeEngine.kt` (sessão V2 do MediaServiceCore + mapeamento para `NewPipeWatchResp`), `SmartTubeCipherSolver.kt` (EJS), `SmartTubePoTokenMinter.kt` (BgUtils/BotGuard), `HiddenWebRuntime.kt` (WebView oculta como runtime JS), `SmartTubeMethodHandler.kt`.
-- `android/app/src/main/assets/smarttube/` — `yt.solver.lib.min.js`, `yt.solver.core.js` (EJS, domínio público) e `bgutils.js` (MIT).
-- `lib/infrastructure/smarttube/smarttube_channel.dart` — canal Dart; o roteamento em `NewPipeChannel` usa o SmartTube apenas para `getStreamInfo*` quando o serviço SmartTube está selecionado.
+- `assets/grayjay/` — `YoutubeScript.js`, `YoutubeConfig.json`, `qjs-bootstrap.js`, `host-bridge.js` e `kev-adapter.js` (adaptador para o contrato `NewPipe*Resp`).
+- `android/app/src/main/kotlin/com/fazilvk/fluxtube/grayjay/` — `GrayJayEngine.kt`, `GrayJayMethodHandler.kt`, `GrayJayAuthStore.kt`, `GrayJayLoginActivity.kt`, `GrayJayAccountClient.kt` (InnerTube autenticado com `SAPISIDHASH`).
+- `android/app/src/main/kotlin/com/fazilvk/fluxtube/smarttube/` — `SmartTubeEngine.kt` (stream, busca, sugestões, comentários e live chat), `SmartTubeCipherSolver.kt` (EJS), `SmartTubePoTokenMinter.kt` (BgUtils/BotGuard), `HiddenWebRuntime.kt`, `SmartTubeMethodHandler.kt`.
+- `android/app/src/main/assets/smarttube/` — `yt.solver.lib.min.js`, `yt.solver.core.js` (EJS) e `bgutils.js` (MIT).
+- `lib/core/services/futo_account_sync_service.dart` — sincronização de inscrições, histórico, playlists, *Assistir mais tarde* e inscrições na conta FUTO.
+- `lib/infrastructure/smarttube/smarttube_channel.dart`, `lib/infrastructure/grayjay/grayjay_channel.dart`, `lib/infrastructure/newpipe/newpipe_channel.dart` — pontes Dart e roteamento.
 
 ## Licenças
 
