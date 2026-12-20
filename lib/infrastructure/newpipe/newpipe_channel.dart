@@ -93,10 +93,93 @@ class NewPipeChannel {
     }
   }
 
+  /// YouTube intermittently blocks *anonymous* watch access from an IP:
+  /// NewPipeExtractor then fails every stream request with
+  /// `SignInConfirmNotBotException` (`LOGIN_REQUIRED: "Sign in to confirm
+  /// that you're not a bot"`), while search/suggestions keep working and
+  /// the PoToken-minting engines (GrayJay, SmartTube) are unaffected on
+  /// the same IP. When that specific block is detected, playback falls
+  /// back to the SmartTube engine for [_newPipeBotBlockTtl] instead of
+  /// failing every video; the fallback is logged (NEWPIPE tag) and the
+  /// NewPipe route is retried again once the window expires.
+  static const _newPipeBotBlockTtl = Duration(minutes: 10);
+  static DateTime? _newPipeBotBlockedUntil;
+
+  static bool get _newPipeBotBlocked {
+    final until = _newPipeBotBlockedUntil;
+    return until != null && DateTime.now().isBefore(until);
+  }
+
+  static bool _isNewPipeBotBlock(Object e) {
+    final msg = e.toString();
+    return msg.contains('LOGIN_REQUIRED') ||
+        msg.contains('SignInConfirmNotBot') ||
+        msg.contains('not a bot');
+  }
+
+  static void _logNewPipeBotFallback(String videoId) {
+    LogCollector().log(
+      '[KevTube] NewPipe bot-blocked (LOGIN_REQUIRED) for $videoId; '
+      'using SmartTube playback fallback',
+      tag: 'NEWPIPE',
+    );
+  }
+
+  static Future<NewPipeWatchResp> _newPipeStreamInfoWithFallback(
+    String opName,
+    String videoId, {
+    required bool fast,
+  }) async {
+    if (_newPipeBotBlocked) {
+      _logNewPipeBotFallback(videoId);
+      return _smartTubeStreamInfo(opName, videoId, fast: fast);
+    }
+    final sw = Stopwatch()..start();
+    try {
+      final resp = fast
+          ? await _getNewPipeStreamInfoFast(videoId)
+          : await _getNewPipeStreamInfo(videoId);
+      sw.stop();
+      LogCollector().log(
+        '[KevTube] NewPipe $opName OK (${sw.elapsedMilliseconds}ms)',
+        tag: 'NEWPIPE',
+      );
+      return resp;
+    } catch (e) {
+      sw.stop();
+      final msg =
+          '[KevTube] NewPipe $opName failed (${sw.elapsedMilliseconds}ms): $e';
+      dev.log(msg);
+      LogCollector().log(msg, tag: 'NEWPIPE');
+      if (!_isNewPipeBotBlock(e)) {
+        rethrow;
+      }
+      _newPipeBotBlockedUntil = DateTime.now().add(_newPipeBotBlockTtl);
+      _logNewPipeBotFallback(videoId);
+      try {
+        return await _smartTubeStreamInfo(opName, videoId, fast: fast);
+      } catch (_) {
+        throw Exception(
+          "YouTube temporarily blocked anonymous NewPipe playback from this IP "
+          '(LOGIN_REQUIRED: "Sign in to confirm that you\'re not a bot"). '
+          'Wait a while, switch network (Wi-Fi / mobile data), or select '
+          'the SmartTube or GrayJay service in Settings.',
+        );
+      }
+    }
+  }
+
   /// Get video stream info including metadata and stream URLs
   static Future<NewPipeWatchResp> getStreamInfo(String videoId) async {
     if (useSmartTubePlayback && Platform.isAndroid) {
       return _smartTubeStreamInfo('getStreamInfo($videoId)', videoId, fast: false);
+    }
+    if (!useGrayJayPrimary && Platform.isAndroid) {
+      return _newPipeStreamInfoWithFallback(
+        'getStreamInfo($videoId)',
+        videoId,
+        fast: false,
+      );
     }
     return _route(
       'getStreamInfo($videoId)',
@@ -151,6 +234,14 @@ class NewPipeChannel {
           fast: true);
     }
 
+    if (!useGrayJayPrimary && Platform.isAndroid) {
+      return _newPipeStreamInfoWithFallback(
+        'getStreamInfoFast($videoId)',
+        videoId,
+        fast: true,
+      );
+    }
+
     return _route(
       'getStreamInfoFast($videoId)',
       () async {
@@ -170,8 +261,9 @@ class NewPipeChannel {
 
   /// Stream resolution through the SmartTube (MediaServiceCore) engine,
   /// with the same playable-stream validation and caching as the other
-  /// routes. Throws on failure (no silent cross-engine fallback, matching
-  /// the GrayJay-strict routing policy).
+  /// routes. Throws on failure. Also used as the logged fallback when
+  /// NewPipe hits YouTube's anonymous-IP bot block (see
+  /// [_newPipeStreamInfoWithFallback]).
   static Future<NewPipeWatchResp> _smartTubeStreamInfo(
       String opName, String videoId,
       {required bool fast}) async {

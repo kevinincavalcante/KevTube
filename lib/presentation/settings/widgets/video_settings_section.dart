@@ -181,7 +181,9 @@ class VideoSettingsSection extends StatelessWidget {
                   ? 'GrayJay (FUTO) runs strictly on-device (no automatic fallback to NewPipe).'
                   : state.ytService == YouTubeServices.smarttube.name
                       ? 'SmartTube resolves playback on-device; Home, search, comments and your FUTO login feed stay on GrayJay.'
-                      : state.ytService == YouTubeServices.invidious.name
+                      : state.ytService == YouTubeServices.newpipe.name
+                          ? 'NewPipe extracts on-device anonymously. YouTube sometimes blocks anonymous playback from an IP (LOGIN_REQUIRED); during a block, playback falls back to SmartTube automatically.'
+                          : state.ytService == YouTubeServices.invidious.name
                           ? locals.serviceInvidiousNote
                           : locals.serviceRemovedNote,
             ),
