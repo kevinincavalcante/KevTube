@@ -699,21 +699,38 @@
 
   global.__kevGetChannelTab = function (tabUrl, tabId, nextPageToken) {
     let pager;
-    if (nextPageToken && pagers.has(nextPageToken)) {
-      const prev = pagers.get(nextPageToken);
-      pagers.delete(nextPageToken);
-      pager = prev.nextPage();
-    } else {
-      const url = normalizeChannelUrl(tabUrl);
-      const typeMap = {
-        videos: 'videos',
-        shorts: 'shorts',
-        streams: 'streams',
-        livestreams: 'streams',
-        playlists: 'playlists',
-      };
-      const t = typeMap[String(tabId || '').toLowerCase()] || '';
-      pager = source.getChannelContents(url, t, '', {});
+    try {
+      if (nextPageToken && pagers.has(nextPageToken)) {
+        const prev = pagers.get(nextPageToken);
+        pagers.delete(nextPageToken);
+        pager = prev.nextPage();
+      } else {
+        const url = normalizeChannelUrl(tabUrl);
+        // source.getChannelContents switches on the numeric Type.Feed values
+        // (host-bridge), not the string ids we used to pass here - 'shorts'
+        // fell through to the plugin's "Unsupported type" throw and left the
+        // Shorts/Streams tabs empty.
+        const FEED = (typeof Type !== 'undefined' && Type && Type.Feed)
+          ? Type.Feed
+          : { Videos: 1, Live: 4, Shorts: 8, Streams: 16, Playlists: 32 };
+        const kind = String(tabId || '').toLowerCase();
+        if (kind === 'playlists') {
+          pager = source.getChannelPlaylists(url);
+        } else {
+          const typeMap = {
+            videos: FEED.Videos,
+            shorts: FEED.Shorts,
+            streams: FEED.Streams,
+            livestreams: FEED.Live,
+          };
+          pager = source.getChannelContents(
+            url, typeMap[kind] ?? FEED.Videos, '', {});
+        }
+      }
+    } catch (e) {
+      log('getChannelTab(' + tabId + ') failed: ' +
+        (e && e.message ? e.message : e));
+      return JSON.stringify({ videos: [], nextPage: null });
     }
     const videos = (pager && pager.results ? pager.results : []).map(mapItem).filter(Boolean);
     const nextToken = storePager(pager);

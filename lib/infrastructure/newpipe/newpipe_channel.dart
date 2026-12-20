@@ -451,7 +451,47 @@ class NewPipeChannel {
   }
 
   /// Get channel info and videos
+  /// Channel pages with the SmartTube service selected go straight to the
+  /// NewPipe Extractor. The GrayJay plugin builds channel pages from the
+  /// YouTube HTML with English-only parsers: it requests the page with
+  /// PREF hl=en (so the server serves creator-provided English title
+  /// variants), cannot parse localized counts ("111 mil" → 111), and its
+  /// tabs call previously broke on typed values (now fixed). Channel data
+  /// is public, so the logged FUTO session adds nothing there, and the
+  /// extractor follows the device locale (pt-BR).
+  static bool get _channelViaExtractor =>
+      useSmartTubePlayback && Platform.isAndroid;
+
   static Future<NewPipeChannelResp> getChannel(String channelId) async {
+    if (_channelViaExtractor) {
+      final sw = Stopwatch()..start();
+      try {
+        final result = await _channel.invokeMethod<String>(
+          'getChannel',
+          {'id': channelId},
+        );
+        if (result == null) {
+          throw PlatformException(
+            code: 'NULL_RESULT',
+            message: 'No data returned from NewPipe Extractor',
+          );
+        }
+        final resp =
+            await _decodeJson(result, NewPipeChannelResp.fromJson);
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] NewPipe getChannel($channelId) OK (${sw.elapsedMilliseconds}ms)',
+          tag: 'NEWPIPE',
+        );
+        return resp;
+      } catch (e) {
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] NewPipe getChannel($channelId) failed (${sw.elapsedMilliseconds}ms): $e; using GrayJay fallback',
+          tag: 'NEWPIPE',
+        );
+      }
+    }
     return _route(
       'getChannel($channelId)',
       () => GrayJayChannel.getChannel(channelId),
@@ -628,6 +668,39 @@ class NewPipeChannel {
     String? tabId,
     List<String>? contentFilters,
   }) async {
+    if (_channelViaExtractor) {
+      final sw = Stopwatch()..start();
+      try {
+        final result = await _channel.invokeMethod<String>(
+          'getChannelTab',
+          {
+            'url': tabUrl,
+            if (tabId != null) 'id': tabId,
+            if (contentFilters != null) 'contentFilters': contentFilters,
+          },
+        );
+        if (result == null) {
+          throw PlatformException(
+            code: 'NULL_RESULT',
+            message: 'No data returned from NewPipe Extractor',
+          );
+        }
+        final resp =
+            await _decodeJson(result, NewPipeChannelResp.fromJson);
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] NewPipe getChannelTab($tabId) OK (${sw.elapsedMilliseconds}ms)',
+          tag: 'NEWPIPE',
+        );
+        return resp;
+      } catch (e) {
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] NewPipe getChannelTab($tabId) failed (${sw.elapsedMilliseconds}ms): $e; using GrayJay fallback',
+          tag: 'NEWPIPE',
+        );
+      }
+    }
     return _route(
       'getChannelTab($tabId)',
       () => GrayJayChannel.getChannelTab(tabUrl, tabId: tabId),
@@ -664,6 +737,40 @@ class NewPipeChannel {
   }) async {
     if (_isGrayJayToken(nextPage)) {
       return GrayJayChannel.getChannelTab(tabUrl, tabId: tabId, nextPage: nextPage);
+    }
+    if (_channelViaExtractor) {
+      final sw = Stopwatch()..start();
+      try {
+        final result = await _channel.invokeMethod<String>(
+          'getChannelTab',
+          {
+            'url': tabUrl,
+            if (tabId != null) 'id': tabId,
+            if (contentFilters != null) 'contentFilters': contentFilters,
+            'nextPage': nextPage,
+          },
+        );
+        if (result == null) {
+          throw PlatformException(
+            code: 'NULL_RESULT',
+            message: 'No data returned from NewPipe Extractor',
+          );
+        }
+        final resp =
+            await _decodeJson(result, NewPipeChannelResp.fromJson);
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] NewPipe getChannelTab($tabId) page OK (${sw.elapsedMilliseconds}ms)',
+          tag: 'NEWPIPE',
+        );
+        return resp;
+      } catch (e) {
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] NewPipe getChannelTab($tabId) page failed (${sw.elapsedMilliseconds}ms): $e',
+          tag: 'NEWPIPE',
+        );
+      }
     }
     try {
       final result = await _channel.invokeMethod<String>(
