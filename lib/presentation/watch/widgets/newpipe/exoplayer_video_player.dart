@@ -219,6 +219,20 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    // Returning from the background / system PiP: an audio-focus loss can
+    // pause the shared ExoPlayer without clearing the play intent, so "open
+    // the app again" used to surface a video that silently stopped. Reassert
+    // play while the intent is live; a manual pause clears the intent first,
+    // so it is never resumed by accident. Buffering is excluded - there the
+    // player already has playWhenReady and the tap path reasserts play.
+    if (_playIntent && !_isPlaying && !_isBuffering) {
+      unawaited(_channel?.invokeMethod('play'));
+    }
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _historyTimer?.cancel();
@@ -528,7 +542,12 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   Future<void> _togglePlay() async {
     final channel = _channel;
     if (channel == null) return;
-    final nextPlaying = !_playIntent;
+    // While buffering, the surface looks frozen but the play intent is still
+    // live (playWhenReady=true). Plain inversion would make the first tap
+    // send "pause" to that intent - the video visibly refuses to continue
+    // until a second tap re-asserts play. Reasserting play instead of
+    // toggling keeps a tap on a stuck frame "continue".
+    final nextPlaying = (_playIntent && _isBuffering) ? true : !_playIntent;
     setState(() {
       _playIntent = nextPlaying;
       _isPlaying = nextPlaying;
