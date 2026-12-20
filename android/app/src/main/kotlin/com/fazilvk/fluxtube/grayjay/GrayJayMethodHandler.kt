@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 class GrayJayMethodHandler(private val activity: Activity) : MethodChannel.MethodCallHandler {
 
     private val engine = GrayJayEngine(activity.applicationContext)
+    private val accountClient = GrayJayAccountClient(engine.authStore)
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
     private val gson = Gson()
@@ -117,6 +118,31 @@ class GrayJayMethodHandler(private val activity: Activity) : MethodChannel.Metho
             "getUserSubscriptions" -> launchString(result) { engine.getUserSubscriptions() }
             "getUserPlaylists" -> launchString(result) { engine.getUserPlaylists() }
             "getUserHistory" -> launchString(result) { engine.getUserHistory() }
+            "getAuthenticatedPlaylist" -> {
+                val id = call.argument<String>("id")
+                    ?: return missingArg(result, "Playlist ID is required")
+                launchString(result) { accountClient.getAuthenticatedPlaylist(id) }
+            }
+            "editPlaylistVideo" -> {
+                val playlistId = call.argument<String>("playlistId")
+                    ?: return missingArg(result, "Playlist ID is required")
+                val videoId = call.argument<String>("videoId")
+                    ?: return missingArg(result, "Video ID is required")
+                val add = call.argument<Boolean>("add") ?: true
+                launchBool(result) { accountClient.editPlaylistVideo(playlistId, videoId, add) }
+            }
+            "createPlaylist" -> {
+                val title = call.argument<String>("title")
+                    ?: return missingArg(result, "Playlist title is required")
+                val videoId = call.argument<String>("videoId")
+                launchString(result) { accountClient.createPlaylist(title, videoId) }
+            }
+            "setSubscribed" -> {
+                val channelId = call.argument<String>("channelId")
+                    ?: return missingArg(result, "Channel ID is required")
+                val subscribe = call.argument<Boolean>("subscribe") ?: true
+                launchBool(result) { accountClient.setSubscribed(channelId, subscribe) }
+            }
             "getLastError" -> result.success(engine.getLastError())
             else -> result.notImplemented()
         }
@@ -170,6 +196,19 @@ class GrayJayMethodHandler(private val activity: Activity) : MethodChannel.Metho
             try {
                 val payload = block()
                 mainHandler.post { result.success(payload) }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    result.error("GRAYJAY_ERROR", e.message ?: "GrayJay execution failed", null)
+                }
+            }
+        }
+    }
+
+    private fun launchBool(result: MethodChannel.Result, block: suspend () -> Boolean) {
+        scope.launch {
+            try {
+                val ok = block()
+                mainHandler.post { result.success(ok) }
             } catch (e: Exception) {
                 mainHandler.post {
                     result.error("GRAYJAY_ERROR", e.message ?: "GrayJay execution failed", null)

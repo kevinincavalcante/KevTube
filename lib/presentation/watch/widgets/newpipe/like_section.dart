@@ -3,6 +3,7 @@ import 'dart:developer';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/application.dart';
+import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/core/services/ryd_service.dart';
 import 'package:fluxtube/core/strings.dart';
 import 'package:fluxtube/domain/saved/models/local_store.dart';
@@ -110,6 +111,12 @@ class NewPipeLikeSection extends StatelessWidget {
                 isLive: watchInfo.isLive,
                 isHistory: savedState.videoInfo?.isHistory),
           ),
+        );
+        // Mirror Save -> YouTube Watch Later (WL) when signed in via FUTO.
+        FutoAccountSyncService.instance.syncSaveToWatchLater(
+          videoId: id,
+          save: !isSaved,
+          ytService: settingsState.ytService,
         );
       },
       onTapDownload: () {

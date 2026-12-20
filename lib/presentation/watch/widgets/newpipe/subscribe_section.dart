@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
+import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
@@ -72,6 +73,7 @@ class NewPipeChannelInfoSection extends StatelessWidget {
               uploader: channelName ?? locals.noUploaderName,
               isVerified: isVerified,
               onSubscribeTap: () {
+                final ytService = context.read<SettingsBloc>().state.ytService;
                 if (isSubscribed) {
                   BlocProvider.of<SubscribeBloc>(context)
                       .add(SubscribeEvent.deleteSubscribeInfo(id: channelId));
@@ -85,6 +87,12 @@ class NewPipeChannelInfoSection extends StatelessWidget {
                               isVerified: isVerified,
                               avatarUrl: avatarUrl)));
                 }
+                // Mirror Subscribe/Unsubscribe to the signed-in FUTO YouTube account.
+                FutoAccountSyncService.instance.syncSubscribeChannel(
+                  channelId: channelId,
+                  subscribe: !isSubscribed,
+                  ytService: ytService,
+                );
               },
             ),
           );

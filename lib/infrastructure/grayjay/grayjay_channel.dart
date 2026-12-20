@@ -89,6 +89,62 @@ class GrayJayChannel {
     return _decodeJson(raw, NewPipeChannelResp.fromJson);
   }
 
+  /// Fetches a playlist (including private playlists and `WL` Watch Later)
+  /// using the authenticated FUTO YouTube cookies.
+  static Future<String?> getAuthenticatedPlaylist(String playlistId) async {
+    return _channel.invokeMethod<String>(
+      'getAuthenticatedPlaylist',
+      {'id': playlistId},
+    );
+  }
+
+  /// Adds or removes [videoId] in a YouTube account playlist (e.g. `WL` or
+  /// a user `PL...` playlist) via authenticated InnerTube.
+  static Future<bool> editPlaylistVideo({
+    required String playlistId,
+    required String videoId,
+    required bool add,
+  }) async {
+    final ok = await _channel.invokeMethod<bool>(
+      'editPlaylistVideo',
+      {
+        'playlistId': playlistId,
+        'videoId': videoId,
+        'add': add,
+      },
+    );
+    return ok == true;
+  }
+
+  /// Creates a private YouTube playlist in the signed-in FUTO account.
+  static Future<String?> createPlaylist({
+    required String title,
+    String? videoId,
+  }) async {
+    return _channel.invokeMethod<String>(
+      'createPlaylist',
+      {
+        'title': title,
+        if (videoId != null) 'videoId': videoId,
+      },
+    );
+  }
+
+  /// Subscribes or unsubscribes [channelId] in the signed-in FUTO account.
+  static Future<bool> setSubscribed({
+    required String channelId,
+    required bool subscribe,
+  }) async {
+    final ok = await _channel.invokeMethod<bool>(
+      'setSubscribed',
+      {
+        'channelId': channelId,
+        'subscribe': subscribe,
+      },
+    );
+    return ok == true;
+  }
+
   static Future<NewPipeWatchResp> getStreamInfo(String videoId) async {
     final raw = await _channel.invokeMethod<String>(
       'getStreamInfo',

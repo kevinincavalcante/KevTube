@@ -263,39 +263,69 @@ class FutoAccountSyncService {
       }
 
       final summaries = <FutoPlaylistSummary>[];
+      var skipped = 0;
       final targets = ids.take(20).toList();
       const chunkSize = 4;
       for (var i = 0; i < targets.length; i += chunkSize) {
         final chunk = targets.skip(i).take(chunkSize).toList();
         final resolved = await Future.wait(chunk.map((id) async {
-          try {
-            final raw = await _newPipeChannel.invokeMethod<String>(
-              'getPlaylist',
-              {'id': id},
-            );
-            if (raw != null) {
-              final map = jsonDecode(raw) as Map<String, dynamic>;
-              final title = (map['name'] as String?)?.trim();
-              final thumb = map['thumbnailUrl'] as String?;
-              final count = (map['streamCount'] as num?)?.toInt() ?? 0;
-              return FutoPlaylistSummary(
-                id: id,
-                title: (title != null && title.isNotEmpty) ? title : id,
-                thumbnailUrl: thumb,
-                videoCount: count,
-              );
-            }
-          } catch (_) {
-            // Keep playlist ID clickable even if metadata fetch fails.
+          Map<String, dynamic>? map;
+          // Prefer authenticated InnerTube for WL (Watch Later) and any
+          // playlist that fails unauthenticated NewPipe extraction (private).
+          if (id == 'WL') {
+            try {
+              final raw = await GrayJayChannel.getAuthenticatedPlaylist(id);
+              if (raw != null && raw.isNotEmpty) {
+                map = jsonDecode(raw) as Map<String, dynamic>;
+              }
+            } catch (_) {}
           }
-          return FutoPlaylistSummary(id: id, title: id);
+          if (map == null) {
+            try {
+              final raw = await _newPipeChannel.invokeMethod<String>(
+                'getPlaylist',
+                {'id': id},
+              );
+              if (raw != null && raw.isNotEmpty) {
+                map = jsonDecode(raw) as Map<String, dynamic>;
+              }
+            } catch (_) {
+              // Private playlist: retry with authenticated FUTO cookies.
+              try {
+                final raw = await GrayJayChannel.getAuthenticatedPlaylist(id);
+                if (raw != null && raw.isNotEmpty) {
+                  map = jsonDecode(raw) as Map<String, dynamic>;
+                }
+              } catch (_) {}
+            }
+          }
+          if (map == null) return null;
+          final title = (map['name'] as String?)?.trim();
+          final thumb = map['thumbnailUrl'] as String?;
+          final count = (map['streamCount'] as num?)?.toInt() ??
+              (map['videos'] as List<dynamic>? ?? const []).length;
+          if (count <= 0 || title == null || title.isEmpty) {
+            return null;
+          }
+          return FutoPlaylistSummary(
+            id: id,
+            title: title,
+            thumbnailUrl: thumb,
+            videoCount: count,
+          );
         }));
-        summaries.addAll(resolved);
+        for (final item in resolved) {
+          if (item != null) {
+            summaries.add(item);
+          } else {
+            skipped++;
+          }
+        }
       }
 
       _cachedPlaylists = summaries;
       LogCollector().log(
-        'FUTO playlists loaded: count=${summaries.length}',
+        'FUTO playlists loaded: visible=${summaries.length}, hidden=$skipped',
         tag: 'FUTO_SYNC',
       );
       return summaries;
@@ -304,6 +334,56 @@ class FutoAccountSyncService {
       return _cachedPlaylists;
     } finally {
       _loadingPlaylists = false;
+    }
+  }
+
+  Future<void> syncSaveToWatchLater({
+    required String videoId,
+    required bool save,
+    required String ytService,
+  }) async {
+    if (!_isSupportedService(ytService)) return;
+    if (!await _isLoggedIn()) return;
+    try {
+      final ok = await GrayJayChannel.editPlaylistVideo(
+        playlistId: 'WL',
+        videoId: videoId,
+        add: save,
+      );
+      LogCollector().log(
+        'FUTO WL ${save ? "add" : "remove"}($videoId) -> ok=$ok',
+        tag: 'FUTO_SYNC',
+      );
+      if (ok) _cachedPlaylists = [];
+    } catch (e) {
+      LogCollector().log(
+        'FUTO WL ${save ? "add" : "remove"}($videoId) failed: $e',
+        tag: 'FUTO_SYNC',
+      );
+    }
+  }
+
+  Future<void> syncSubscribeChannel({
+    required String channelId,
+    required bool subscribe,
+    required String ytService,
+  }) async {
+    if (!_isSupportedService(ytService)) return;
+    if (!await _isLoggedIn()) return;
+    try {
+      final ok = await GrayJayChannel.setSubscribed(
+        channelId: channelId,
+        subscribe: subscribe,
+      );
+      LogCollector().log(
+        'FUTO ${subscribe ? "subscribe" : "unsubscribe"}($channelId) -> ok=$ok',
+        tag: 'FUTO_SYNC',
+      );
+    } catch (e) {
+      LogCollector().log(
+        'FUTO ${subscribe ? "subscribe" : "unsubscribe"}($channelId) failed: $e',
+        tag: 'FUTO_SYNC',
+      );
     }
   }
 }
