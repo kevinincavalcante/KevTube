@@ -49,7 +49,7 @@ class MainActivity: AudioServiceFragmentActivity() {
         super.configureFlutterEngine(flutterEngine)
 
         // Initialize and register NewPipe method handler
-        newPipeHandler = NewPipeMethodHandler()
+        newPipeHandler = NewPipeMethodHandler(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NEWPIPE_CHANNEL)
             .setMethodCallHandler(newPipeHandler)
 

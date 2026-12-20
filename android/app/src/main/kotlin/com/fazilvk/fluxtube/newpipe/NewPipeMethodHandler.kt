@@ -1,5 +1,6 @@
 package com.fazilvk.fluxtube.newpipe
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.google.gson.Gson
@@ -18,6 +19,7 @@ import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExtractor
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.VideoStream
 import org.schabi.newpipe.extractor.suggestion.SuggestionExtractor
@@ -27,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Handles all method channel calls from Flutter for NewPipe Extractor operations.
  * All extraction runs on background threads using Kotlin Coroutines.
  */
-class NewPipeMethodHandler : MethodChannel.MethodCallHandler {
+class NewPipeMethodHandler(private val appContext: Context) : MethodChannel.MethodCallHandler {
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -40,16 +42,34 @@ class NewPipeMethodHandler : MethodChannel.MethodCallHandler {
     companion object {
         private var isInitialized = false
 
-        fun initialize() {
+        fun initialize(context: Context) {
             if (!isInitialized) {
-                NewPipe.init(FluxTubeDownloader.getInstance())
+                // Mirror the official app's App.onCreate: preferred
+                // localization/content country come from the device, so
+                // search/stream metadata is not pinned to en/US. The
+                // trending handler still overrides the country per region.
+                val locale = java.util.Locale.getDefault()
+                val country = locale.country.uppercase(java.util.Locale.US)
+                    .ifBlank { "US" }
+                NewPipe.init(
+                    FluxTubeDownloader.getInstance(),
+                    Localization.fromLocale(locale),
+                    ContentCountry(country),
+                )
+                // Official NewPipe registers a BotGuard PoToken provider
+                // for the WEB client at startup. In extractor v0.27.x
+                // the setter is a no-op pending SABR support, so this is
+                // dormant today and activates with a future extractor.
+                YoutubeStreamExtractor.setPoTokenProvider(
+                    NewPipePoTokenProvider(context.applicationContext)
+                )
                 isInitialized = true
             }
         }
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        initialize()
+        initialize(appContext)
 
         when (call.method) {
             "isAvailable" -> result.success(true)
