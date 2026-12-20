@@ -23,6 +23,7 @@ import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExt
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.VideoStream
 import org.schabi.newpipe.extractor.suggestion.SuggestionExtractor
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -48,8 +49,8 @@ class NewPipeMethodHandler(private val appContext: Context) : MethodChannel.Meth
                 // localization/content country come from the device, so
                 // search/stream metadata is not pinned to en/US. The
                 // trending handler still overrides the country per region.
-                val locale = java.util.Locale.getDefault()
-                val country = locale.country.uppercase(java.util.Locale.US)
+                val locale = Locale.getDefault()
+                val country = locale.country.uppercase(Locale.US)
                     .ifBlank { "US" }
                 NewPipe.init(
                     FluxTubeDownloader.getInstance(),
@@ -226,9 +227,16 @@ class NewPipeMethodHandler(private val appContext: Context) : MethodChannel.Meth
             try {
                 val service = ServiceList.YouTube
 
-                // Set content country for region-specific trending
+                // Region-specific trending: keep the device language,
+                // only override the country. The previous code forced
+                // Localization.DEFAULT (English) here, and because the
+                // preferred localization is process-global state, every
+                // later search/stream call stayed in English until
+                // restart. The finally block below restores the device
+                // localization after the trending fetch.
+                val deviceLocale = Locale.getDefault()
                 NewPipe.setupLocalization(
-                    Localization.DEFAULT,
+                    Localization.fromLocale(Locale(deviceLocale.language, region)),
                     ContentCountry(region)
                 )
 
@@ -268,6 +276,13 @@ class NewPipeMethodHandler(private val appContext: Context) : MethodChannel.Meth
                 sendSuccess(result, gson.toJson(response))
             } catch (e: Exception) {
                 sendError(result, "EXTRACTION_ERROR", e.message ?: "Failed to get trending", null)
+            } finally {
+                val locale = Locale.getDefault()
+                val country = locale.country.uppercase(Locale.US).ifBlank { "US" }
+                NewPipe.setupLocalization(
+                    Localization.fromLocale(locale),
+                    ContentCountry(country),
+                )
             }
         }
     }

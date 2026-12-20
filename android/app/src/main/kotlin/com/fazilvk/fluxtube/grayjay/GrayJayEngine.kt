@@ -385,8 +385,17 @@ class GrayJayEngine(private val appContext: Context) {
         val useAuth = op.useAuth == true
         val method = (op.method ?: if (op.body != null) "POST" else "GET").uppercase()
         val rawHeaders = op.headers ?: emptyMap()
+        // Feed/browse/reel were already localized to the device hl/gl.
+        // Search was missing, so result titles came back in the plugin's
+        // en context - i.e. YouTube's creator-provided English (or
+        // auto-translated) title variant, which can differ wildly from
+        // the original title the watch page shows (e.g. a generic
+        // "COMPILATION 1412" instead of the real Portuguese title).
+        // The plugin parses search and browse results through the same
+        // video item parsers, so localizing search the same way is safe.
         val isLocalizedFeedApi = url.contains("/youtubei/v1/reel/") ||
-            url.contains("/youtubei/v1/browse")
+            url.contains("/youtubei/v1/browse") ||
+            url.contains("/youtubei/v1/search")
 
         val headersBuilder = Headers.Builder()
         val existingNames = HashSet<String>()
