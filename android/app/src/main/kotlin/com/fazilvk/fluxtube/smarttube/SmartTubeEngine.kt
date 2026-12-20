@@ -34,6 +34,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 
@@ -72,6 +75,15 @@ class SmartTubeEngine(private val appContext: Context) {
     private val minter = SmartTubePoTokenMinter(appContext) { smartContext() }
     private val httpBridge = HttpBridge()
 
+    // The watch page (related videos, chapters, localized title) is fetched
+    // alongside stream resolution. It only needs OkHttp, so it can run off
+    // the calling thread without touching the main-thread WebView runtimes.
+    // Cached pool (not single-thread): a cancelled/timed-out request must
+    // never queue the next video's watch page behind it.
+    private val watchExecutor: ExecutorService = Executors.newCachedThreadPool {
+        Thread(it, "kevtube-watch").apply { isDaemon = true }
+    }
+
     private val session by lazy {
         PlaybackSession(
             http = httpBridge,
@@ -89,6 +101,7 @@ class SmartTubeEngine(private val appContext: Context) {
     }
 
     fun close() {
+        watchExecutor.shutdownNow()
         cipherSolver.releaseRuntime()
         minter.invalidate()
     }
@@ -98,31 +111,62 @@ class SmartTubeEngine(private val appContext: Context) {
     fun getStreamInfo(videoId: String, fast: Boolean): String {
         val started = System.currentTimeMillis()
         val context = requestContext()
+
+        // Resolve playback AND the watch page in the very first response,
+        // concurrently. The watch page carries relatedStreams/chapters; when
+        // it was missing from the "fast" response, WatchBloc fired a second
+        // full resolution AFTER the player had already started. That second
+        // call re-entered the WebView-backed solver/minter on the main
+        // thread - the same thread the Flutter texture-view player renders
+        // on - and visibly stalled playback for a few seconds.
+        // Parallel keeps startup at max(load, loadWatch), not the sum, and
+        // the watch fetch never touches the WebViews.
+        val watchFuture = CompletableFuture.supplyAsync<WatchPage?>({
+            try {
+                val watched = loadWatch(videoId, context, http = httpBridge)
+                if (watched.ok) {
+                    watched.value
+                } else {
+                    Log.w(TAG, "loadWatch failed (${watched.error?.code}); metadata-only response")
+                    null
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "loadWatch threw: ${e.message}; metadata-only response")
+                null
+            }
+        }, watchExecutor)
+
         val loadResult = session.load(videoId, context)
         if (!loadResult.ok) {
+            watchFuture.cancel(true)
             throw IOException("SmartTube load failed: ${loadResult.error?.code}")
         }
         val load = loadResult.value!!
-        val answer = load.answer ?: throw IOException("SmartTube load returned no answer")
-
-        var watch: WatchPage? = null
-        if (!fast) {
-            val watched = loadWatch(videoId, context, http = httpBridge)
-            if (watched.ok) {
-                watch = watched.value
-            } else {
-                Log.w(TAG, "loadWatch failed (${watched.error?.code}); metadata-only response")
-            }
+        val answer = load.answer ?: run {
+            watchFuture.cancel(true)
+            throw IOException("SmartTube load returned no answer")
         }
 
+        val watch = awaitWatch(watchFuture)
         val json = buildResponseJson(videoId, load, watch)
         Log.d(
             TAG,
             "getStreamInfo($videoId, fast=$fast) completed in " +
-                "${System.currentTimeMillis() - started}ms client=${load.client}",
+                "${System.currentTimeMillis() - started}ms client=${load.client} " +
+                "related=${watch?.related?.size ?: 0}",
         )
         return json
     }
+
+    /** Never let a slow watch page hold up the first frame. */
+    private fun awaitWatch(future: CompletableFuture<WatchPage?>): WatchPage? =
+        try {
+            future.get(8, TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            Log.w(TAG, "loadWatch unavailable: ${e.javaClass.simpleName}; streams only")
+            future.cancel(true)
+            null
+        }
 
     /**
      * First live-chat page for [videoId]: resolves the chat continuation

@@ -133,6 +133,7 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   bool _notificationReady = false;
   DateTime _lastNotificationStateUpdate =
       DateTime.fromMillisecondsSinceEpoch(0);
+  late final Map<String, Object?> _creationParams;
 
   @override
   void initState() {
@@ -163,6 +164,11 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
     _positionMs = hasPersistedSession
         ? _globalPlayer.nativePosition.inMilliseconds
         : widget.playbackPosition * 1000;
+    // AndroidView only reads creationParams when the native view is first
+    // created. Freeze them: every setState (e.g. each onState position tick)
+    // previously handed it a fresh map with a different startPositionMs,
+    // churning the platform view's configuration while it was playing.
+    _creationParams = _sourceParams(startPositionMs: _positionMs);
     _registerNativeSession();
     _initDeviceControls();
     _initPip();
@@ -500,7 +506,11 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   }
 
   void _startHistoryTimer() {
-    _historyTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+    // _saveHistoryPosition already ignores deltas under 15s and does a
+    // platform-channel getPosition plus a DB write. Polling every 5s put
+    // that I/O on the UI isolate three times more often than needed,
+    // right while the player is settling into playback.
+    _historyTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       _saveHistoryPosition();
     });
   }
@@ -1215,7 +1225,7 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
           child: AndroidView(
             viewType: 'fluxtube/newpipe_exoplayer',
             onPlatformViewCreated: _onPlatformViewCreated,
-            creationParams: _sourceParams(startPositionMs: _positionMs),
+            creationParams: _creationParams,
             creationParamsCodec: const StandardMessageCodec(),
           ),
         ),

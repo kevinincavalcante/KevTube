@@ -15,6 +15,7 @@ import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
 import 'package:fluxtube/domain/watch/models/piped/comments/comments_resp.dart';
 import 'package:fluxtube/domain/watch/models/explode/explode_watch.dart';
 import 'package:fluxtube/domain/watch/watch_service.dart';
+import 'package:fluxtube/infrastructure/newpipe/newpipe_channel.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:injectable/injectable.dart';
 
@@ -664,7 +665,12 @@ class WatchBloc extends Bloc<WatchEvent, WatchState> {
         (_) => false,
         (resp) => (resp.relatedStreams == null || resp.relatedStreams!.isEmpty),
       );
-      if (!shouldFetchFullWatch) return;
+      // SmartTube resolves the watch page (related/chapters) together with
+      // the streams in the first response, so there is nothing to follow up.
+      // More importantly, a second full resolution here would start AFTER
+      // the player is already on screen and re-enter the WebView-backed
+      // solver/minter on the main thread, stalling the video for seconds.
+      if (!shouldFetchFullWatch || NewPipeChannel.useSmartTubePlayback) return;
 
       final fullStopwatch = Stopwatch()..start();
       final fullResult = await watchService.getNewPipeVideoData(id: event.id);
