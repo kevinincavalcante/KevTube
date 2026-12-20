@@ -55,13 +55,13 @@ class SettingsBloc extends Bloc<SettingsEvent, SettingsState> {
       var ytService =
           settingsMap[youtubeService] ??
           (Platform.isAndroid
-              ? YouTubeServices.grayjay.name
+              ? YouTubeServices.smarttube.name
               : YouTubeServices.invidious.name);
       final migrated =
           removedYouTubeServices.any((s) => s.name == ytService);
       if (migrated) {
         ytService = Platform.isAndroid
-            ? YouTubeServices.grayjay.name
+            ? YouTubeServices.smarttube.name
             : YouTubeServices.invidious.name;
         await settingsService.setTYService(
             service: YouTubeServices.values.byName(ytService));

@@ -74,7 +74,7 @@ class SettingsState with _$SettingsState {
         instance: BaseUrl.kBaseUrl,
         invidiousInstances: [],
         invidiousInstanceStatus: ApiStatus.initial,
-        ytService: YouTubeServices.grayjay.name,
+        ytService: YouTubeServices.smarttube.name,
         initialized: false,
         settingsStatus: ApiStatus.initial,
         isPipDisabled: false,

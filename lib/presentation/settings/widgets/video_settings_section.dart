@@ -180,16 +180,22 @@ class VideoSettingsSection extends StatelessWidget {
               text: state.ytService == YouTubeServices.grayjay.name
                   ? 'GrayJay (FUTO) runs strictly on-device (no automatic fallback to NewPipe).'
                   : state.ytService == YouTubeServices.smarttube.name
-                      ? 'SmartTube resolves playback on-device; Home, search, comments and your FUTO login feed stay on GrayJay.'
+                      ? 'SmartTube resolves playback, comments and live chat on-device; Home, search and your FUTO login feed stay on GrayJay.'
                       : state.ytService == YouTubeServices.newpipe.name
                           ? 'NewPipe extracts on-device anonymously. YouTube sometimes blocks anonymous playback from an IP (LOGIN_REQUIRED); during a block, playback falls back to SmartTube automatically.'
                           : state.ytService == YouTubeServices.invidious.name
                           ? locals.serviceInvidiousNote
                           : locals.serviceRemovedNote,
             ),
-            if (Platform.isAndroid &&
-                state.ytService == YouTubeServices.grayjay.name)
-              _GrayJayAccountTile(profileName: state.currentProfile),
+            // Available regardless of the selected service: the GrayJay
+            // engine's login session drives the personalized feed for both
+            // GrayJay and SmartTube, and (planned) account actions via the
+            // SmartTube core's WebSession reuse the same cookies.
+            if (Platform.isAndroid)
+              _GrayJayAccountTile(
+                profileName: state.currentProfile,
+                serviceType: state.ytService,
+              ),
             SettingsActionTile(
               icon: Icons.aspect_ratio_outlined,
               title: locals.videoFit,
@@ -365,9 +371,13 @@ class _ProviderNoteState extends State<_ProviderNote> {
 }
 
 class _GrayJayAccountTile extends StatefulWidget {
-  const _GrayJayAccountTile({required this.profileName});
+  const _GrayJayAccountTile({
+    required this.profileName,
+    required this.serviceType,
+  });
 
   final String profileName;
+  final String serviceType;
 
   @override
   State<_GrayJayAccountTile> createState() => _GrayJayAccountTileState();
@@ -376,6 +386,15 @@ class _GrayJayAccountTile extends StatefulWidget {
 class _GrayJayAccountTileState extends State<_GrayJayAccountTile> {
   bool _loading = true;
   bool _loggedIn = false;
+
+  /// The GrayJay engine's login session powers the personalized feed only
+  /// where that engine drives the feed: GrayJay and SmartTube. NewPipe and
+  /// Invidious are anonymous by design, so signing in there changes nothing
+  /// about the feed (and the feed-refresh below is skipped).
+  bool get _feedFollowsLogin {
+    return widget.serviceType == YouTubeServices.grayjay.name ||
+        widget.serviceType == YouTubeServices.smarttube.name;
+  }
 
   @override
   void initState() {
@@ -399,15 +418,21 @@ class _GrayJayAccountTileState extends State<_GrayJayAccountTile> {
       await _refreshStatus();
       if (!mounted) return;
       if (ok) {
-        context.read<TrendingBloc>().add(
-              TrendingEvent.getForcedPersonalizedFeed(
-                profileName: widget.profileName,
-                serviceType: YouTubeServices.grayjay.name,
-              ),
-            );
+        if (_feedFollowsLogin) {
+          context.read<TrendingBloc>().add(
+                TrendingEvent.getForcedPersonalizedFeed(
+                  profileName: widget.profileName,
+                  serviceType: widget.serviceType,
+                ),
+              );
+        }
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Signed in to YouTube (GrayJay). Home feed personalized!'),
+          SnackBar(
+            content: Text(
+              _feedFollowsLogin
+                  ? 'Signed in to YouTube. Home feed personalized!'
+                  : 'Signed in to YouTube. (The ${_serviceName(widget.serviceType)} feed is anonymous.)',
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -429,12 +454,14 @@ class _GrayJayAccountTileState extends State<_GrayJayAccountTile> {
     await GrayJayChannel.logout();
     await _refreshStatus();
     if (!mounted) return;
-    context.read<TrendingBloc>().add(
-          TrendingEvent.getForcedPersonalizedFeed(
-            profileName: widget.profileName,
-            serviceType: YouTubeServices.grayjay.name,
-          ),
-        );
+    if (_feedFollowsLogin) {
+      context.read<TrendingBloc>().add(
+            TrendingEvent.getForcedPersonalizedFeed(
+              profileName: widget.profileName,
+              serviceType: widget.serviceType,
+            ),
+          );
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Signed out of YouTube account.'),
@@ -450,9 +477,13 @@ class _GrayJayAccountTileState extends State<_GrayJayAccountTile> {
       title: 'YouTube Account (Optional)',
       subtitle: _loading
           ? 'Checking session...'
-          : (_loggedIn
-              ? 'Signed in — personalized Home feed active'
-              : 'Sign in with FUTO GrayJay for personalized Home feed'),
+          : _loggedIn
+              ? (_feedFollowsLogin
+                  ? 'Signed in — personalized Home feed active'
+                  : 'Signed in — unused by ${_serviceName(widget.serviceType)} (anonymous feed)')
+              : _feedFollowsLogin
+                  ? 'Sign in for a personalized Home feed'
+                  : 'Sign in (used by GrayJay/SmartTube; ${_serviceName(widget.serviceType)} stays anonymous)',
       trailing: _loading
           ? const SizedBox(
               width: 20,
@@ -464,6 +495,14 @@ class _GrayJayAccountTileState extends State<_GrayJayAccountTile> {
               child: Text(_loggedIn ? 'Sign out' : 'Sign in'),
             ),
     );
+  }
+
+  static String _serviceName(String service) {
+    if (service == YouTubeServices.grayjay.name) return 'GrayJay (FUTO)';
+    if (service == YouTubeServices.smarttube.name) return 'SmartTube';
+    if (service == YouTubeServices.newpipe.name) return 'NewPipe';
+    if (service == YouTubeServices.invidious.name) return 'Invidious';
+    return service;
   }
 }
 

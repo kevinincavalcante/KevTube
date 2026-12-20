@@ -61,7 +61,7 @@ class SettingImpl implements SettingsService {
       {
         "name": youtubeService,
         "default": Platform.isAndroid
-            ? YouTubeServices.grayjay.name
+            ? YouTubeServices.smarttube.name
             : YouTubeServices.invidious.name
       },
       {"name": pipDisabled, "default": "false"},
