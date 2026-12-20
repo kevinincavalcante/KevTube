@@ -10,6 +10,7 @@ import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
 import 'package:fluxtube/core/services/audio_handler_service.dart';
 import 'package:fluxtube/core/services/exoplayer_notification_bridge.dart';
+import 'package:fluxtube/core/services/log_collector.dart';
 import 'package:fluxtube/core/services/pip_service.dart';
 import 'package:fluxtube/domain/saved/models/local_store.dart';
 import 'package:fluxtube/domain/sponsorblock/models/sponsor_segment.dart';
@@ -493,6 +494,11 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
           break;
         case 'onError':
           final args = Map<String, dynamic>.from(call.arguments as Map);
+          LogCollector().log(
+            'ExoPlayer error (${widget.videoId}, live=${_config.isLive}, src=${_config.sourceType.name}): '
+            'code=${args['code']} msg=${args['message']}',
+            tag: 'PLAYER',
+          );
           if (mounted) {
             final isPlaylistStuck = args['isPlaylistStuck'] as bool? ?? false;
             setState(() {

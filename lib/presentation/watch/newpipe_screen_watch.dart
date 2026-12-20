@@ -42,6 +42,7 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
   bool _showPlayer = false;
   // Track the video ID for which the player is shown
   String? _playerVideoId;
+  String? _autoRetriedVideoId;
   void _enterAppPipAndPop() {
     GlobalPlayerController().enterPipMode();
     BlocProvider.of<WatchBloc>(context).add(WatchEvent.togglePip(value: true));
@@ -268,6 +269,15 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                   final watchInfo = state.newPipeWatchResp;
 
                   if (state.fetchNewPipeWatchInfoStatus == ApiStatus.error) {
+                    if (_autoRetriedVideoId != widget.id) {
+                      _autoRetriedVideoId = widget.id;
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (!mounted) return;
+                        BlocProvider.of<WatchBloc>(context).add(
+                          WatchEvent.getNewPipeWatchInfo(id: widget.id),
+                        );
+                      });
+                    }
                     return Scaffold(
                       appBar: AppBar(
                         title: Text(locals.retry),

@@ -267,32 +267,67 @@ class NewPipeChannel {
   static Future<NewPipeWatchResp> _smartTubeStreamInfo(
       String opName, String videoId,
       {required bool fast}) async {
-    final sw = Stopwatch()..start();
-    try {
-      final resp = fast
-          ? await SmartTubeChannel.getStreamInfoFast(videoId)
-          : await SmartTubeChannel.getStreamInfo(videoId);
-      if ((resp.videoStreams?.isEmpty ?? true) &&
-          (resp.videoOnlyStreams?.isEmpty ?? true) &&
-          (resp.hlsUrl == null || resp.hlsUrl!.isEmpty) &&
-          (resp.dashMpdUrl == null || resp.dashMpdUrl!.isEmpty)) {
-        throw Exception('SmartTube returned no playable streams');
+    const maxAttempts = 2;
+    Object? lastError;
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      final sw = Stopwatch()..start();
+      try {
+        final resp = fast
+            ? await SmartTubeChannel.getStreamInfoFast(videoId)
+            : await SmartTubeChannel.getStreamInfo(videoId);
+        if ((resp.videoStreams?.isEmpty ?? true) &&
+            (resp.videoOnlyStreams?.isEmpty ?? true) &&
+            (resp.hlsUrl == null || resp.hlsUrl!.isEmpty) &&
+            (resp.dashMpdUrl == null || resp.dashMpdUrl!.isEmpty)) {
+          throw Exception('SmartTube returned no playable streams');
+        }
+        _streamCache[videoId] = _CachedStreamInfo(resp, DateTime.now());
+        sw.stop();
+        LogCollector().log(
+          '[KevTube] SmartTube $opName OK (attempt $attempt, ${sw.elapsedMilliseconds}ms)',
+          tag: 'SMARTTUBE',
+        );
+        return resp;
+      } catch (e) {
+        sw.stop();
+        lastError = e;
+        final msg =
+            '[KevTube] SmartTube $opName failed (attempt $attempt/$maxAttempts, ${sw.elapsedMilliseconds}ms): $e';
+        dev.log(msg);
+        LogCollector().log(msg, tag: 'SMARTTUBE');
+        if (attempt < maxAttempts) {
+          await Future.delayed(const Duration(milliseconds: 350));
+        }
       }
-      _streamCache[videoId] = _CachedStreamInfo(resp, DateTime.now());
-      sw.stop();
-      LogCollector().log(
-        '[KevTube] SmartTube $opName OK (${sw.elapsedMilliseconds}ms)',
-        tag: 'SMARTTUBE',
-      );
-      return resp;
-    } catch (e) {
-      sw.stop();
-      final msg =
-          '[KevTube] SmartTube $opName failed (${sw.elapsedMilliseconds}ms): $e';
-      dev.log(msg);
-      LogCollector().log(msg, tag: 'SMARTTUBE');
-      rethrow;
     }
+
+    // Automatic fallback when SmartTube fails both attempts (e.g. cold-start
+    // identity/cipher hiccup or transient 404): try GrayJay, then NewPipe.
+    if (useGrayJayPrimary && Platform.isAndroid) {
+      try {
+        LogCollector().log(
+          '[KevTube] SmartTube $opName exhausted retries; falling back to GrayJay',
+          tag: 'SMARTTUBE',
+        );
+        final resp = fast
+            ? await GrayJayChannel.getStreamInfoFast(videoId)
+            : await GrayJayChannel.getStreamInfo(videoId);
+        if ((resp.videoStreams?.isNotEmpty ?? false) ||
+            (resp.videoOnlyStreams?.isNotEmpty ?? false) ||
+            (resp.hlsUrl?.isNotEmpty ?? false) ||
+            (resp.dashMpdUrl?.isNotEmpty ?? false)) {
+          _streamCache[videoId] = _CachedStreamInfo(resp, DateTime.now());
+          return resp;
+        }
+      } catch (e) {
+        LogCollector().log(
+          '[KevTube] GrayJay fallback for $opName failed: $e',
+          tag: 'GRAYJAY',
+        );
+      }
+    }
+
+    throw lastError ?? Exception('SmartTube $opName failed');
   }
 
   static Future<NewPipeWatchResp> _getNewPipeStreamInfoFast(String videoId) async {
