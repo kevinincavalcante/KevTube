@@ -251,7 +251,7 @@ class MainActivity: AudioServiceFragmentActivity() {
         pendingPipDismissal = Runnable {
             pendingPipDismissal = null
             try {
-                if (isDestroyed || isFinishing) return@Runnable
+                if (isDestroyed || isFinishing || isInPictureInPictureMode) return@Runnable
                 if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@Runnable
                 pipChannel?.invokeMethod("onPipDismissed", null)
             } catch (e: Exception) {
@@ -259,7 +259,10 @@ class MainActivity: AudioServiceFragmentActivity() {
                 e.printStackTrace()
             }
         }
-        mainHandler.postDelayed(pendingPipDismissal!!, 500)
+        // Expanding PiP back to portrait rebuilds the watch screen and can keep
+        // the activity in STARTED slightly past 500ms on some Android skins;
+        // a longer window avoids falsely dismissing playback mid-expand.
+        mainHandler.postDelayed(pendingPipDismissal!!, 1500)
     }
 
     private fun cancelPendingPipDismissal() {

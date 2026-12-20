@@ -122,6 +122,9 @@ object NewPipeSharedExoPlayer {
 
     fun play(): Boolean {
         val existing = player ?: return false
+        if (existing.playbackState == Player.STATE_IDLE && existing.mediaItemCount > 0) {
+            existing.prepare()
+        }
         existing.play()
         return true
     }
@@ -267,6 +270,9 @@ class NewPipeExoPlayerView(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "play" -> {
+                if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
+                    player.prepare()
+                }
                 player.play()
                 result.success(null)
             }
@@ -362,7 +368,11 @@ class NewPipeExoPlayerView(
             NewPipeSharedExoPlayer.sourceKey == sourceKey &&
             player.mediaItemCount > 0
         ) {
+            if (player.playbackState == Player.STATE_IDLE) {
+                player.prepare()
+            }
             player.playWhenReady = playWhenReady
+            schedulePositionUpdates()
             sendState()
             return
         }

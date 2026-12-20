@@ -242,7 +242,10 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
     _sponsorChipTimer?.cancel();
     _saveHistoryPosition();
     _channel?.setMethodCallHandler(null);
-    if (!widget.isFullscreen) {
+    // Entering system PiP replaces the route tree and disposes this inline
+    // player while the video keeps playing in the floating window; don't mark
+    // playback as stopped for MainActivity during that handoff.
+    if (!widget.isFullscreen && !_globalPlayer.isSystemPipMode) {
       unawaited(_pipService.setVideoPlaying(false));
     }
     if (widget.isFullscreen) {
