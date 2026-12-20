@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/enums.dart';
+import 'package:fluxtube/core/services/log_collector.dart';
 import 'package:fluxtube/domain/channel/models/newpipe/newpipe_channel_resp.dart';
 import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_related.dart';
@@ -115,9 +116,10 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
       final resp = await GrayJayChannel.getShorts();
       sw.stop();
       final items = _filterValidShorts(resp.videos);
-      debugPrint(
-        '[KevTube] GrayJay getShorts() OK (${sw.elapsedMilliseconds}ms, '
+      LogCollector().log(
+        'GrayJay getShorts() OK (${sw.elapsedMilliseconds}ms, '
         'items=${items.length}, hasMore=${resp.nextPage != null})',
+        tag: 'SHORTS',
       );
       if (!mounted) return;
       setState(() {
@@ -127,9 +129,17 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
         _loading = false;
         _channelAggregationDone = true;
       });
+      // Immediately prefetch the next batch in the background so swiping past
+      // the fast initial batch doesn't stall.
+      if (resp.nextPage != null && resp.nextPage!.isNotEmpty) {
+        _loadMoreGrayJay();
+      }
     } catch (e) {
       sw.stop();
-      debugPrint('[KevTube] GrayJay getShorts() failed (${sw.elapsedMilliseconds}ms): $e');
+      LogCollector().log(
+        'GrayJay getShorts() failed (${sw.elapsedMilliseconds}ms): $e',
+        tag: 'SHORTS',
+      );
       if (!mounted) return;
       setState(() {
         _grayJayError = e.toString();
@@ -141,22 +151,40 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
 
   Future<void> _loadMoreGrayJay() async {
     final token = _grayJayNextPage;
-    if (_loadingMore || token == null || token.isEmpty) return;
+    if (_loadingMore) return;
+    if (token == null || token.isEmpty) {
+      LogCollector().log(
+        'getShorts loadMore skipped: no nextPage token (count=${_channelShorts.length})',
+        tag: 'SHORTS',
+      );
+      return;
+    }
     _loadingMore = true;
+    final sw = Stopwatch()..start();
     try {
       final resp = await GrayJayChannel.getShorts(nextPage: token);
+      sw.stop();
       final incoming = _filterValidShorts(resp.videos);
       if (!mounted) return;
       final existingIds = _channelShorts.map((s) => s.id).toSet();
       final fresh = incoming.where((s) => !existingIds.contains(s.id)).toList();
+      LogCollector().log(
+        'GrayJay getShorts(nextPage) OK (${sw.elapsedMilliseconds}ms, '
+        'received=${incoming.length}, added=${fresh.length}, hasMore=${resp.nextPage != null})',
+        tag: 'SHORTS',
+      );
       setState(() {
         _grayJayNextPage = resp.nextPage;
         if (fresh.isNotEmpty) {
           _channelShorts = List<ShortItem>.from(_channelShorts)..addAll(fresh);
         }
       });
-    } catch (_) {
-      // Keep current list intact if loading more fails.
+    } catch (e) {
+      sw.stop();
+      LogCollector().log(
+        'GrayJay getShorts(nextPage) failed (${sw.elapsedMilliseconds}ms): $e',
+        tag: 'SHORTS',
+      );
     } finally {
       _loadingMore = false;
     }

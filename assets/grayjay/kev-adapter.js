@@ -786,16 +786,29 @@
   };
 
   global.__kevGetShorts = function (nextPageToken) {
-    const TARGET_SHORTS = 6;
-    const MAX_STEPS = 8;
+    // Initial load targets just 2 Shorts so the first video starts quickly
+    // (each ShortsVideoPager.nextPage() does a synchronous HTTP call).
+    // Pagination fetches a slightly larger batch while the user watches.
+    const isInitial = !nextPageToken;
+    const TARGET_SHORTS = isInitial ? 2 : 4;
+    const MAX_STEPS = isInitial ? 4 : 6;
     let pager;
-    if (nextPageToken && pagers.has(nextPageToken)) {
-      const prev = pagers.get(nextPageToken);
-      pagers.delete(nextPageToken);
-      pager = prev.nextPage();
+    if (nextPageToken) {
+      if (pagers.has(nextPageToken)) {
+        const prev = pagers.get(nextPageToken);
+        pagers.delete(nextPageToken);
+        pager = prev.nextPage();
+      } else {
+        log('getShorts: token ' + nextPageToken + ' expired/missing, restarting feed');
+        pager = typeof source.getShorts === 'function' ? source.getShorts() : null;
+      }
     } else if (typeof source.getShorts === 'function') {
       pager = source.getShorts();
     } else {
+      log('getShorts: source.getShorts is unavailable');
+      return JSON.stringify({ videos: [], nextPage: null });
+    }
+    if (!pager) {
       return JSON.stringify({ videos: [], nextPage: null });
     }
 
@@ -817,13 +830,17 @@
       try {
         pager = pager.nextPage();
         collect(pager);
-      } catch (_) {
+      } catch (e) {
+        log('getShorts step ' + steps + ' failed: ' + (e && e.message ? e.message : e));
         break;
       }
       steps++;
     }
 
     const nextToken = storePager(pager);
+    if (!nextToken) {
+      log('getShorts: no more pages (items=' + items.length + ', steps=' + steps + ')');
+    }
     return JSON.stringify({
       videos: items,
       nextPage: nextToken,
