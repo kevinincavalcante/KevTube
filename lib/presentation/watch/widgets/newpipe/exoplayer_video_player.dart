@@ -22,6 +22,7 @@ import 'package:fluxtube/domain/watch/playback/models/stream_quality_info.dart';
 import 'package:fluxtube/domain/watch/playback/newpipe_playback_resolver.dart';
 import 'package:fluxtube/domain/watch/playback/newpipe_stream_helper.dart';
 import 'package:fluxtube/core/player/playback_queue.dart';
+import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/newpipe/newpipe_channel.dart';
 import 'package:fluxtube/presentation/watch/widgets/player/player_settings_sheet.dart';
 import 'package:fluxtube/presentation/watch/widgets/player/chapter_bar.dart';
@@ -121,6 +122,8 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   String? _currentAudioTrackId;
   List<_CaptionCue> _captionCues = [];
   bool _isReloadingLiveUrl = false;
+  bool _isRecoveringFromHttpError = false;
+  bool _triedHttpErrorRecovery = false;
   int? _sleepTimerMinutes;
   Timer? _sleepTimer;
   late List<VideoChapter> _chapters;
@@ -347,6 +350,47 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
     }
   }
 
+  Future<void> _handleVodBadHttpStatus(Object? httpStatus) async {
+    if (_isRecoveringFromHttpError || _triedHttpErrorRecovery) return;
+    _isRecoveringFromHttpError = true;
+    _triedHttpErrorRecovery = true;
+    try {
+      LogCollector().log(
+        'Recovering from HTTP ${httpStatus ?? "error"} on ${widget.videoId}: retrying via GrayJay',
+        tag: 'PLAYER',
+      );
+      final freshInfo = await GrayJayChannel.getStreamInfo(widget.videoId);
+      final resolved = _resolver.resolve(
+        watchResp: freshInfo,
+        preferredQuality:
+            _currentQuality == 'Auto' ? _initialQuality() : _currentQuality,
+        preferHighQuality: true,
+        preferAdaptive: _currentQuality == 'Auto',
+      );
+      if (!resolved.isValid || !mounted) return;
+      _config = resolved;
+      setState(() {
+        _errorMessage = null;
+        _isBuffering = true;
+      });
+      await _channel?.invokeMethod(
+        'load',
+        _sourceParams(keepPosition: true),
+      );
+      LogCollector().log(
+        'Recovered ${widget.videoId} via GrayJay (${_sourceTypeName(resolved.sourceType)})',
+        tag: 'PLAYER',
+      );
+    } catch (e) {
+      LogCollector().log(
+        'HTTP error recovery failed for ${widget.videoId}: $e',
+        tag: 'PLAYER',
+      );
+    } finally {
+      _isRecoveringFromHttpError = false;
+    }
+  }
+
   /// [minutes] is a duration, `null`/`0` for off, or `-1` for "end of video".
   ///
   /// "End of video" needs no timer — it is a flag that stops autoplay from
@@ -494,9 +538,11 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
           break;
         case 'onError':
           final args = Map<String, dynamic>.from(call.arguments as Map);
+          final errorCode = args['code'] as String?;
+          final httpStatus = args['httpStatus'];
           LogCollector().log(
             'ExoPlayer error (${widget.videoId}, live=${_config.isLive}, src=${_config.sourceType.name}): '
-            'code=${args['code']} msg=${args['message']}',
+            'code=$errorCode http=${httpStatus ?? "-"} msg=${args['message']}',
             tag: 'PLAYER',
           );
           if (mounted) {
@@ -507,6 +553,9 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
             });
             if (isPlaylistStuck && _config.isLive) {
               _handleLiveUrlExpired();
+            } else if (errorCode == 'ERROR_CODE_IO_BAD_HTTP_STATUS' &&
+                !_config.isLive) {
+              unawaited(_handleVodBadHttpStatus(httpStatus));
             }
           }
           break;

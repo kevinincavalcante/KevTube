@@ -18,6 +18,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -226,11 +227,13 @@ class NewPipeExoPlayerView(
             val errorCode = error.errorCodeName
             val isPlaylistStuck = errorCode.contains("PlaylistStuck") ||
                 error.cause?.javaClass?.simpleName?.contains("PlaylistStuck") == true
+            val httpStatus = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
             channel.invokeMethod(
                 "onError",
                 mapOf(
                     "message" to (error.message ?: "Playback error"),
                     "code" to errorCode,
+                    "httpStatus" to httpStatus,
                     "isPlaylistStuck" to isPlaylistStuck,
                     "sourceType" to sourceType,
                     "isLive" to isLive
@@ -483,6 +486,6 @@ class NewPipeExoPlayerView(
             .build()
         private const val POSITION_UPDATE_INTERVAL_MS = 1_000L
         private const val USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
     }
 }
