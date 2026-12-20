@@ -5,6 +5,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/enums.dart';
+import 'package:fluxtube/core/services/onboarding_interests_service.dart';
+import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
+import 'package:fluxtube/presentation/onboarding/interest_picker_sheet.dart';
 import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/trending/models/newpipe/newpipe_trending_resp.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
@@ -38,6 +41,33 @@ class _ScreenHomeState extends State<ScreenHome> {
   bool _kioskLoading = false;
   Object? _kioskError;
   List<NewPipeTrendingResp> _kioskVideos = [];
+  bool _onboardingChecked = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_onboardingChecked) {
+      _onboardingChecked = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowOnboarding());
+    }
+  }
+
+  Future<void> _maybeShowOnboarding() async {
+    if (!mounted) return;
+    final settingsState = context.read<SettingsBloc>().state;
+    if (!isOnDeviceYouTubeService(settingsState.ytService)) return;
+    if (await OnboardingInterestsService.instance.isCompleted()) return;
+    // Logged-in FUTO users already have a real personalized YouTube feed.
+    if (await GrayJayChannel.getAuthStatus()) return;
+    if (!mounted) return;
+    final saved = await InterestPickerSheet.show(context);
+    if (saved && mounted) {
+      context.read<TrendingBloc>().add(TrendingEvent.getForcedPersonalizedFeed(
+        profileName: settingsState.currentProfile,
+        serviceType: settingsState.ytService,
+      ));
+    }
+  }
 
   Future<void> _selectCategory(
     HomeCategory category,

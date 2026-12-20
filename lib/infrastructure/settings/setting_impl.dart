@@ -46,11 +46,19 @@ class SettingImpl implements SettingsService {
   // Initialize settings state during app startup
   @override
   Future<List<Map<String, String>>> initializeSettings() async {
+    final localeParts = Platform.localeName.split(RegExp(r'[_-]'));
+    final deviceLang = localeParts.isNotEmpty && localeParts[0].length >= 2
+        ? localeParts[0].toLowerCase()
+        : 'en';
+    final deviceRegion = localeParts.length > 1 && localeParts[1].length == 2
+        ? localeParts[1].toUpperCase()
+        : (deviceLang == 'pt' ? 'BR' : 'US');
+
     // Define your settings and their default values
     final settingsDefaults = [
-      {"name": selectedDefaultLanguage, "default": "en"},
+      {"name": selectedDefaultLanguage, "default": deviceLang},
       {"name": selectedDefaultQuality, "default": "720p"},
-      {"name": selectedDefaultRegion, "default": "IN"},
+      {"name": selectedDefaultRegion, "default": deviceRegion},
       {"name": selectedTheme, "default": "system"},
       {"name": historyVisibility, "default": "true"},
       {"name": dislikeVisibility, "default": "false"},

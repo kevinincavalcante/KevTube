@@ -28,7 +28,7 @@ class NewPipeChannel {
   /// else (feed, search, comments, channels) keeps routing through GrayJay,
   /// so the FUTO login continues to drive those surfaces regardless of the
   /// selected playback source.
-  static bool useSmartTubePlayback = false;
+  static bool useSmartTubePlayback = true;
 
   static bool _isGrayJayToken(String? token) =>
       token != null && token.startsWith('gj_page_');

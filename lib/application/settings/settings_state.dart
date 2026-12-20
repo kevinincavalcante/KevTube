@@ -57,10 +57,18 @@ class SettingsState with _$SettingsState {
     required bool isAutoPipEnabled,
   }) = _Initial;
 
-  factory SettingsState.initialize() => SettingsState(
-        defaultLanguage: 'en',
+  factory SettingsState.initialize() {
+    final localeParts = Platform.localeName.split(RegExp(r'[_-]'));
+    final deviceLang = localeParts.isNotEmpty && localeParts[0].length >= 2
+        ? localeParts[0].toLowerCase()
+        : 'en';
+    final deviceRegion = localeParts.length > 1 && localeParts[1].length == 2
+        ? localeParts[1].toUpperCase()
+        : (deviceLang == 'pt' ? 'BR' : 'US');
+    return SettingsState(
+        defaultLanguage: deviceLang,
         defaultQuality: '720p',
-        defaultRegion: 'IN',
+        defaultRegion: deviceRegion,
         themeMode: 'system',
         version: "",
         isHistoryVisible: true,
@@ -99,4 +107,5 @@ class SettingsState with _$SettingsState {
         isSearchHistoryVisible: true,
         isAutoPipEnabled: true,
       );
+  }
 }

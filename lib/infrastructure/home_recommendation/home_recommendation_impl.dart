@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:dartz/dartz.dart';
 import 'package:fluxtube/core/enums.dart';
+import 'package:fluxtube/core/services/onboarding_interests_service.dart';
 import 'package:fluxtube/domain/core/failure/main_failure.dart';
 import 'package:fluxtube/domain/home_recommendation/home_recommendation_service.dart';
 import 'package:fluxtube/domain/search/models/newpipe/newpipe_search_resp.dart';
@@ -72,13 +73,13 @@ class HomeRecommendationImpl implements HomeRecommendationService {
         }
       }
 
-      // GrayJay executes inside a single-threaded QuickJS mutex; cap parallel
-      // fallback queries so Home loads faster when logged out (or when the
-      // logged home feed is unavailable). Applies to every on-device service
-      // because the fallback searches still route through GrayJay.
-      final effectiveQueryLimit = isOnDeviceYouTubeService(serviceType)
-          ? math.min(queryLimit, 2)
-          : queryLimit;
+      // SmartTube V2 runs searches natively over OkHttp (parallel-safe);
+      // GrayJay runs inside a single-threaded QuickJS mutex so keep its limit low.
+      final effectiveQueryLimit = serviceType == YouTubeServices.smarttube.name
+          ? math.min(queryLimit, 4)
+          : isOnDeviceYouTubeService(serviceType)
+              ? math.min(queryLimit, 2)
+              : queryLimit;
       final effectiveResultsPerQuery = isOnDeviceYouTubeService(serviceType)
           ? math.max(resultsPerQuery, 10)
           : resultsPerQuery;
@@ -89,20 +90,38 @@ class HomeRecommendationImpl implements HomeRecommendationService {
         limit: effectiveQueryLimit,
       );
 
+      final onboardingQueries =
+          await OnboardingInterestsService.instance.getSelectedQueries();
+
       final queries = queriesResult.fold(
         (failure) {
-          log('Failed to get recommended queries, using defaults');
+          log('Failed to get recommended queries, using onboarding/defaults');
+          if (onboardingQueries.isNotEmpty) {
+            return onboardingQueries.take(effectiveQueryLimit).toList();
+          }
           return DefaultTopic.defaultTopics
               .take(effectiveQueryLimit)
               .map((t) => t.keyword)
               .toList();
         },
-        (queries) => queries.isEmpty
-            ? DefaultTopic.defaultTopics
-                .take(effectiveQueryLimit)
-                .map((t) => t.keyword)
-                .toList()
-            : queries,
+        (queries) {
+          if (onboardingQueries.isNotEmpty && queries.isEmpty) {
+            return onboardingQueries.take(effectiveQueryLimit).toList();
+          }
+          if (onboardingQueries.isNotEmpty) {
+            final combined = <String>[
+              ...onboardingQueries,
+              ...queries.where((q) => !onboardingQueries.contains(q)),
+            ];
+            return combined.take(effectiveQueryLimit).toList();
+          }
+          return queries.isEmpty
+              ? DefaultTopic.defaultTopics
+                  .take(effectiveQueryLimit)
+                  .map((t) => t.keyword)
+                  .toList()
+              : queries;
+        },
       );
 
       log('[Recommendation] Fetching personalized feed with ${queries.length} queries in parallel');
