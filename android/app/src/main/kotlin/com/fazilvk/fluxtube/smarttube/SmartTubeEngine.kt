@@ -30,7 +30,7 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.WatchPage
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadChat
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadCommentReplies
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadComments
-import com.liskovsoft.youtubeapi.videoinfo.V2.loadSearchLight
+import com.liskovsoft.youtubeapi.videoinfo.V2.loadSearch
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadSearchSuggestions
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadWatch
 import com.liskovsoft.youtubeapi.videoinfo.V2.transportError
@@ -129,7 +129,7 @@ class SmartTubeEngine(private val appContext: Context) {
             null
         }
         val context = requestContext()
-        val result = loadSearchLight(
+        val result = loadSearch(
             text = if (rawContinuation == null) query else null,
             context = context,
             params = params,
