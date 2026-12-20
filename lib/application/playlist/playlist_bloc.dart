@@ -51,6 +51,7 @@ class PlaylistBloc extends Bloc<PlaylistEvent, PlaylistState> {
         (data) => emit(state.copyWith(
           fetchStatus: ApiStatus.loaded,
           pipedPlaylistResp: data,
+          isMoreFetchCompleted: data.nextpage == null,
         )),
       );
     }

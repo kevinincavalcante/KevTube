@@ -1,5 +1,6 @@
 package com.fazilvk.fluxtube.newpipe
 
+import com.google.gson.JsonParser
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -106,7 +107,17 @@ class FluxTubeDownloader private constructor(
             "GET" -> requestBuilder.get()
             "HEAD" -> requestBuilder.head()
             "POST" -> {
-                val body = dataToSend?.toRequestBody() ?: "".toRequestBody()
+                val effectiveBody = if (
+                    isYouTube &&
+                    url.contains("/youtubei/v1/", ignoreCase = true) &&
+                    dataToSend != null &&
+                    !lang.equals("en", ignoreCase = true)
+                ) {
+                    rewriteYoutubeClientHl(dataToSend, langTag)
+                } else {
+                    dataToSend
+                }
+                val body = effectiveBody?.toRequestBody() ?: "".toRequestBody()
                 requestBuilder.post(body)
             }
             else -> {
@@ -141,5 +152,27 @@ class FluxTubeDownloader private constructor(
             responseBody,
             latestUrl
         )
+    }
+
+    /**
+     * YouTube InnerTube POST endpoints prioritize `context.client.hl` in the
+     * JSON body over Accept-Language / PREF cookies. Rewrite it to the device
+     * locale tag when the extractor leaves it in English or language-only.
+     */
+    private fun rewriteYoutubeClientHl(rawBytes: ByteArray, langTag: String): ByteArray {
+        return try {
+            val text = rawBytes.toString(Charsets.UTF_8)
+            val root = JsonParser.parseString(text).asJsonObject
+            val client = root.getAsJsonObject("context")?.getAsJsonObject("client")
+                ?: return rawBytes
+            val currentHl = client.get("hl")?.asString.orEmpty()
+            if (currentHl.equals(langTag, ignoreCase = true)) {
+                return rawBytes
+            }
+            client.addProperty("hl", langTag)
+            root.toString().toByteArray(Charsets.UTF_8)
+        } catch (_: Exception) {
+            rawBytes
+        }
     }
 }
