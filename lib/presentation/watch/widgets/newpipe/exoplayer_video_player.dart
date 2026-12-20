@@ -123,7 +123,9 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   List<_CaptionCue> _captionCues = [];
   bool _isReloadingLiveUrl = false;
   bool _isRecoveringFromHttpError = false;
-  bool _triedHttpErrorRecovery = false;
+  bool _triedProgressiveFallback = false;
+  bool _triedNewPipeFallback = false;
+  bool _triedGrayJayFallback = false;
   int? _sleepTimerMinutes;
   Timer? _sleepTimer;
   late List<VideoChapter> _chapters;
@@ -351,36 +353,122 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   }
 
   Future<void> _handleVodBadHttpStatus(Object? httpStatus) async {
-    if (_isRecoveringFromHttpError || _triedHttpErrorRecovery) return;
+    if (_isRecoveringFromHttpError) return;
     _isRecoveringFromHttpError = true;
-    _triedHttpErrorRecovery = true;
     try {
-      LogCollector().log(
-        'Recovering from HTTP ${httpStatus ?? "error"} on ${widget.videoId}: retrying via GrayJay',
-        tag: 'PLAYER',
-      );
-      final freshInfo = await GrayJayChannel.getStreamInfo(widget.videoId);
-      final resolved = _resolver.resolve(
-        watchResp: freshInfo,
-        preferredQuality:
-            _currentQuality == 'Auto' ? _initialQuality() : _currentQuality,
-        preferHighQuality: true,
-        preferAdaptive: _currentQuality == 'Auto',
-      );
-      if (!resolved.isValid || !mounted) return;
-      _config = resolved;
-      setState(() {
-        _errorMessage = null;
-        _isBuffering = true;
-      });
-      await _channel?.invokeMethod(
-        'load',
-        _sourceParams(keepPosition: true),
-      );
-      LogCollector().log(
-        'Recovered ${widget.videoId} via GrayJay (${_sourceTypeName(resolved.sourceType)})',
-        tag: 'PLAYER',
-      );
+      // 1. Instant 0ms fallback: if adaptive merging failed with 403, try a
+      //    muxed progressive stream from the already-loaded watchInfo.
+      if (!_triedProgressiveFallback &&
+          _config.sourceType == MediaSourceType.merging) {
+        _triedProgressiveFallback = true;
+        final muxed = (widget.watchInfo.videoStreams ?? [])
+            .where((s) => s.url != null && s.url!.isNotEmpty)
+            .toList();
+        if (muxed.isNotEmpty) {
+          muxed.sort((a, b) => (b.height ?? 0).compareTo(a.height ?? 0));
+          final chosen = muxed.first;
+          LogCollector().log(
+            'Recovering from HTTP ${httpStatus ?? "error"} on ${widget.videoId}: trying muxed progressive ${chosen.quality ?? ""}',
+            tag: 'PLAYER',
+          );
+          _config = PlaybackConfiguration(
+            sourceType: MediaSourceType.progressive,
+            qualityLabel: chosen.quality ?? '360p',
+            videoUrl: chosen.url,
+            isLive: false,
+          );
+          if (!mounted) return;
+          setState(() {
+            _errorMessage = null;
+            _isBuffering = true;
+          });
+          await _channel?.invokeMethod(
+            'load',
+            _sourceParams(keepPosition: true),
+          );
+          return;
+        }
+      }
+
+      // 2. Fast fallback (~600ms): try NewPipe Extractor directly.
+      if (!_triedNewPipeFallback && Platform.isAndroid) {
+        _triedNewPipeFallback = true;
+        try {
+          LogCollector().log(
+            'Recovering from HTTP ${httpStatus ?? "error"} on ${widget.videoId}: retrying via NewPipe',
+            tag: 'PLAYER',
+          );
+          const np = MethodChannel('com.fazilvk.fluxtube/newpipe');
+          final raw = await np.invokeMethod<String>(
+            'getStreamInfo',
+            {'id': widget.videoId},
+          );
+          if (raw != null && raw.isNotEmpty) {
+            final freshInfo =
+                NewPipeWatchResp.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+            final resolved = _resolver.resolve(
+              watchResp: freshInfo,
+              preferredQuality: _currentQuality == 'Auto'
+                  ? _initialQuality()
+                  : _currentQuality,
+              preferHighQuality: true,
+              preferAdaptive: _currentQuality == 'Auto',
+            );
+            if (resolved.isValid && mounted) {
+              _config = resolved;
+              setState(() {
+                _errorMessage = null;
+                _isBuffering = true;
+              });
+              await _channel?.invokeMethod(
+                'load',
+                _sourceParams(keepPosition: true),
+              );
+              LogCollector().log(
+                'Recovered ${widget.videoId} via NewPipe (${_sourceTypeName(resolved.sourceType)})',
+                tag: 'PLAYER',
+              );
+              return;
+            }
+          }
+        } catch (e) {
+          LogCollector().log(
+            'NewPipe recovery failed for ${widget.videoId}: $e',
+            tag: 'PLAYER',
+          );
+        }
+      }
+
+      // 3. Final fallback: GrayJay (PoToken + FUTO cookies).
+      if (!_triedGrayJayFallback) {
+        _triedGrayJayFallback = true;
+        LogCollector().log(
+          'Recovering from HTTP ${httpStatus ?? "error"} on ${widget.videoId}: retrying via GrayJay',
+          tag: 'PLAYER',
+        );
+        final freshInfo = await GrayJayChannel.getStreamInfo(widget.videoId);
+        final resolved = _resolver.resolve(
+          watchResp: freshInfo,
+          preferredQuality:
+              _currentQuality == 'Auto' ? _initialQuality() : _currentQuality,
+          preferHighQuality: true,
+          preferAdaptive: _currentQuality == 'Auto',
+        );
+        if (!resolved.isValid || !mounted) return;
+        _config = resolved;
+        setState(() {
+          _errorMessage = null;
+          _isBuffering = true;
+        });
+        await _channel?.invokeMethod(
+          'load',
+          _sourceParams(keepPosition: true),
+        );
+        LogCollector().log(
+          'Recovered ${widget.videoId} via GrayJay (${_sourceTypeName(resolved.sourceType)})',
+          tag: 'PLAYER',
+        );
+      }
     } catch (e) {
       LogCollector().log(
         'HTTP error recovery failed for ${widget.videoId}: $e',
