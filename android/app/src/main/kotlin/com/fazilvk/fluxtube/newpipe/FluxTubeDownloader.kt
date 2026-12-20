@@ -63,10 +63,12 @@ class FluxTubeDownloader private constructor(
         // Add custom headers
         var hasAcceptLanguage = false
         var existingCookie: String? = null
+        val isYouTube = url.contains("youtube.com", ignoreCase = true)
         for ((headerName, headerValueList) in headers) {
             if (headerValueList.isNotEmpty()) {
                 val value = headerValueList[0]
                 if (headerName.equals("Accept-Language", ignoreCase = true)) {
+                    if (isYouTube) continue
                     hasAcceptLanguage = true
                 }
                 if (headerName.equals("Cookie", ignoreCase = true)) {
@@ -77,22 +79,21 @@ class FluxTubeDownloader private constructor(
             }
         }
 
-        // Pin YouTube HTML/API responses to the device locale so VPN exit nodes
-        // or missing Accept-Language headers don't trigger English auto-translated
-        // titles on channel/video pages.
+        // Pin YouTube HTML/API responses to the device locale even when the
+        // extractor supplies a default English Accept-Language or PREF cookie.
         val locale = Locale.getDefault()
         val lang = locale.language.ifBlank { "en" }
         val country = locale.country.uppercase(Locale.US).ifBlank { "US" }
         val langTag = if (locale.country.isNotBlank()) "$lang-$country" else lang
-        if (!hasAcceptLanguage) {
+        if (isYouTube || !hasAcceptLanguage) {
             requestBuilder.header("Accept-Language", "$langTag,$lang;q=0.9")
         }
-        val isYouTube = url.contains("youtube.com", ignoreCase = true)
         if (isYouTube) {
             val prefCookie = "PREF=hl=$langTag&gl=$country"
             val cookieHeader = when {
                 existingCookie.isNullOrBlank() -> prefCookie
-                existingCookie.contains("PREF=") -> existingCookie
+                Regex("""(?:^|;\s*)PREF=""").containsMatchIn(existingCookie) ->
+                    existingCookie.replace(Regex("""PREF=[^;]*"""), prefCookie)
                 else -> "$existingCookie; $prefCookie"
             }
             requestBuilder.header("Cookie", cookieHeader)

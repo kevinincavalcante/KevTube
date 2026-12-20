@@ -60,6 +60,10 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
     }
   }
 
+  bool _usesGrayJayShorts(String ytService) =>
+      ytService == YouTubeServices.grayjay.name ||
+      ytService == YouTubeServices.smarttube.name;
+
   Future<void> _loadFromSubscribedChannels() async {
     final settingsState = context.read<SettingsBloc>().state;
     if (!isOnDeviceYouTubeService(settingsState.ytService)) {
@@ -67,9 +71,9 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
       return;
     }
 
-    // When GrayJay is the active engine, use YouTube's real Shorts feed
-    // (automatically personalized via Google login when authenticated).
-    if (settingsState.ytService == YouTubeServices.grayjay.name) {
+    // When GrayJay or SmartTube is the active engine, use YouTube's real
+    // Shorts feed (automatically personalized via FUTO login when signed in).
+    if (_usesGrayJayShorts(settingsState.ytService)) {
       await _loadFromGrayJay();
       return;
     }
@@ -208,7 +212,7 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
     final settingsState = context.read<SettingsBloc>().state;
     if (!isOnDeviceYouTubeService(settingsState.ytService)) return;
 
-    if (settingsState.ytService == YouTubeServices.grayjay.name) {
+    if (_usesGrayJayShorts(settingsState.ytService)) {
       await _loadFromGrayJay(showSpinner: false);
       return;
     }
@@ -281,8 +285,9 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
     }
 
     if (_channelShorts.isEmpty) {
-      final isGrayJay = context.read<SettingsBloc>().state.ytService ==
-          YouTubeServices.grayjay.name;
+      final isGrayJay = _usesGrayJayShorts(
+        context.read<SettingsBloc>().state.ytService,
+      );
       if (isGrayJay) {
         return ColoredBox(
           color: Colors.black,
@@ -331,8 +336,9 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
           showCloseButton: false,
           isActive: activeTabIndex == shortsTabIndex,
           onRefresh: _refresh,
-          onLoadMore: context.read<SettingsBloc>().state.ytService ==
-                  YouTubeServices.grayjay.name
+          onLoadMore: _usesGrayJayShorts(
+            context.read<SettingsBloc>().state.ytService,
+          )
               ? _loadMoreGrayJay
               : null,
         );
