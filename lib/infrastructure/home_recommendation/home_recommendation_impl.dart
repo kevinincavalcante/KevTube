@@ -8,6 +8,7 @@ import 'package:fluxtube/domain/core/failure/main_failure.dart';
 import 'package:fluxtube/domain/home_recommendation/home_recommendation_service.dart';
 import 'package:fluxtube/domain/search/models/newpipe/newpipe_search_resp.dart';
 import 'package:fluxtube/domain/search/search_service.dart';
+import 'package:fluxtube/domain/trending/models/newpipe/newpipe_trending_resp.dart';
 import 'package:fluxtube/domain/user_preferences/models/user_preferences.dart';
 import 'package:fluxtube/domain/user_preferences/user_preferences_service.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
