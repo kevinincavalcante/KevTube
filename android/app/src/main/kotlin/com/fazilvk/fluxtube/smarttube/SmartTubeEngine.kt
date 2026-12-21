@@ -301,7 +301,10 @@ class SmartTubeEngine(private val appContext: Context) {
             val loadResult = session.load(videoId, context, excluded = excluded)
             if (!loadResult.ok) {
                 watchFuture.cancel(true)
-                throw IOException("SmartTube load failed: ${loadResult.error?.code}")
+                throw IOException(
+                    "SmartTube load failed: ${loadResult.error?.code} " +
+                        "attempts=${attemptTrail.get()?.joinToString(",").orEmpty()}",
+                )
             }
             val candidate = loadResult.value!!
             candidate.answer ?: run {
@@ -824,7 +827,15 @@ class SmartTubeEngine(private val appContext: Context) {
                     identifier = request.videoId
                 }
             }
-            return minter.token(request.purpose, binding, identifier)
+            val minted = minter.token(request.purpose, binding, identifier)
+            // Record the mint outcome on the attempt trail: a silently
+            // failing minter (null token) makes every WEB attempt take a
+            // bot-check, which is otherwise indistinguishable from an
+            // IP-level block in the console.
+            attemptTrail.get()?.add(
+                "pot:${request.purpose}=${if (minted == null) "null:${minter.lastError ?: "?"}" else "ok"}",
+            )
+            return minted
         }
     }
 

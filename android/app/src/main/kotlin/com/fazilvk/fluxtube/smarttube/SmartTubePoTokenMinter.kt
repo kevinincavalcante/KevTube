@@ -35,6 +35,11 @@ class SmartTubePoTokenMinter(
     private var refreshAtMs = 0L
     private val tokens = LinkedHashMap<String, PlayerToken>(128, .75f, true)
 
+    /** Last mint failure message (diagnostics; token values are never exposed). */
+    @Volatile
+    var lastError: String? = null
+        private set
+
     fun token(purpose: TokenPurpose, binding: PoBinding, identifier: String): PlayerToken? =
         synchronized(lock) {
             if (identifier.isBlank()) return null
@@ -52,11 +57,13 @@ class SmartTubePoTokenMinter(
                     context,
                 )
                 if (result.isBlank()) throw IOException("PO_EMPTY_TOKEN")
+                lastError = null
                 PlayerToken(result, expiresAtMs).also {
                     tokens[cacheKey] = it
                     while (tokens.size > 256) tokens.remove(tokens.keys.first())
                 }
             } catch (failure: Throwable) {
+                lastError = failure.message ?: failure.javaClass.simpleName
                 Log.w(TAG, "PoToken mint failed (${failure.message}); continuing without a token")
                 clearLocked()
                 null
