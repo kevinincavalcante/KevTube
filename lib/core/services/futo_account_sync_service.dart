@@ -46,7 +46,7 @@ class FutoAccountSyncService {
       (ytService == YouTubeServices.grayjay.name ||
           ytService == YouTubeServices.smarttube.name);
 
-  Future<bool> _isLoggedIn() async {
+  Future<bool> isLoggedIn() async {
     if (!Platform.isAndroid) return false;
     try {
       return await GrayJayChannel.getAuthStatus();
@@ -107,7 +107,7 @@ class FutoAccountSyncService {
     if (_syncingSubs) return 0;
     final settingsState = context.read<SettingsBloc>().state;
     if (!_isSupportedService(settingsState.ytService)) return 0;
-    if (!await _isLoggedIn()) return 0;
+    if (!await isLoggedIn()) return 0;
     if (!context.mounted) return 0;
 
     _syncingSubs = true;
@@ -187,7 +187,7 @@ class FutoAccountSyncService {
     if (_syncingHistory) return 0;
     final settingsState = context.read<SettingsBloc>().state;
     if (!_isSupportedService(settingsState.ytService)) return 0;
-    if (!await _isLoggedIn()) return 0;
+    if (!await isLoggedIn()) return 0;
     if (!context.mounted) return 0;
 
     _syncingHistory = true;
@@ -251,7 +251,7 @@ class FutoAccountSyncService {
     if (!_isSupportedService(ytService)) return const [];
     if (!forceRefresh && _cachedPlaylists.isNotEmpty) return _cachedPlaylists;
     if (_loadingPlaylists) return _cachedPlaylists;
-    if (!await _isLoggedIn()) return const [];
+    if (!await isLoggedIn()) return const [];
 
     _loadingPlaylists = true;
     try {
@@ -351,30 +351,81 @@ class FutoAccountSyncService {
     }
   }
 
+  /// Adds/removes [videoId] in any signed-in YouTube account playlist
+  /// (`WL` or a user `PL...` list). The account write goes through the
+  /// authenticated FUTO cookie session (SAPISIDHASH), the same identity
+  /// that personalizes the SmartTube home feed - NOT the TV OAuth2 token,
+  /// which only resolves streams.
+  Future<bool> syncSaveToPlaylist({
+    required String videoId,
+    required String playlistId,
+    required bool add,
+    required String ytService,
+  }) async {
+    if (!_isSupportedService(ytService)) return false;
+    if (!await isLoggedIn()) return false;
+    try {
+      final ok = await GrayJayChannel.editPlaylistVideo(
+        playlistId: playlistId,
+        videoId: videoId,
+        add: add,
+      );
+      LogCollector().log(
+        'FUTO playlist $playlistId ${add ? "add" : "remove"}($videoId) -> ok=$ok',
+        tag: 'FUTO_SYNC',
+      );
+      // Playlist video counts shown in the picker are now stale.
+      if (ok) _cachedPlaylists = [];
+      return ok;
+    } catch (e) {
+      LogCollector().log(
+        'FUTO playlist $playlistId ${add ? "add" : "remove"}($videoId) failed: $e',
+        tag: 'FUTO_SYNC',
+      );
+      return false;
+    }
+  }
+
+  /// Creates a private YouTube playlist in the signed-in account and
+  /// optionally drops [videoId] into it in the same request.
+  Future<String?> createUserPlaylist({
+    required String title,
+    required String ytService,
+    String? videoId,
+  }) async {
+    if (!_isSupportedService(ytService)) return null;
+    if (!await isLoggedIn()) return null;
+    try {
+      final id = await GrayJayChannel.createPlaylist(
+        title: title,
+        videoId: videoId,
+      );
+      LogCollector().log(
+        'FUTO playlist create("$title") -> id=$id',
+        tag: 'FUTO_SYNC',
+      );
+      if (id != null) _cachedPlaylists = [];
+      return id;
+    } catch (e) {
+      LogCollector().log(
+        'FUTO playlist create("$title") failed: $e',
+        tag: 'FUTO_SYNC',
+      );
+      return null;
+    }
+  }
+
   Future<void> syncSaveToWatchLater({
     required String videoId,
     required bool save,
     required String ytService,
   }) async {
-    if (!_isSupportedService(ytService)) return;
-    if (!await _isLoggedIn()) return;
-    try {
-      final ok = await GrayJayChannel.editPlaylistVideo(
-        playlistId: 'WL',
-        videoId: videoId,
-        add: save,
-      );
-      LogCollector().log(
-        'FUTO WL ${save ? "add" : "remove"}($videoId) -> ok=$ok',
-        tag: 'FUTO_SYNC',
-      );
-      if (ok) _cachedPlaylists = [];
-    } catch (e) {
-      LogCollector().log(
-        'FUTO WL ${save ? "add" : "remove"}($videoId) failed: $e',
-        tag: 'FUTO_SYNC',
-      );
-    }
+    await syncSaveToPlaylist(
+      videoId: videoId,
+      playlistId: 'WL',
+      add: save,
+      ytService: ytService,
+    );
   }
 
   Future<void> syncSubscribeChannel({
@@ -383,7 +434,7 @@ class FutoAccountSyncService {
     required String ytService,
   }) async {
     if (!_isSupportedService(ytService)) return;
-    if (!await _isLoggedIn()) return;
+    if (!await isLoggedIn()) return;
     try {
       final ok = await GrayJayChannel.setSubscribed(
         channelId: channelId,
