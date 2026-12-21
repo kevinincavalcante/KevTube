@@ -204,7 +204,10 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
         _currentQuality = _initialQuality();
       }
       final config = _resolveConfig(_currentQuality);
-      if (config.isValid) setState(() => _config = config);
+      if (config.isValid) {
+        setState(() => _config = config);
+        _syncFullscreenWithOrientation();
+      }
     }
     if (oldWidget.videoFitMode != widget.videoFitMode) {
       _fitMode = widget.videoFitMode;

@@ -93,12 +93,11 @@ class _GlobalPipOverlayState extends State<GlobalPipOverlay> {
                   final videoDetails = watchState.selectedVideoBasicDetails;
                   if (videoDetails != null) {
                     WidgetsBinding.instance.addPostFrameCallback((_) {
-                      // Reset orientation to portrait when exiting system PiP
-                      // This ensures the app doesn't stay in landscape mode
-                      SystemChrome.setPreferredOrientations([
-                        DeviceOrientation.portraitUp,
-                        DeviceOrientation.portraitDown,
-                      ]);
+                      // Restore all orientations when exiting system PiP so
+                      // auto-fullscreen on landscape rotation keeps working.
+                      SystemChrome.setPreferredOrientations(
+                        DeviceOrientation.values,
+                      );
                       // Also restore system UI overlays
                       SystemChrome.setEnabledSystemUIMode(
                         SystemUiMode.edgeToEdge,
