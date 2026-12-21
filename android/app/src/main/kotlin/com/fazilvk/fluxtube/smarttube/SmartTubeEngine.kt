@@ -273,29 +273,62 @@ class SmartTubeEngine(private val appContext: Context) {
             }
         }, watchExecutor)
 
-        val loadResult = session.load(videoId, context)
-        if (!loadResult.ok) {
-            watchFuture.cancel(true)
-            throw IOException("SmartTube load failed: ${loadResult.error?.code}")
-        }
-        val load = loadResult.value!!
-        val answer = load.answer ?: run {
-            watchFuture.cancel(true)
-            throw IOException("SmartTube load returned no answer")
+        // session.load() trusts the first /player answer without ever
+        // touching a media URL. In the field that answer kept being the
+        // ANDROID_VR emergency pool (every queue leader ahead of it was
+        // rejected: challenge/bot-check failures), and googlevideo then
+        // answered 403 to every fetch - adaptive and muxed alike - while
+        // the player burned ~20s in its recovery cascade. Probe one media
+        // URL with the issuing client's UA before handing the answer to
+        // Dart; on a hard HTTP rejection, exclude that client and let the
+        // session walk to the next one (mirrors LiTube's 403 excludeClient
+        // policy). Network-level probe failures do not exclude: only a
+        // definitive 4xx from the CDN does.
+        val excluded = mutableSetOf<PlayerClient>()
+        var load: PlaybackLoad? = null
+        while (true) {
+            val loadResult = session.load(videoId, context, excluded = excluded)
+            if (!loadResult.ok) {
+                watchFuture.cancel(true)
+                throw IOException("SmartTube load failed: ${loadResult.error?.code}")
+            }
+            val candidate = loadResult.value!!
+            candidate.answer ?: run {
+                watchFuture.cancel(true)
+                throw IOException("SmartTube load returned no answer")
+            }
+            val ua = userAgentForClient(candidate.client)
+            val probeUrl = probeUrl(candidate)
+            if (probeUrl == null || probeMedia(probeUrl, ua)) {
+                load = candidate
+                break
+            }
+            val rejected = candidate.client
+            Log.w(TAG, "media probe rejected client=$rejected; excluding and retrying")
+            if (rejected == null || !excluded.add(rejected) || excluded.size >= 3) {
+                watchFuture.cancel(true)
+                throw IOException("SmartTube media probes failed for clients $excluded")
+            }
         }
 
+        val readyLoad = load!!
         val watch = awaitWatch(watchFuture)
-        val clientUa = userAgentForClient(load.client)
+        val clientUa = userAgentForClient(readyLoad.client)
+        // Muxed formats merged in from the reel floor were minted under the
+        // ANDROID (reel_item_watch) identity, not the primary client - the
+        // player must fetch progressive sources with that UA instead.
+        val floorUa = if (readyLoad.floorClient != null) REEL_AGENT else null
         com.fazilvk.fluxtube.player.StreamClientRegistry.set(
             videoId,
-            load.client?.name ?: "unknown",
+            readyLoad.client?.name ?: "unknown",
             clientUa,
+            floorUa,
         )
-        val json = buildResponseJson(videoId, load, watch, clientUa)
+        val json = buildResponseJson(videoId, readyLoad, watch, clientUa)
         Log.d(
             TAG,
             "getStreamInfo($videoId, fast=$fast) completed in " +
-                "${System.currentTimeMillis() - started}ms client=${load.client} " +
+                "${System.currentTimeMillis() - started}ms client=${readyLoad.client} " +
                 "related=${watch?.related?.size ?: 0}",
         )
         return json
@@ -310,6 +343,49 @@ class SmartTubeEngine(private val appContext: Context) {
             future.cancel(true)
             null
         }
+
+    // --- Media probe (see getStreamInfo) ----------------------------------------
+
+    private val probeClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    /** One representative media URL of the answer, in Dart's likely play order. */
+    private fun probeUrl(load: PlaybackLoad): String? {
+        val answer = load.answer ?: return null
+        return answer.adaptiveFormats.firstOrNull { !it.url.isNullOrBlank() }?.url
+            ?: answer.muxedFormats.firstOrNull { !it.url.isNullOrBlank() }?.url
+            ?: load.playback.hlsUrl
+            ?: load.playback.dashUrl
+            ?: load.playback.videoUrl
+    }
+
+    /**
+     * True when the CDN serves media for [url] under [userAgent]. Only a
+     * definitive 4xx rejects the client; transport failures pass so a slow
+     * network never excludes a healthy client.
+     */
+    private fun probeMedia(url: String, userAgent: String): Boolean {
+        return try {
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Range", "bytes=0-1023")
+                .get()
+                .build()
+            probeClient.newCall(request).execute().use { resp ->
+                resp.code in 200..299
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "media probe inconclusive: ${e.javaClass.simpleName}")
+            true
+        }
+    }
 
     /**
      * First live-chat page for [videoId]: resolves the chat continuation
@@ -883,6 +959,9 @@ class SmartTubeEngine(private val appContext: Context) {
     private companion object {
         const val TAG = "SmartTubeEngine"
         const val SMARTTUBE_TOKEN_PREFIX = "st:"
+        /** UA of the ANDROID reel_item_watch identity that mints muxed floor formats. */
+        const val REEL_AGENT =
+            "com.google.android.youtube/21.03.36 (Linux; U; Android 16; US) gzip"
         const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"

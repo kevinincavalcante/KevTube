@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:flutter/services.dart';
+import 'package:fluxtube/core/services/log_collector.dart';
 import 'package:fluxtube/domain/search/models/newpipe/newpipe_search_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_comments_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_live_chat_resp.dart';
@@ -21,6 +22,7 @@ class SmartTubeChannel {
       {'id': videoId},
     );
     if (raw == null) throw Exception('Null response from SmartTube getStreamInfo');
+    _logClient(videoId, raw);
     return _decodeJson(raw, NewPipeWatchResp.fromJson);
   }
 
@@ -30,7 +32,21 @@ class SmartTubeChannel {
       {'id': videoId},
     );
     if (raw == null) throw Exception('Null response from SmartTube getStreamInfoFast');
+    _logClient(videoId, raw);
     return _decodeJson(raw, NewPipeWatchResp.fromJson);
+  }
+
+  /// The engine stamps the issuing client into its JSON; surfacing it in the
+  /// in-app console makes client-bound media rejections (HTTP 403 on every
+  /// format of one client) diagnosable without logcat.
+  static void _logClient(String videoId, String raw) {
+    final match = RegExp(r'"client":"([^"]+)"').firstMatch(raw);
+    if (match != null) {
+      LogCollector().log(
+        '[KevTube] SmartTube resolved $videoId via client=${match.group(1)}',
+        tag: 'SMARTTUBE',
+      );
+    }
   }
 
   /// First live-chat page for [videoId] (resolves the chat continuation

@@ -40,19 +40,25 @@ import io.flutter.plugin.platform.PlatformView
 import java.util.concurrent.ConcurrentHashMap
 
 object StreamClientRegistry {
-    private val clients = ConcurrentHashMap<String, Pair<String, String>>()
+    private val clients = ConcurrentHashMap<String, Triple<String, String, String?>>()
 
-    fun set(videoId: String, client: String, userAgent: String) {
+    fun set(
+        videoId: String,
+        client: String,
+        userAgent: String,
+        floorUserAgent: String? = null,
+    ) {
         if (videoId.isBlank() || userAgent.isBlank()) return
         if (clients.size > 64) clients.clear()
-        clients[videoId] = client to userAgent
+        clients[videoId] = Triple(client, userAgent, floorUserAgent)
     }
 
     fun clear(videoId: String?) {
         if (!videoId.isNullOrBlank()) clients.remove(videoId)
     }
 
-    fun get(videoId: String?): Pair<String, String>? =
+    /** (client name, primary UA, reel-floor UA?) for [videoId]. */
+    fun get(videoId: String?): Triple<String, String, String?>? =
         if (videoId.isNullOrBlank()) null else clients[videoId]
 }
 
@@ -392,9 +398,15 @@ class NewPipeExoPlayerView(
         }
         val explicitUa = (params["userAgent"] as? String)?.takeIf { it.isNotBlank() }
         val registered = if (clearUserAgent) null else StreamClientRegistry.get(videoId)
-        val effectiveUserAgent = explicitUa ?: registered?.second ?: USER_AGENT
+        // Muxed formats merged from the reel floor were minted under the
+        // ANDROID identity; fetching them with the primary client's UA is
+        // rejected by the CDN (403), so progressive loads use the floor UA
+        // when the engine registered one.
+        val floorUa = if (sourceType == "progressive") registered?.third else null
+        val effectiveUserAgent = explicitUa ?: floorUa ?: registered?.second ?: USER_AGENT
         activeClientName = when {
             explicitUa != null -> "explicit"
+            floorUa != null -> "reel-floor"
             registered != null -> registered.first
             else -> "default"
         }
