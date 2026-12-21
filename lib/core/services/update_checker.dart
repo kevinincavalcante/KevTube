@@ -107,7 +107,14 @@ class UpdateChecker {
 
     final packageInfo = await PackageInfo.fromPlatform();
     final currentVersion = packageInfo.version;
-    final currentBuild = int.tryParse(packageInfo.buildNumber) ?? 0;
+    final rawBuild = int.tryParse(packageInfo.buildNumber) ?? 0;
+    // Split-APK builds add per-ABI versionCode offsets (multiples of 1000:
+    // armeabi-v7a +1000, arm64-v8a +2000, x86_64 +4000) on top of the
+    // stamped run number - verified on a real split APK: run 77 shipped
+    // as versionCode 2077. Strip the offset so buildNumber compares
+    // against the tag's -run-N. (Only breaks if run numbers reach 1000,
+    // where it fails open to prompting.)
+    final currentBuild = rawBuild >= 1000 ? rawBuild % 1000 : rawBuild;
     return _isNewer(info.version, currentVersion, currentBuild) ? info : null;
   }
 
