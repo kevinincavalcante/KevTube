@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/settings/comment_translation_cubit.dart';
 import 'package:fluxtube/application/settings/settings_bloc.dart';
@@ -10,7 +12,9 @@ import 'package:fluxtube/core/enums.dart';
 import 'package:fluxtube/core/services/comment_translation_service.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
+import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 import 'package:fluxtube/presentation/settings/widgets/settings_components.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 List<DropdownMenuItem<String>> _getQualities(S locals) => [
   DropdownMenuItem(value: "144p", child: Text(locals.quality144p)),
@@ -196,6 +200,7 @@ class VideoSettingsSection extends StatelessWidget {
                 profileName: state.currentProfile,
                 serviceType: state.ytService,
               ),
+            if (Platform.isAndroid) const _SmartTubeTvAccountTile(),
             SettingsActionTile(
               icon: Icons.aspect_ratio_outlined,
               title: locals.videoFit,
@@ -503,6 +508,264 @@ class _GrayJayAccountTileState extends State<_GrayJayAccountTile> {
     if (service == YouTubeServices.newpipe.name) return 'NewPipe';
     if (service == YouTubeServices.invidious.name) return 'Invidious';
     return service;
+  }
+}
+
+class _SmartTubeTvAccountTile extends StatefulWidget {
+  const _SmartTubeTvAccountTile();
+
+  @override
+  State<_SmartTubeTvAccountTile> createState() => _SmartTubeTvAccountTileState();
+}
+
+class _SmartTubeTvAccountTileState extends State<_SmartTubeTvAccountTile> {
+  bool _loading = true;
+  bool _loggedIn = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshStatus();
+  }
+
+  Future<void> _refreshStatus() async {
+    final status = await SmartTubeChannel.getTvAuthStatus();
+    if (!mounted) return;
+    setState(() {
+      _loggedIn = status;
+      _loading = false;
+    });
+  }
+
+  Future<void> _handleSignIn() async {
+    setState(() => _loading = true);
+    try {
+      final code = await SmartTubeChannel.startTvLogin();
+      if (!mounted) return;
+      setState(() => _loading = false);
+      final authorized = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => _TvLoginDialog(code: code),
+      );
+      await _refreshStatus();
+      if (!mounted) return;
+      if (authorized == true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('SmartTube TV account connected! Playback now uses TV OAuth.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('TV Login error: $e'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleSignOut() async {
+    setState(() => _loading = true);
+    await SmartTubeChannel.logoutTv();
+    await _refreshStatus();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Disconnected SmartTube TV account.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingsActionTile(
+      icon: _loggedIn ? Icons.tv_rounded : Icons.live_tv_outlined,
+      title: 'SmartTube TV Login (OAuth)',
+      subtitle: _loading
+          ? 'Checking TV session...'
+          : _loggedIn
+              ? 'Connected — TV playback uses OAuth + TV PoToken'
+              : 'Sign in with activation code (fixes IP/bot blocks)',
+      trailing: _loading
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : TextButton(
+              onPressed: _loggedIn ? _handleSignOut : _handleSignIn,
+              child: Text(_loggedIn ? 'Sign out' : 'Sign in'),
+            ),
+    );
+  }
+}
+
+class _TvLoginDialog extends StatefulWidget {
+  final TvDeviceCode code;
+
+  const _TvLoginDialog({required this.code});
+
+  @override
+  State<_TvLoginDialog> createState() => _TvLoginDialogState();
+}
+
+class _TvLoginDialogState extends State<_TvLoginDialog> {
+  Timer? _timer;
+  bool _polling = false;
+  late int _intervalSec;
+  String _statusText = 'Waiting for approval in your browser...';
+
+  @override
+  void initState() {
+    super.initState();
+    _intervalSec = widget.code.intervalSec;
+    _schedulePoll();
+  }
+
+  void _schedulePoll() {
+    _timer?.cancel();
+    _timer = Timer(Duration(seconds: _intervalSec), _pollOnce);
+  }
+
+  Future<void> _pollOnce() async {
+    if (!mounted || _polling) return;
+    _polling = true;
+    try {
+      final status = await SmartTubeChannel.pollTvLogin(widget.code.deviceCode);
+      if (!mounted) return;
+      switch (status) {
+        case 'authorized':
+          Navigator.of(context).pop(true);
+          return;
+        case 'slow_down':
+          _intervalSec = (_intervalSec + 2).clamp(2, 15);
+          _schedulePoll();
+          return;
+        case 'pending':
+          _schedulePoll();
+          return;
+        case 'expired':
+          setState(() => _statusText = 'Code expired. Cancel and try again.');
+          return;
+        case 'denied':
+          setState(() => _statusText = 'Access denied. Cancel and try again.');
+          return;
+        default:
+          setState(() => _statusText = 'Waiting... ($status)');
+          _schedulePoll();
+          return;
+      }
+    } catch (_) {
+      if (mounted) _schedulePoll();
+    } finally {
+      _polling = false;
+    }
+  }
+
+  Future<void> _openActivationUrl() async {
+    final uri = Uri.tryParse(widget.code.verificationUrl);
+    if (uri != null) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: const Text('SmartTube TV Sign-In'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Open ${widget.code.verificationUrl} and enter this code:',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: SelectableText(
+              widget.code.userCode,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 2.0,
+                  ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: widget.code.userCode));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Code copied!'),
+                        duration: Duration(seconds: 2),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.copy, size: 18),
+                  label: const Text('Copy code'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _openActivationUrl,
+                  icon: const Icon(Icons.open_in_browser, size: 18),
+                  label: const Text('Open'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _statusText,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
   }
 }
 

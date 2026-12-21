@@ -202,6 +202,13 @@ class NewPipeExoPlayerView(
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(15_000)
         .setReadTimeoutMs(15_000)
+        .setDefaultRequestProperties(
+            mapOf(
+                "Origin" to "https://www.youtube.com",
+                "Referer" to "https://www.youtube.com/",
+                "Accept-Encoding" to "identity",
+            ),
+        )
     private val dataSourceFactory: DataSource.Factory = CacheDataSource.Factory()
         .setCache(NewPipeSharedExoPlayer.cache(context))
         .setUpstreamDataSourceFactory(YouTubeChunkedHttpDataSource.Factory(httpDataSourceFactory))

@@ -12,6 +12,7 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.HttpReply
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpRequest
 import com.liskovsoft.youtubeapi.videoinfo.V2.MediaItem
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlaybackLoad
+import com.liskovsoft.youtubeapi.videoinfo.V2.PlaybackPreference
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlaybackSession
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerChallenge
 import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerChallengeRequest
@@ -80,6 +81,8 @@ class SmartTubeEngine(private val appContext: Context) {
 
     private val cipherSolver = SmartTubeCipherSolver(appContext) { smartContext() }
     private val minter = SmartTubePoTokenMinter(appContext) { smartContext() }
+    val tvAuth = SmartTubeTvAuth(appContext, contextClient)
+    private val tvPlayer = SmartTubeTvPlayer(appContext, tvAuth, cipherSolver, contextClient)
     private val httpBridge = HttpBridge()
 
     /** Per-thread attempt trail for the in-flight getStreamInfo call (see onAttempt). */
@@ -323,23 +326,53 @@ class SmartTubeEngine(private val appContext: Context) {
             }
         }, watchExecutor)
 
+        // When the user has completed SmartTube's OAuth2 TV device login
+        // (youtube.com/activate), resolve via the real TV path first:
+        // TV -> TV_SAMSUNG -> TV_DOWNGRADED with Authorization: Bearer +
+        // living-room TV PoToken, matching yuliskov/SmartTube. Falls back
+        // to the V2 web/cookie session when signed out or if all TV clients fail.
+        if (tvAuth.isLoggedIn()) {
+            val tvOutcome = runCatching {
+                tvPlayer.resolve(videoId, deviceLanguageCode(), deviceRegionCode())
+            }.onFailure { e ->
+                Log.w(TAG, "SmartTube TV resolver threw: ${e.javaClass.simpleName}: ${e.message}")
+            }.getOrNull()
+            if (tvOutcome != null) {
+                val watch = awaitWatch(watchFuture)
+                com.fazilvk.fluxtube.player.StreamClientRegistry.set(
+                    videoId,
+                    "TV_OAUTH_${tvOutcome.clientName}",
+                    tvOutcome.userAgent,
+                    null,
+                )
+                val mergedJson = mergeWatchMetadata(tvOutcome.responseJson, watch)
+                Log.d(
+                    TAG,
+                    "getStreamInfo($videoId, fast=$fast) TV_OAUTH OK in " +
+                        "${System.currentTimeMillis() - started}ms client=${tvOutcome.clientName} " +
+                        "related=${watch?.related?.size ?: 0}",
+                )
+                return mergedJson
+            }
+        }
+
         // session.load() trusts the first /player answer without ever
-        // touching a media URL. In the field that answer kept being the
-        // ANDROID_VR emergency pool (every queue leader ahead of it was
-        // rejected: challenge/bot-check failures), and googlevideo then
-        // answered 403 to every fetch - adaptive and muxed alike - while
-        // the player burned ~20s in its recovery cascade. Probe one media
-        // URL with the issuing client's UA before handing the answer to
-        // Dart; on a hard HTTP rejection, exclude that client and let the
-        // session walk to the next one (mirrors LiTube's 403 excludeClient
-        // policy). Network-level probe failures do not exclude: only a
-        // definitive 4xx from the CDN does.
+        // touching a media URL. Pass allowSabr = false (matching liTube) so
+        // SABR-only responses are not accepted as playable and cached, then
+        // verify a real playable URL with Origin/Referer/identity + POST 403
+        // fallback before handing off to Dart.
         val excluded = mutableSetOf<PlayerClient>()
+        val noSabrPreference = PlaybackPreference(maxHeight = Int.MAX_VALUE, allowSabr = false)
         var load: PlaybackLoad? = null
         attemptTrail.set(mutableListOf())
         try {
             while (true) {
-                val loadResult = session.load(videoId, context, excluded = excluded)
+                val loadResult = session.load(
+                    videoId,
+                    context,
+                    preference = noSabrPreference,
+                    excluded = excluded,
+                )
                 if (!loadResult.ok) {
                     watchFuture.cancel(true)
                     throw IOException(
@@ -372,10 +405,11 @@ class SmartTubeEngine(private val appContext: Context) {
                     !hls.isNullOrBlank() || !dash.isNullOrBlank()
                 if (!hasPlayable) {
                     val emptyClient = candidate.client
+                    val hasSabr = !answer.sabrUrl.isNullOrBlank()
                     val diag = "empty($emptyClient:m=$muxedWithUrl/${answer.muxedFormats.size}," +
                         "v=$videoOnlyWithUrl/${answer.adaptiveFormats.size}," +
                         "a=$audioWithUrl,hls=${!hls.isNullOrBlank()},dash=${!dash.isNullOrBlank()}," +
-                        "vurl=${!candidate.playback.videoUrl.isNullOrBlank()})"
+                        "vurl=${!candidate.playback.videoUrl.isNullOrBlank()},sabr=$hasSabr)"
                     attemptTrail.get()?.add(diag)
                     Log.w(TAG, "SmartTube $diag; excluding and retrying")
                     if (emptyClient == null || !excluded.add(emptyClient) || excluded.size >= 5) {
@@ -467,38 +501,100 @@ class SmartTubeEngine(private val appContext: Context) {
             ?: answer.dashUrl?.takeIf { it.isNotBlank() }
     }
 
+    private fun mergeWatchMetadata(tvJson: String, watch: WatchPage?): String {
+        if (watch == null) return tvJson
+        return try {
+            val root = com.google.gson.JsonParser.parseString(tvJson).asJsonObject
+            watch.title?.takeIf { it.isNotBlank() }?.let { root.addProperty("title", it) }
+            watch.description?.takeIf { it.isNotBlank() }?.let { root.addProperty("description", it) }
+            watch.author?.takeIf { it.isNotBlank() }?.let { root.addProperty("uploaderName", it) }
+            watch.authorThumbnail?.takeIf { it.isNotBlank() }?.let { root.addProperty("uploaderAvatarUrl", it) }
+            watch.likeCount?.let(::parseCount)?.let { root.addProperty("likeCount", it) }
+            watch.published?.takeIf { it.isNotBlank() }?.let {
+                root.addProperty("uploadDate", it)
+                root.addProperty("textualUploadDate", it)
+            }
+            val related = JsonArray()
+            for (item in watch.related) {
+                if (item.id.length != 11 || item.kind in setOf("channel", "playlist", "post")) continue
+                related.add(JsonObject().apply {
+                    putStr("url", "https://www.youtube.com/watch?v=${item.id}")
+                    putStr("name", item.title)
+                    putStr("thumbnailUrl", item.thumbnail)
+                    putStr("type", "STREAM")
+                    putStr("uploaderName", item.author)
+                    putStr("uploaderUrl", item.channelId?.let { "https://www.youtube.com/channel/$it" })
+                    putStr("uploaderAvatarUrl", item.authorThumbnail)
+                    putNum("duration", parseDurationText(item.duration) ?: -1)
+                    putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
+                    putStr("uploadDate", item.published)
+                    putBool("isLive", item.live)
+                    putBool("isShort", item.kind == "shorts")
+                    putStr("contentAvailability", "AVAILABLE")
+                })
+            }
+            root.add("relatedStreams", related)
+            val chapters = JsonArray()
+            for (chapter in watch.chapters) {
+                chapters.add(JsonObject().apply {
+                    putStr("title", chapter.title)
+                    putNum("timeStartSeconds", (chapter.startMs / 1000).toInt())
+                    putStr("previewUrl", chapter.thumbnail)
+                })
+            }
+            root.add("chapters", chapters)
+            gson.toJson(root)
+        } catch (e: Exception) {
+            Log.w(TAG, "mergeWatchMetadata failed: ${e.javaClass.simpleName}")
+            tvJson
+        }
+    }
+
     /**
-     * True when the CDN serves media for [url] under [userAgent]. Only a
-     * definitive 4xx rejects the client; transport failures pass so a slow
-     * network never excludes a healthy client.
+     * True when the CDN serves media for [url] under [userAgent]. Sends the
+     * same `Origin`/`Referer`/`Accept-Encoding: identity` posture as liTube
+     * and retries `GET -> POST [0x78, 0x00]` on HTTP 403 for `/videoplayback`.
      */
     private fun probeMedia(url: String, userAgent: String): Boolean {
-        // One retry: a single transport hiccup (transient reset, TLS churn)
-        // used to pass the probe as "inconclusive" right before the player
-        // collected a definitive 403 from the same CDN.
         var lastCause: String? = null
+        fun buildReq(postFallback: Boolean): Request {
+            val b = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/")
+                .header("Accept-Encoding", "identity")
+                .header("Range", "bytes=0-2097151")
+            return if (postFallback) {
+                b.post(byteArrayOf(0x78, 0x00).toRequestBody(null)).build()
+            } else {
+                b.get().build()
+            }
+        }
         repeat(2) {
             try {
-                val request = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", userAgent)
-                    // Same first-chunk posture as the player's chunked data
-                    // source (2MB Range), not a tiny 1KB range: a 1KB probe
-                    // passed in the field while the player's first real chunk
-                    // was rejected.
-                    .header("Range", "bytes=0-2097151")
-                    .get()
-                    .build()
-                probeClient.newCall(request).execute().use { resp ->
-                    return resp.code in 200..299
+                probeClient.newCall(buildReq(postFallback = false)).execute().use { resp ->
+                    if (resp.code == 403 && url.contains("/videoplayback")) {
+                        probeClient.newCall(buildReq(postFallback = true)).execute().use { postResp ->
+                            val ok = postResp.code in 200..299
+                            if (!ok) {
+                                attemptTrail.get()?.add("probe#403->post#${postResp.code}")
+                                Log.w(TAG, "media probe 403 -> POST ${postResp.code}")
+                            }
+                            return ok
+                        }
+                    }
+                    val ok = resp.code in 200..299
+                    if (!ok) {
+                        attemptTrail.get()?.add("probe#${resp.code}")
+                        Log.w(TAG, "media probe HTTP ${resp.code}")
+                    }
+                    return ok
                 }
             } catch (e: Exception) {
                 lastCause = e.javaClass.simpleName
             }
         }
-        // Still inconclusive after a retry: excluding on a flaky network
-        // would drop healthy clients, so pass and let the player's own HTTP
-        // 403 recovery handle a genuinely rejected answer.
         Log.w(TAG, "media probe inconclusive after retry: $lastCause")
         return true
     }

@@ -57,7 +57,7 @@ class YouTubeChunkedHttpDataSource(
             .setLength(firstChunkLength)
             .build()
 
-        val bytesOpened = upstream.open(firstSpec)
+        val bytesOpened = openWithPostFallback(firstSpec)
         opened = true
 
         val parsedTotal = parseTotalLength(upstream.responseHeaders)
@@ -128,8 +128,47 @@ class YouTubeChunkedHttpDataSource(
             .setLength(nextLen)
             .build()
 
-        upstream.open(nextSpec)
+        openWithPostFallback(nextSpec)
         opened = true
+    }
+
+    /**
+     * Matching liTube's `GET_POST_COMPATIBILITY`: when googlevideo replies
+     * HTTP 403 to a GET on `/videoplayback`, retry the exact same URL/range
+     * as `POST` with body `[0x78, 0x00]` and remember the URL for later chunks.
+     */
+    @Throws(IOException::class)
+    private fun openWithPostFallback(spec: DataSpec): Long {
+        val urlKey = spec.uri.toString().substringBefore("&range=").substringBefore("&rn=")
+        val isVideoPlayback = spec.uri.encodedPath?.startsWith("/videoplayback") == true
+        if (isVideoPlayback && spec.httpMethod == DataSpec.HTTP_METHOD_GET && urlKey in postFallbackUrls) {
+            return upstream.open(
+                spec.buildUpon()
+                    .setHttpMethod(DataSpec.HTTP_METHOD_POST)
+                    .setHttpBody(POST_COMPAT_BODY)
+                    .build(),
+            )
+        }
+        return try {
+            upstream.open(spec)
+        } catch (e: HttpDataSource.InvalidResponseCodeException) {
+            if (isVideoPlayback && spec.httpMethod == DataSpec.HTTP_METHOD_GET && e.responseCode == 403) {
+                try {
+                    upstream.close()
+                } catch (_: IOException) {
+                }
+                val bytes = upstream.open(
+                    spec.buildUpon()
+                        .setHttpMethod(DataSpec.HTTP_METHOD_POST)
+                        .setHttpBody(POST_COMPAT_BODY)
+                        .build(),
+                )
+                rememberPostUrl(urlKey)
+                bytes
+            } else {
+                throw e
+            }
+        }
     }
 
     private fun computeNextChunkLength(): Long {
@@ -173,7 +212,22 @@ class YouTubeChunkedHttpDataSource(
     companion object {
         // 2 MB keeps each YouTube Range request in the fast initial CDN burst window.
         const val DEFAULT_CHUNK_SIZE_BYTES: Long = 2L * 1024L * 1024L
+        private val POST_COMPAT_BODY = byteArrayOf(0x78, 0x00)
+        private val postFallbackUrls = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
         private val CONTENT_RANGE_REGEX = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
+
+        private fun rememberPostUrl(key: String) {
+            synchronized(postFallbackUrls) {
+                postFallbackUrls.add(key)
+                while (postFallbackUrls.size > 128) {
+                    val it = postFallbackUrls.iterator()
+                    if (it.hasNext()) {
+                        it.next()
+                        it.remove()
+                    }
+                }
+            }
+        }
 
         private fun parseTotalLength(headers: Map<String, List<String>>): Long {
             for ((key, values) in headers) {

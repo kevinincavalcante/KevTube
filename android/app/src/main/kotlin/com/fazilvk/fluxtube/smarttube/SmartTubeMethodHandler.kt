@@ -30,6 +30,17 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "isAvailable" -> result.success(true)
+            "getTvAuthStatus" -> result.success(engine.tvAuth.isLoggedIn())
+            "startTvLogin" -> launchString(result) { engine.tvAuth.startDeviceAuth() }
+            "pollTvLogin" -> {
+                val deviceCode = call.argument<String>("deviceCode")
+                    ?: return result.error("MISSING_ARG", "deviceCode is required", null)
+                launchString(result) { engine.tvAuth.pollDeviceAuth(deviceCode) }
+            }
+            "logoutTv" -> {
+                engine.tvAuth.logout()
+                result.success(true)
+            }
             "getStreamInfo" -> {
                 val id = call.argument<String>("id")
                     ?: return result.error("MISSING_ARG", "Video ID is required", null)

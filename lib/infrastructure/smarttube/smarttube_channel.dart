@@ -134,6 +134,62 @@ class SmartTubeChannel {
     final decoded = jsonDecode(raw) as List<dynamic>;
     return decoded.map((s) => s.toString()).toList();
   }
+
+  /// True when a SmartTube TV OAuth2 refresh token is stored on-device.
+  static Future<bool> getTvAuthStatus() async {
+    try {
+      return await _channel.invokeMethod<bool>('getTvAuthStatus') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Starts YouTube TV OAuth2 device-code login (`youtube.com/activate`).
+  static Future<TvDeviceCode> startTvLogin() async {
+    final raw = await _channel.invokeMethod<String>('startTvLogin');
+    if (raw == null) throw Exception('Null response from SmartTube startTvLogin');
+    final map = jsonDecode(raw) as Map<String, dynamic>;
+    return TvDeviceCode(
+      userCode: map['userCode'] as String,
+      deviceCode: map['deviceCode'] as String,
+      verificationUrl:
+          (map['verificationUrl'] as String?) ?? 'https://www.google.com/device',
+      intervalSec: (map['intervalSec'] as num?)?.toInt() ?? 5,
+      expiresInSec: (map['expiresInSec'] as num?)?.toInt() ?? 1800,
+    );
+  }
+
+  /// Single non-blocking poll for device-code authorization.
+  /// Returns `'authorized'`, `'pending'`, `'slow_down'`, `'expired'`, `'denied'` or `'error'`.
+  static Future<String> pollTvLogin(String deviceCode) async {
+    final raw = await _channel.invokeMethod<String>(
+      'pollTvLogin',
+      {'deviceCode': deviceCode},
+    );
+    if (raw == null) return 'error';
+    final map = jsonDecode(raw) as Map<String, dynamic>;
+    return (map['status'] as String?) ?? 'error';
+  }
+
+  static Future<void> logoutTv() async {
+    await _channel.invokeMethod<bool>('logoutTv');
+  }
+}
+
+class TvDeviceCode {
+  final String userCode;
+  final String deviceCode;
+  final String verificationUrl;
+  final int intervalSec;
+  final int expiresInSec;
+
+  const TvDeviceCode({
+    required this.userCode,
+    required this.deviceCode,
+    required this.verificationUrl,
+    required this.intervalSec,
+    required this.expiresInSec,
+  });
 }
 
 Future<T> _decodeJson<T>(
