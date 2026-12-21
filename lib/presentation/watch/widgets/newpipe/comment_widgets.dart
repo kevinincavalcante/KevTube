@@ -103,7 +103,13 @@ class _NewPipeCommentSectionState extends State<NewPipeCommentSection> {
       );
   }
 
-  Future<void> _openComposer({String? parentCommentId, String? replyToAuthor}) async {
+  Future<void> _openComposer({
+    String? parentCommentId,
+    String? replyToAuthor,
+    String initialText = '',
+    List<String> mentionSuggestions = const [],
+    void Function(NewPipeComment created)? onReplyPosted,
+  }) async {
     if (!Platform.isAndroid) return;
     final status = await SmartTubeChannel.getCommentWriteStatus(widget.videoId);
     if (!mounted) return;
@@ -112,7 +118,8 @@ class _NewPipeCommentSectionState extends State<NewPipeCommentSection> {
       return;
     }
 
-    final controller = TextEditingController();
+    final controller = TextEditingController(text: initialText);
+    controller.selection = TextSelection.collapsed(offset: initialText.length);
     final text = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -136,6 +143,38 @@ class _NewPipeCommentSectionState extends State<NewPipeCommentSection> {
                       fontWeight: FontWeight.w700,
                     ),
               ),
+              if (mentionSuggestions.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: mentionSuggestions.map((handle) {
+                      final chipLabel =
+                          handle.startsWith('@') ? handle : '@$handle';
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ActionChip(
+                          label: Text(
+                            chipLabel,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            final insert = '$chipLabel ';
+                            final current = controller.text;
+                            final next = current.isEmpty || current.endsWith(' ')
+                                ? '$current$insert'
+                                : '$current $insert';
+                            controller.text = next;
+                            controller.selection =
+                                TextSelection.collapsed(offset: next.length);
+                          },
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: controller,
@@ -183,12 +222,25 @@ class _NewPipeCommentSectionState extends State<NewPipeCommentSection> {
 
     try {
       if (parentCommentId != null) {
-        await SmartTubeChannel.replyToComment(
+        final created = await SmartTubeChannel.replyToComment(
           videoId: widget.videoId,
           parentCommentId: parentCommentId,
           text: text,
         );
         if (!mounted) return;
+        final item = created ??
+            NewPipeComment(
+              id: 'local_${DateTime.now().millisecondsSinceEpoch}',
+              text: text,
+              authorName: 'Você',
+              uploadDate: 'Agora',
+              likeCount: 0,
+              replyCount: 0,
+            );
+        if (created != null && created.id != null && created.id!.isNotEmpty) {
+          _postedCommentIds.add(created.id!);
+        }
+        onReplyPosted?.call(item);
         _showToast('Resposta enviada!');
       } else {
         final created = await SmartTubeChannel.createComment(
@@ -588,6 +640,14 @@ class _NewPipeCommentSectionState extends State<NewPipeCommentSection> {
         parentComment: comment,
         locals: widget.locals,
         videoId: widget.videoId,
+        likedCommentIds: _likedCommentIds,
+        likeDeltas: _likeDeltas,
+        postedCommentIds: _postedCommentIds,
+        deletedCommentIds: _deletedCommentIds,
+        commentWriteSignedIn: _commentWriteSignedIn,
+        onLikeTap: _toggleCommentLike,
+        onDeleteTap: _confirmDeleteComment,
+        onOpenComposer: _openComposer,
       ),
     );
   }
@@ -776,7 +836,7 @@ class _ModernCommentCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (onWriteReplyTap != null && !isReply) ...[
+                      if (onWriteReplyTap != null) ...[
                         const SizedBox(width: 12),
                         InkWell(
                           onTap: onWriteReplyTap,
@@ -1144,11 +1204,33 @@ class _ModernRepliesSheet extends StatefulWidget {
     required this.parentComment,
     required this.locals,
     required this.videoId,
+    required this.likedCommentIds,
+    required this.likeDeltas,
+    required this.postedCommentIds,
+    required this.deletedCommentIds,
+    required this.commentWriteSignedIn,
+    required this.onLikeTap,
+    required this.onDeleteTap,
+    required this.onOpenComposer,
   });
 
   final NewPipeComment parentComment;
   final S locals;
   final String videoId;
+  final Set<String> likedCommentIds;
+  final Map<String, int> likeDeltas;
+  final Set<String> postedCommentIds;
+  final Set<String> deletedCommentIds;
+  final bool commentWriteSignedIn;
+  final Future<void> Function(NewPipeComment comment) onLikeTap;
+  final Future<void> Function(String commentId) onDeleteTap;
+  final Future<void> Function({
+    String? parentCommentId,
+    String? replyToAuthor,
+    String initialText,
+    List<String> mentionSuggestions,
+    void Function(NewPipeComment created)? onReplyPosted,
+  }) onOpenComposer;
 
   @override
   State<_ModernRepliesSheet> createState() => _ModernRepliesSheetState();
@@ -1156,6 +1238,7 @@ class _ModernRepliesSheet extends StatefulWidget {
 
 class _ModernRepliesSheetState extends State<_ModernRepliesSheet> {
   late ScrollController _scrollController;
+  final List<NewPipeComment> _postedReplies = [];
 
   @override
   void initState() {
@@ -1169,6 +1252,55 @@ class _ModernRepliesSheetState extends State<_ModernRepliesSheet> {
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  String _formatMention(String? authorName) {
+    final clean = (authorName ?? '').trim();
+    if (clean.isEmpty) return '';
+    return clean.startsWith('@') ? '$clean ' : '@$clean ';
+  }
+
+  List<String> _mentionCandidates(List<NewPipeComment> replies) {
+    final out = <String>[];
+    final seen = <String>{};
+    void addAuthor(String? name) {
+      final clean = (name ?? '').trim();
+      if (clean.isEmpty || clean == 'Você') return;
+      final normalized = clean.startsWith('@') ? clean : '@$clean';
+      if (seen.add(normalized.toLowerCase())) {
+        out.add(normalized);
+      }
+    }
+
+    addAuthor(widget.parentComment.authorName);
+    for (final r in replies) {
+      addAuthor(r.authorName);
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
+
+  void _openReplyTo({
+    required NewPipeComment target,
+    required List<NewPipeComment> replies,
+    required bool mentionTarget,
+  }) {
+    final parentId = widget.parentComment.id;
+    if (parentId == null || parentId.isEmpty) return;
+    final mention = mentionTarget ? _formatMention(target.authorName) : '';
+    final candidates = _mentionCandidates(replies);
+    widget.onOpenComposer(
+      parentCommentId: parentId,
+      replyToAuthor: target.authorName,
+      initialText: mention,
+      mentionSuggestions: candidates,
+      onReplyPosted: (created) {
+        if (!mounted) return;
+        setState(() {
+          _postedReplies.add(created);
+        });
+      },
+    );
   }
 
   void _onScroll() {
@@ -1191,8 +1323,10 @@ class _ModernRepliesSheetState extends State<_ModernRepliesSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-
     final scheme = theme.colorScheme;
+    final parent = widget.parentComment;
+    final parentId = parent.id;
+
     return DraggableScrollableSheet(
       initialChildSize: 0.7,
       minChildSize: 0.4,
@@ -1202,119 +1336,251 @@ class _ModernRepliesSheetState extends State<_ModernRepliesSheet> {
           color: scheme.surfaceContainerLow,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         ),
-        child: Column(
-          children: [
-            Container(
-              width: 36,
-              height: 4,
-              margin: const EdgeInsets.only(top: 10, bottom: 4),
-              decoration: BoxDecoration(
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.4),
-                borderRadius: BorderRadius.circular(2),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(top: 10, bottom: 4),
+                decoration: BoxDecoration(
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.4),
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
-            ),
-            _buildSheetHeader(theme, isDark),
-            // The comment being replied to, for context.
-            _ModernCommentCard(
-              comment: widget.parentComment,
-              index: 0,
-              locals: widget.locals,
-              videoId: widget.videoId,
-            ),
-            Divider(height: 1, color: scheme.outlineVariant),
-            // Replies list
-            Expanded(
-              child: BlocBuilder<WatchBloc, WatchState>(
-                buildWhen: (previous, current) =>
-                    previous.fetchNewPipeCommentRepliesStatus !=
-                        current.fetchNewPipeCommentRepliesStatus ||
-                    previous.fetchMoreNewPipeCommentRepliesStatus !=
-                        current.fetchMoreNewPipeCommentRepliesStatus ||
-                    previous.newPipeCommentReplies !=
-                        current.newPipeCommentReplies,
-                builder: (context, state) {
-                  if (state.fetchNewPipeCommentRepliesStatus ==
-                          ApiStatus.loading ||
-                      state.fetchNewPipeCommentRepliesStatus ==
-                          ApiStatus.initial) {
-                    return const _ModernCommentShimmer();
-                  }
+              _buildSheetHeader(theme, isDark),
+              // The comment being replied to, for context.
+              _ModernCommentCard(
+                comment: parent,
+                index: 0,
+                locals: widget.locals,
+                videoId: widget.videoId,
+                isLiked: parentId != null &&
+                    widget.likedCommentIds.contains(parentId),
+                likeDelta:
+                    parentId != null ? (widget.likeDeltas[parentId] ?? 0) : 0,
+                onLikeTap: parentId != null && !parentId.startsWith('local_')
+                    ? () async {
+                        await widget.onLikeTap(parent);
+                        if (mounted) setState(() {});
+                      }
+                    : null,
+                onWriteReplyTap:
+                    parentId != null && !parentId.startsWith('local_')
+                        ? () => _openReplyTo(
+                              target: parent,
+                              replies:
+                                  context
+                                          .read<WatchBloc>()
+                                          .state
+                                          .newPipeCommentReplies
+                                          .comments ??
+                                      const [],
+                              mentionTarget: false,
+                            )
+                        : null,
+              ),
+              Divider(height: 1, color: scheme.outlineVariant),
+              // Replies list
+              Expanded(
+                child: BlocBuilder<WatchBloc, WatchState>(
+                  buildWhen: (previous, current) =>
+                      previous.fetchNewPipeCommentRepliesStatus !=
+                          current.fetchNewPipeCommentRepliesStatus ||
+                      previous.fetchMoreNewPipeCommentRepliesStatus !=
+                          current.fetchMoreNewPipeCommentRepliesStatus ||
+                      previous.newPipeCommentReplies !=
+                          current.newPipeCommentReplies,
+                  builder: (context, state) {
+                    if (state.fetchNewPipeCommentRepliesStatus ==
+                            ApiStatus.loading ||
+                        state.fetchNewPipeCommentRepliesStatus ==
+                            ApiStatus.initial) {
+                      return const _ModernCommentShimmer();
+                    }
 
-                  if (state.fetchNewPipeCommentRepliesStatus ==
-                      ApiStatus.error) {
-                    return Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
+                    if (state.fetchNewPipeCommentRepliesStatus ==
+                        ApiStatus.error) {
+                      return Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              CupertinoIcons.exclamationmark_triangle,
+                              size: 36,
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                            const SizedBox(height: 12),
+                            FilledButton.tonal(
+                              onPressed: () {
+                                context.read<WatchBloc>().add(
+                                      WatchEvent.getNewPipeCommentReplies(
+                                        videoId: widget.videoId,
+                                        repliesPage:
+                                            widget.parentComment.repliesPage!,
+                                      ),
+                                    );
+                              },
+                              child: Text(widget.locals.retry),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+
+                    final remoteReplies =
+                        (state.newPipeCommentReplies.comments ?? [])
+                            .where(
+                              (r) =>
+                                  r.id != parentId &&
+                                  !widget.deletedCommentIds.contains(r.id),
+                            )
+                            .toList();
+                    final postedIds = _postedReplies.map((r) => r.id).toSet();
+                    final replies = [
+                      ...remoteReplies.where((r) => !postedIds.contains(r.id)),
+                      ..._postedReplies,
+                    ];
+                    final isLoadingMore =
+                        state.fetchMoreNewPipeCommentRepliesStatus ==
+                            ApiStatus.loading;
+
+                    return ListView.builder(
+                      controller: _scrollController,
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      itemCount: replies.length + (isLoadingMore ? 1 : 0),
+                      itemBuilder: (context, index) {
+                        if (index < replies.length) {
+                          final reply = replies[index];
+                          final rid = reply.id;
+                          return _ModernCommentCard(
+                            comment: reply,
+                            index: index,
+                            locals: widget.locals,
+                            videoId: widget.videoId,
+                            isReply: true,
+                            isLiked: rid != null &&
+                                widget.likedCommentIds.contains(rid),
+                            likeDelta: rid != null
+                                ? (widget.likeDeltas[rid] ?? 0)
+                                : 0,
+                            canDelete: rid != null &&
+                                widget.postedCommentIds.contains(rid),
+                            onLikeTap: rid != null && !rid.startsWith('local_')
+                                ? () async {
+                                    await widget.onLikeTap(reply);
+                                    if (mounted) setState(() {});
+                                  }
+                                : null,
+                            onWriteReplyTap: parentId != null &&
+                                    !parentId.startsWith('local_')
+                                ? () => _openReplyTo(
+                                      target: reply,
+                                      replies: replies,
+                                      mentionTarget: true,
+                                    )
+                                : null,
+                            onDeleteTap: rid != null &&
+                                    widget.postedCommentIds.contains(rid)
+                                ? () async {
+                                    await widget.onDeleteTap(rid);
+                                    if (mounted) {
+                                      setState(() {
+                                        _postedReplies
+                                            .removeWhere((r) => r.id == rid);
+                                      });
+                                    }
+                                  }
+                                : null,
+                            onProfileTap: () {
+                              final channelId =
+                                  _extractChannelId(reply.authorUrl);
+                              if (channelId != null) {
+                                // Enable PIP before navigating to channel
+                                BlocProvider.of<WatchBloc>(context)
+                                    .add(WatchEvent.togglePip(value: true));
+                                Navigator.pop(context);
+                                context.pushNamed('channel', pathParameters: {
+                                  'channelId': channelId,
+                                }, queryParameters: {
+                                  'avatarUrl': reply.authorAvatarUrl,
+                                });
+                              }
+                            },
+                          );
+                        } else {
+                          return Padding(
+                            padding: const EdgeInsets.all(20),
+                            child: cIndicator(context),
+                          );
+                        }
+                      },
+                    );
+                  },
+                ),
+              ),
+              if (Platform.isAndroid &&
+                  parentId != null &&
+                  !parentId.startsWith('local_'))
+                Container(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerLow,
+                    border: Border(
+                      top: BorderSide(
+                        color: scheme.outlineVariant.withValues(alpha: 0.5),
+                      ),
+                    ),
+                  ),
+                  child: InkWell(
+                    onTap: () => _openReplyTo(
+                      target: parent,
+                      replies: context
+                              .read<WatchBloc>()
+                              .state
+                              .newPipeCommentReplies
+                              .comments ??
+                          const [],
+                      mentionTarget: false,
+                    ),
+                    borderRadius: BorderRadius.circular(24),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: Row(
                         children: [
                           Icon(
-                            CupertinoIcons.exclamationmark_triangle,
-                            size: 36,
-                            color: Theme.of(context).colorScheme.error,
+                            CupertinoIcons.reply,
+                            size: 16,
+                            color: scheme.onSurfaceVariant,
                           ),
-                          const SizedBox(height: 12),
-                          FilledButton.tonal(
-                            onPressed: () {
-                              context.read<WatchBloc>().add(
-                                    WatchEvent.getNewPipeCommentReplies(
-                                      videoId: widget.videoId,
-                                      repliesPage:
-                                          widget.parentComment.repliesPage!,
-                                    ),
-                                  );
-                            },
-                            child: Text(widget.locals.retry),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              widget.commentWriteSignedIn
+                                  ? 'Responder neste tópico...'
+                                  : 'Responder (login FUTO opcional)...',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ],
                       ),
-                    );
-                  }
-
-                  final replies = state.newPipeCommentReplies.comments ?? [];
-                  final isLoadingMore =
-                      state.fetchMoreNewPipeCommentRepliesStatus ==
-                          ApiStatus.loading;
-
-                  return ListView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    itemCount: replies.length + (isLoadingMore ? 1 : 0),
-                    itemBuilder: (context, index) {
-                      if (index < replies.length) {
-                        final reply = replies[index];
-                        return _ModernCommentCard(
-                          comment: reply,
-                          index: index,
-                          locals: widget.locals,
-                          videoId: widget.videoId,
-                          isReply: true,
-                          onProfileTap: () {
-                            final channelId =
-                                _extractChannelId(reply.authorUrl);
-                            if (channelId != null) {
-                              // Enable PIP before navigating to channel
-                              BlocProvider.of<WatchBloc>(context)
-                                  .add(WatchEvent.togglePip(value: true));
-                              Navigator.pop(context);
-                              context.pushNamed('channel', pathParameters: {
-                                'channelId': channelId,
-                              }, queryParameters: {
-                                'avatarUrl': reply.authorAvatarUrl,
-                              });
-                            }
-                          },
-                        );
-                      } else {
-                        return Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: cIndicator(context),
-                        );
-                      }
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
