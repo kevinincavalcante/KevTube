@@ -288,7 +288,7 @@ class SmartTubeEngine(private val appContext: Context) {
         val clientUa = userAgentForClient(load.client)
         com.fazilvk.fluxtube.player.StreamClientRegistry.set(
             videoId,
-            load.client.name,
+            load.client?.name ?: "unknown",
             clientUa,
         )
         val json = buildResponseJson(videoId, load, watch, clientUa)
@@ -468,7 +468,7 @@ class SmartTubeEngine(private val appContext: Context) {
         val details = answer.details
         val channelId = details?.channelId ?: watch?.channelId
         val root = JsonObject()
-        root.putStr("client", load.client.name)
+        root.putStr("client", load.client?.name)
         root.putStr("userAgent", clientUa)
         root.putStr("id", details?.videoId ?: videoId)
         root.putStr("title", watch?.title ?: details?.title)
@@ -858,7 +858,7 @@ class SmartTubeEngine(private val appContext: Context) {
      * client that issued the /player response. Mirrors MediaServiceCore's
      * PlayerRequest.kt specs without requiring a newer library symbol.
      */
-    private fun userAgentForClient(client: PlayerClient): String = when (client.name) {
+    private fun userAgentForClient(client: PlayerClient?): String = when (client?.name) {
         "VISIONOS" ->
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 " +
                 "(KHTML, like Gecko) Version/26.0 Safari/605.1.15"
