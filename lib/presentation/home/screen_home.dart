@@ -60,7 +60,9 @@ class _ScreenHomeState extends State<ScreenHome> {
     if (await OnboardingInterestsService.instance.isCompleted()) return;
     // Logged-in TV OAuth2 or FUTO users already have a real personalized YouTube feed.
     if (await SmartTubeChannel.getTvAuthStatus() ||
-        await GrayJayChannel.getAuthStatus()) return;
+        await GrayJayChannel.getAuthStatus()) {
+      return;
+    }
     if (!mounted) return;
     final saved = await InterestPickerSheet.show(context);
     if (saved && mounted) {
