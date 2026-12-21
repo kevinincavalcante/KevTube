@@ -911,7 +911,7 @@ class SmartTubeEngine(private val appContext: Context) {
                     }
                     else -> {
                         binding = PoBinding.VISITOR
-                        identifier = request.context.visitor.takeIf { it.isNotBlank() }
+                        identifier = request.context.visitor?.takeIf { it.isNotBlank() }
                             ?: id.visitorData
                     }
                 }
