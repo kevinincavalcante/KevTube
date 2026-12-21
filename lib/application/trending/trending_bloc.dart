@@ -365,7 +365,7 @@ class TrendingBloc extends Bloc<TrendingEvent, TrendingState> {
   }
 
   /// Stable id for dedupe across heterogeneous feed items (NewPipeSearchItem,
-  /// TrendingResp). Shorts arrive as /shorts/<id>, everything else as ?v=<id>.
+  /// TrendingResp). Shorts arrive as /shorts/{id}, everything else as ?v={id}.
   String _videoIdOf(dynamic item) {
     final url = item.url as String? ?? '';
     if (url.contains('/shorts/')) {
