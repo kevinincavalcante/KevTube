@@ -237,7 +237,7 @@ var bridge = {
   renewAuth: () => __hostRenewAuth(),
   hasPackage: (name) => ['Http', 'DOMParser', 'Utilities'].includes(name),
   getHardwareCodecs: () => [],
-  supportedFeatures: () => [],
+  supportedFeatures: [],
   sleep: (ms) => __hostSleep(ms),
 };
 

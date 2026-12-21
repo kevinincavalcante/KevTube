@@ -337,59 +337,100 @@ class SmartTubeEngine(private val appContext: Context) {
         val excluded = mutableSetOf<PlayerClient>()
         var load: PlaybackLoad? = null
         attemptTrail.set(mutableListOf())
-        while (true) {
-            val loadResult = session.load(videoId, context, excluded = excluded)
-            if (!loadResult.ok) {
-                watchFuture.cancel(true)
-                throw IOException(
-                    "SmartTube load failed: ${loadResult.error?.code} " +
-                        "attempts=${attemptTrail.get()?.joinToString(",").orEmpty()}",
-                )
+        try {
+            while (true) {
+                val loadResult = session.load(videoId, context, excluded = excluded)
+                if (!loadResult.ok) {
+                    watchFuture.cancel(true)
+                    throw IOException(
+                        "SmartTube load failed: ${loadResult.error?.code} " +
+                            "attempts=${attemptTrail.get()?.joinToString(",").orEmpty()}",
+                    )
+                }
+                val candidate = loadResult.value!!
+                val answer = candidate.answer ?: run {
+                    watchFuture.cancel(true)
+                    throw IOException("SmartTube load returned no answer")
+                }
+                var muxedWithUrl = 0
+                for (format in answer.muxedFormats) {
+                    if (!format.url.isNullOrBlank()) muxedWithUrl++
+                }
+                var videoOnlyWithUrl = 0
+                var audioWithUrl = 0
+                for (format in answer.adaptiveFormats) {
+                    if (format.url.isNullOrBlank()) continue
+                    val mime = format.mimeType.orEmpty()
+                    when {
+                        mime.startsWith("video/") -> videoOnlyWithUrl++
+                        mime.startsWith("audio/") -> audioWithUrl++
+                    }
+                }
+                val hls = candidate.playback.hlsUrl ?: answer.hlsUrl
+                val dash = candidate.playback.dashUrl ?: answer.dashUrl
+                val hasPlayable = muxedWithUrl > 0 || videoOnlyWithUrl > 0 ||
+                    !hls.isNullOrBlank() || !dash.isNullOrBlank()
+                if (!hasPlayable) {
+                    val emptyClient = candidate.client
+                    val diag = "empty($emptyClient:m=$muxedWithUrl/${answer.muxedFormats.size}," +
+                        "v=$videoOnlyWithUrl/${answer.adaptiveFormats.size}," +
+                        "a=$audioWithUrl,hls=${!hls.isNullOrBlank()},dash=${!dash.isNullOrBlank()}," +
+                        "vurl=${!candidate.playback.videoUrl.isNullOrBlank()})"
+                    attemptTrail.get()?.add(diag)
+                    Log.w(TAG, "SmartTube $diag; excluding and retrying")
+                    if (emptyClient == null || !excluded.add(emptyClient) || excluded.size >= 5) {
+                        watchFuture.cancel(true)
+                        throw IOException(
+                            "SmartTube returned no playable streams for clients $excluded " +
+                                "attempts=${attemptTrail.get()?.joinToString(",").orEmpty()}",
+                        )
+                    }
+                    continue
+                }
+                val ua = userAgentForClient(candidate.client)
+                val probeUrl = probeUrl(candidate)
+                if (probeUrl == null || probeMedia(probeUrl, ua)) {
+                    load = candidate
+                    break
+                }
+                val rejected = candidate.client
+                Log.w(TAG, "media probe rejected client=$rejected; excluding and retrying")
+                if (rejected == null || !excluded.add(rejected) || excluded.size >= 5) {
+                    watchFuture.cancel(true)
+                    throw IOException(
+                        "SmartTube media probes failed for clients $excluded " +
+                            "attempts=${attemptTrail.get()?.joinToString(",").orEmpty()}",
+                    )
+                }
             }
-            val candidate = loadResult.value!!
-            candidate.answer ?: run {
-                watchFuture.cancel(true)
-                throw IOException("SmartTube load returned no answer")
-            }
-            val ua = userAgentForClient(candidate.client)
-            val probeUrl = probeUrl(candidate)
-            if (probeUrl == null || probeMedia(probeUrl, ua)) {
-                load = candidate
-                break
-            }
-            val rejected = candidate.client
-            Log.w(TAG, "media probe rejected client=$rejected; excluding and retrying")
-            if (rejected == null || !excluded.add(rejected) || excluded.size >= 3) {
-                watchFuture.cancel(true)
-                throw IOException("SmartTube media probes failed for clients $excluded")
-            }
-        }
 
-        val readyLoad = load!!
-        val watch = awaitWatch(watchFuture)
-        val clientUa = userAgentForClient(readyLoad.client)
-        // Muxed formats merged in from the reel floor were minted under the
-        // ANDROID (reel_item_watch) identity, not the primary client - the
-        // player must fetch progressive sources with that UA instead.
-        val floorUa = if (readyLoad.floorClient != null) REEL_AGENT else null
-        com.fazilvk.fluxtube.player.StreamClientRegistry.set(
-            videoId,
-            readyLoad.client?.name ?: "unknown",
-            clientUa,
-            floorUa,
-        )
-        val json = buildResponseJson(
-            videoId, readyLoad, watch, clientUa, context.signedIn,
-            attemptTrail.get()?.joinToString(",").orEmpty(),
-        )
-        attemptTrail.remove()
-        Log.d(
-            TAG,
-            "getStreamInfo($videoId, fast=$fast) completed in " +
-                "${System.currentTimeMillis() - started}ms client=${readyLoad.client} " +
-                "related=${watch?.related?.size ?: 0}",
-        )
-        return json
+            val readyLoad = load!!
+            val watch = awaitWatch(watchFuture)
+            val clientUa = userAgentForClient(readyLoad.client)
+            // Muxed formats merged in from the reel floor were minted under the
+            // ANDROID (reel_item_watch) identity, not the primary client - the
+            // player must fetch progressive sources with that UA instead.
+            val floorUa = if (readyLoad.floorClient != null) REEL_AGENT else null
+            com.fazilvk.fluxtube.player.StreamClientRegistry.set(
+                videoId,
+                readyLoad.client?.name ?: "unknown",
+                clientUa,
+                floorUa,
+            )
+            val json = buildResponseJson(
+                videoId, readyLoad, watch, clientUa, context.signedIn,
+                attemptTrail.get()?.joinToString(",").orEmpty(),
+            )
+            Log.d(
+                TAG,
+                "getStreamInfo($videoId, fast=$fast) completed in " +
+                    "${System.currentTimeMillis() - started}ms client=${readyLoad.client} " +
+                    "related=${watch?.related?.size ?: 0}",
+            )
+            return json
+        } finally {
+            attemptTrail.remove()
+        }
     }
 
     /** Never let a slow watch page hold up the first frame. */
@@ -413,14 +454,17 @@ class SmartTubeEngine(private val appContext: Context) {
             .build()
     }
 
-    /** One representative media URL of the answer, in Dart's likely play order. */
+    /** One representative media URL of the answer that buildResponseJson exports. */
     private fun probeUrl(load: PlaybackLoad): String? {
         val answer = load.answer ?: return null
-        return answer.adaptiveFormats.firstOrNull { !it.url.isNullOrBlank() }?.url
+        return answer.adaptiveFormats.firstOrNull {
+            !it.url.isNullOrBlank() && it.mimeType.orEmpty().startsWith("video/")
+        }?.url
             ?: answer.muxedFormats.firstOrNull { !it.url.isNullOrBlank() }?.url
-            ?: load.playback.hlsUrl
-            ?: load.playback.dashUrl
-            ?: load.playback.videoUrl
+            ?: load.playback.hlsUrl?.takeIf { it.isNotBlank() }
+            ?: answer.hlsUrl?.takeIf { it.isNotBlank() }
+            ?: load.playback.dashUrl?.takeIf { it.isNotBlank() }
+            ?: answer.dashUrl?.takeIf { it.isNotBlank() }
     }
 
     /**
@@ -867,7 +911,8 @@ class SmartTubeEngine(private val appContext: Context) {
                     }
                     else -> {
                         binding = PoBinding.VISITOR
-                        identifier = id.visitorData
+                        identifier = request.context.visitor.takeIf { it.isNotBlank() }
+                            ?: id.visitorData
                     }
                 }
 
