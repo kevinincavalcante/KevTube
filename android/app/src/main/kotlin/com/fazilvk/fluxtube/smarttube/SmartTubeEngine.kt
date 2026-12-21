@@ -27,6 +27,7 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.ReadResult
 import com.liskovsoft.youtubeapi.videoinfo.V2.RequestContext
 import com.liskovsoft.youtubeapi.videoinfo.V2.TokenPurpose
 import com.liskovsoft.youtubeapi.videoinfo.V2.WatchPage
+import com.liskovsoft.youtubeapi.videoinfo.V2.WebSession
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadChat
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadCommentReplies
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadComments
@@ -375,7 +376,11 @@ class SmartTubeEngine(private val appContext: Context) {
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", userAgent)
-                .header("Range", "bytes=0-1023")
+                // Same first-chunk posture as the player's chunked data
+                // source (2MB Range), not a tiny 1KB range: a 1KB probe
+                // passed in the field while the player's first real chunk
+                // was rejected.
+                .header("Range", "bytes=0-2097151")
                 .get()
                 .build()
             probeClient.newCall(request).execute().use { resp ->
@@ -775,12 +780,24 @@ class SmartTubeEngine(private val appContext: Context) {
             val binding: PoBinding
             val identifier: String
             when (request.purpose) {
-                TokenPurpose.MEDIA -> if (id.videoBoundGvs) {
-                    binding = PoBinding.VIDEO
-                    identifier = request.videoId
-                } else {
-                    binding = PoBinding.VISITOR
-                    identifier = id.visitorData
+                TokenPurpose.MEDIA -> when {
+                    id.videoBoundGvs -> {
+                        binding = PoBinding.VIDEO
+                        identifier = request.videoId
+                    }
+                    // Signed-in media tokens bind to the account's DATASYNC
+                    // id (LiTube mapping); the anonymous visitorData is not
+                    // the identity the signed-in /player response was issued
+                    // under. Falls back to VISITOR when no DATASYNC_ID cookie.
+                    request.context.webSession?.signedIn == true &&
+                        futoCookie("DATASYNC_ID") != null -> {
+                        binding = PoBinding.DATA_SYNC
+                        identifier = futoCookie("DATASYNC_ID")!!
+                    }
+                    else -> {
+                        binding = PoBinding.VISITOR
+                        identifier = id.visitorData
+                    }
                 }
 
                 // PLAYER and SUBTITLE tokens bind to the video (LiTube mapping).
@@ -850,6 +867,47 @@ class SmartTubeEngine(private val appContext: Context) {
         return SmartTubeContext(contextClient, id.visitorData, DESKTOP_UA, id.pageConfig)
     }
 
+    /**
+     * Flattened FUTO login cookies (youtube.com + google.com) for the core's
+     * [WebSession], or null when signed out. The GrayJay login WebView
+     * captures the same SAPISID-family cookies the FUTO account sync signs
+     * with; presenting them makes SmartTube resolve as SIGNED_IN (WEB_SAFARI
+     * queue head + PoToken), which is what keeps playback working when the
+     * egress IP is bot-flagged (anonymous /player answers LOGIN_REQUIRED
+     * and the odd slipped-through answer still 403s at the CDN). Read with
+     * a short TTL so a fresh login/logout propagates without a restart.
+     * Never logged: cookie values stay out of LogCollector/logcat.
+     */
+    @Volatile
+    private var cachedFutoCookies: String? = null
+
+    @Volatile
+    private var futoCookiesAtMs = 0L
+
+    private fun futoCookies(): String? {
+        val now = System.currentTimeMillis()
+        if (now - futoCookiesAtMs < 15_000) return cachedFutoCookies
+        val flat = try {
+            com.fazilvk.fluxtube.grayjay.GrayJayAuthStore(appContext)
+                .flattenedAuthCookies()
+        } catch (e: Exception) {
+            Log.w(TAG, "FUTO cookie read failed: ${e.javaClass.simpleName}")
+            null
+        }
+        cachedFutoCookies = flat
+        futoCookiesAtMs = now
+        return flat
+    }
+
+    private fun futoCookie(name: String): String? {
+        val flat = futoCookies() ?: return null
+        return flat.split(';')
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("$name=") }
+            ?.substringAfter('=')
+            ?.takeIf { it.isNotBlank() }
+    }
+
     private fun requestContext(): RequestContext = RequestContext(
         visitor = identity().visitorData,
         // Match the device language so localized titles/metadata agree with
@@ -858,6 +916,13 @@ class SmartTubeEngine(private val appContext: Context) {
         // hl/gl is safe here (unlike the GrayJay plugin's text parsers).
         language = deviceLanguageCode(),
         region = deviceRegionCode(),
+        // Signed-in when the FUTO login session exists: the core then sends
+        // SAPISIDHASH authorization and starts from the cookie-bearing
+        // WEB_SAFARI client instead of the anonymous queue whose media the
+        // CDN rejects from bot-flagged IPs.
+        webSession = futoCookies()
+            ?.let { WebSession(it) }
+            ?.takeIf { it.signedIn },
     )
 
     private fun prefs() = appContext.getSharedPreferences("smarttube_identity", Context.MODE_PRIVATE)

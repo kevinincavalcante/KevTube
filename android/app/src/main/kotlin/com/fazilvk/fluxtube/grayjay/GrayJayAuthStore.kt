@@ -37,6 +37,33 @@ class GrayJayAuthStore(context: Context) {
 
     fun isLoggedIn(): Boolean = loggedIn && (authCookies.isNotEmpty() || !authHeader.isNullOrBlank())
 
+    /**
+     * All persisted login cookies flattened into one `Cookie` header value
+     * (youtube.com entries win over google.com ones for duplicate names).
+     * Consumed by the SmartTube engine's WebSession so playback resolves
+     * signed-in with the same FUTO login. Values are credentials: callers
+     * must never log the result.
+     */
+    fun flattenedAuthCookies(): String? {
+        if (!isLoggedIn()) return null
+        val merged = LinkedHashMap<String, String>()
+        // google.com first so youtube.com-specific values override below.
+        for ((domain, kvs) in authCookies) {
+            if (domainMatches("google.com", domain)) merged.putAll(kvs)
+        }
+        for ((domain, kvs) in authCookies) {
+            if (domainMatches("youtube.com", domain)) merged.putAll(kvs)
+        }
+        val flat = merged.entries
+            .filter { (name, value) ->
+                name.isNotBlank() && value.isNotBlank() &&
+                    !name.contains(';') && !value.contains(';') &&
+                    !name.contains('\n') && !value.contains('\n')
+            }
+            .joinToString("; ") { "${it.key}=${it.value}" }
+        return flat.takeIf { it.isNotBlank() }
+    }
+
     fun getAuthHeader(): String? = authHeader
 
     @Synchronized

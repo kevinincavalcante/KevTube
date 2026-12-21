@@ -11,8 +11,8 @@ import java.io.IOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
 
-/** How a PoToken is bound: to one video (content) or to the visitor (session). */
-enum class PoBinding { VIDEO, VISITOR }
+/** How a PoToken is bound: to one video (content), to the visitor (session), or to the account (DATASYNC_ID). */
+enum class PoBinding { VIDEO, VISITOR, DATA_SYNC }
 
 /**
  * BotGuard PoToken minter mirroring LiTube's PoTokenProvider: BgUtils
