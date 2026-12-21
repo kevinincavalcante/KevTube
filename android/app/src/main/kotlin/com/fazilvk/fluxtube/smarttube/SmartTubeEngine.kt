@@ -222,7 +222,17 @@ class SmartTubeEngine(private val appContext: Context) {
         for (group in page.groups) {
             for (item in group.items) addItem(item)
         }
-        val nextToken = page.nextKey?.takeIf { it.isNotBlank() }?.let { "$SMARTTUBE_TOKEN_PREFIX$it" }
+        // A logged-in TV-shaped Home can answer as shelves instead of one
+        // flat richGrid: then the page has no nextKey and each MediaGroup
+        // carries its own continuation (SmartTube's `continueGroup` path,
+        // see BrowsePresenter/CatalogSession in reference/). Both tokens
+        // hit the same `/browse?continuation=...` endpoint, so surfacing
+        // a group key here keeps the walk alive on either layout.
+        val nextKey = page.nextKey?.takeIf { it.isNotBlank() }
+            ?: page.groups.firstNotNullOfOrNull { group ->
+                group.nextKey?.takeIf { it.isNotBlank() }
+            }
+        val nextToken = nextKey?.let { "$SMARTTUBE_TOKEN_PREFIX$it" }
         val root = JsonObject().apply {
             add("videos", videos)
             putStr("nextPage", nextToken)
@@ -230,6 +240,8 @@ class SmartTubeEngine(private val appContext: Context) {
         Log.d(
             TAG,
             "getHomeFeed(signedIn=${context.signedIn}) -> ${videos.size()} items " +
+                "nextPage=${nextToken != null} (pageKey=${page.nextKey != null}, " +
+                "groupKeys=${page.groups.count { !it.nextKey.isNullOrBlank() }}) " +
                 "in ${System.currentTimeMillis() - started}ms",
         )
         return gson.toJson(root)

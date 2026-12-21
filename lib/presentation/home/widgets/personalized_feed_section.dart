@@ -51,20 +51,42 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
     super.dispose();
   }
 
+  void _dispatchLoadMore(BuildContext context) {
+    BlocProvider.of<TrendingBloc>(context).add(
+      TrendingEvent.loadMorePersonalizedFeed(
+        profileName: widget.settingsState.currentProfile,
+        serviceType: widget.settingsState.ytService,
+      ),
+    );
+  }
+
   void _onScroll() {
     if (_scrollController.position.pixels >=
         _scrollController.position.maxScrollExtent * 0.8) {
       // Load more when 80% scrolled (earlier trigger)
       if (!widget.trendingState.isLoadingMorePersonalizedFeed &&
           widget.trendingState.hasMorePersonalizedContent) {
-        BlocProvider.of<TrendingBloc>(context).add(
-          TrendingEvent.loadMorePersonalizedFeed(
-            profileName: widget.settingsState.currentProfile,
-            serviceType: widget.settingsState.ytService,
-          ),
-        );
+        _dispatchLoadMore(context);
       }
     }
+  }
+
+  /// A short first page (hero + ~5 cards) may fit entirely inside the
+  /// viewport: maxScrollExtent stays 0, the scroll listener never gets a
+  /// meaningful pixels value at the 80% threshold, and the feed looks
+  /// stuck. Ask for the next page once the list is known to be non-scrollable.
+  void _maybeLoadMoreIfNotScrollable() {
+    if (!widget.trendingState.hasMorePersonalizedContent ||
+        widget.trendingState.isLoadingMorePersonalizedFeed) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final position = _scrollController.position;
+      if (position.pixels >= position.maxScrollExtent * 0.8) {
+        _dispatchLoadMore(context);
+      }
+    });
   }
 
   void _openVideo(
@@ -151,43 +173,23 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
 
     // First video is rendered as the hero card, the rest as regular cards.
     final showHero = videos.isNotEmpty;
+    final shortsRow = shorts.isNotEmpty ? 1 : 0;
+    final shimmerRows =
+        widget.trendingState.isLoadingMorePersonalizedFeed ? 2 : 0;
+
+    _maybeLoadMoreIfNotScrollable();
 
     return ListView.separated(
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(vertical: 10),
-      separatorBuilder: (context, index) {
-        // Insert shorts section every 5-7 videos
-        if (shorts.isNotEmpty &&
-            index > 0 &&
-            index % 6 == 0 &&
-            index / 6 <= (shorts.length / 5).ceil()) {
-          final shortsStartIndex = ((index ~/ 6) - 1) * 5;
-          final shortsEndIndex = (shortsStartIndex + 5).clamp(0, shorts.length);
-          final shortsToShow = shorts.sublist(
-            shortsStartIndex,
-            shortsEndIndex,
-          );
-
-          if (shortsToShow.isNotEmpty) {
-            return Column(
-              children: [
-                kHeightBox10,
-                _ShortsSection(
-                  shorts: shortsToShow,
-                  locals: widget.locals,
-                ),
-                kHeightBox10,
-              ],
-            );
-          }
-        }
-        return kHeightBox10;
-      },
+      separatorBuilder: (_, __) => kHeightBox10,
       // The hero *is* videos[0], so it replaces the first row rather than
-      // adding one — otherwise the first video showed up twice.
-      itemCount: videos.length +
-          (widget.trendingState.isLoadingMorePersonalizedFeed ? 2 : 0),
+      // adding one — otherwise the first video showed up twice. Shorts
+      // used to be injected from separatorBuilder behind `index % 6 == 0`;
+      // with a 6-video page there are only 5 separators (0..4), so the
+      // shelf never appeared and ~8 of the 14 home items vanished.
+      itemCount: videos.length + shortsRow + shimmerRows,
       itemBuilder: (context, index) {
         // Hero card from the first feed video
         if (showHero && index == 0) {
@@ -217,8 +219,16 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
 
         final contentIndex = index;
 
+        // Shorts shelf gets its own row right after the video cards.
+        if (shortsRow == 1 && contentIndex == videos.length) {
+          return _ShortsSection(
+            shorts: shorts.take(10).toList(),
+            locals: widget.locals,
+          );
+        }
+
         // Shimmer loading cards at the end
-        if (contentIndex >= videos.length) {
+        if (contentIndex >= videos.length + shortsRow) {
           return const ShimmerHomeVideoInfoCard();
         }
 
@@ -227,8 +237,11 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
             video.videoId ?? video.url?.split('v=').last.split('&').first ?? '';
         final channelId = video.uploaderUrl?.split('/').last ?? '';
 
-        // Skip if videoId or channelId is empty
-        if (videoId.isEmpty || channelId.isEmpty) {
+        // Only a missing video id is fatal. TV hero/regular items can carry
+        // no channelId (the engine omits uploaderUrl for those); dropping
+        // them here silently shortened the page. `_openVideo` substitutes a
+        // placeholder segment for the watch route instead.
+        if (videoId.isEmpty) {
           return const SizedBox.shrink();
         }
 
@@ -236,17 +249,18 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
           buildWhen: (p, c) =>
               !identical(p.subscribedChannels, c.subscribedChannels),
           builder: (context, subscribeState) {
-            final isSubscribed = subscribeState.subscribedChannels
-                .any((channel) => channel.id == channelId);
+            final isSubscribed = channelId.isNotEmpty &&
+                subscribeState.subscribedChannels
+                    .any((channel) => channel.id == channelId);
 
             return GestureDetector(
               key: ValueKey('personalized_$videoId'),
               onTap: () => _openVideo(context, videoId, channelId, video),
               child: NewPipeSearchVideoInfoCardWidget(
-                channelId: channelId,
+                channelId: channelId.isEmpty ? 'unknown' : channelId,
                 cardInfo: video,
                 isSubscribed: isSubscribed,
-                subscribeRowVisible: true,
+                subscribeRowVisible: channelId.isNotEmpty,
                 onSubscribeTap: () {
                   if (isSubscribed) {
                     context.read<SubscribeBloc>().add(
@@ -290,10 +304,14 @@ class _ShortsSection extends StatelessWidget {
   Widget build(BuildContext context) {
     if (shorts.isEmpty) return const SizedBox.shrink();
 
-    // Convert NewPipeSearchItem to ShortItem
+    // Convert NewPipeSearchItem to ShortItem. Shorts URLs are
+    // /shorts/<id>, so `split('v=')` would hand the whole URL to the
+    // shorts player as an id.
     final shortItems = shorts.map((s) {
-      final videoId =
-          s.videoId ?? s.url?.split('v=').last.split('&').first ?? '';
+      final url = s.url ?? '';
+      final videoId = url.contains('/shorts/')
+          ? url.split('/shorts/').last.split('?').first.split('/').first
+          : s.videoId ?? url.split('v=').last.split('&').first;
       return ShortItem(
         id: videoId,
         title: s.name,

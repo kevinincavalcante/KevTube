@@ -28,7 +28,6 @@ class HomeRecommendationImpl implements HomeRecommendationService {
   // against shelf overlap between pages.
   String? _smartTubeHomeNextPage;
   bool _smartTubeHomeExhausted = false;
-  bool _smartTubeHomeActive = false;
   final Set<String> _smartTubeHomeSeenIds = {};
 
   @override
@@ -179,44 +178,60 @@ class HomeRecommendationImpl implements HomeRecommendationService {
   }) async {
     if (serviceType == YouTubeServices.smarttube.name) {
       try {
-        // Continuation walk (page 2+ from LoadMorePersonalizedFeed): keep
-        // fetching while pages yield only already-seen items (shelf
-        // overlap), but never loop unboundedly on a stuck token.
-        if (page > 1 && _smartTubeHomeActive) {
-          if (_smartTubeHomeExhausted || _smartTubeHomeNextPage == null) {
+        // Any load-more request continues the walk. It must NEVER fall
+        // through to the page-1 branch below: doing so restarts the feed,
+        // returns the same items (deduplicated away by the bloc) and
+        // shows a second "getHomeFeed() OK" line with nothing appended.
+        if (page > 1) {
+          final token = _smartTubeHomeNextPage;
+          if (_smartTubeHomeExhausted || token == null) {
+            debugPrint('[KevTube] SmartTube home continuation: no token (end of feed)');
             return const [];
           }
           var items = <NewPipeSearchItem>[];
           var hops = 0;
-          while (items.isEmpty && !_smartTubeHomeExhausted && hops < 3) {
+          var next = token;
+          while (items.isEmpty && hops < 3) {
             hops++;
-            final (pageItems, next) = await SmartTubeChannel.getHomeFeed(
-                continuation: _smartTubeHomeNextPage);
-            _smartTubeHomeNextPage = next;
-            if (next == null) _smartTubeHomeExhausted = true;
+            final (pageItems, nextToken) =
+                await SmartTubeChannel.getHomeFeed(continuation: next);
+            debugPrint('[KevTube] SmartTube home hop $hops -> ${pageItems.length} raw items, nextPage=${nextToken != null}');
+            // A repeated (or missing) token means YouTube is no longer
+            // advancing the shelf; stop instead of looping forever.
+            if (nextToken == null || nextToken == next) {
+              _smartTubeHomeNextPage = null;
+              _smartTubeHomeExhausted = true;
+            } else {
+              _smartTubeHomeNextPage = nextToken;
+            }
             items = _mapSmartTubeHomeItems(pageItems);
+            if (_smartTubeHomeExhausted) break;
+            next = _smartTubeHomeNextPage!;
           }
-          log('[Recommendation] SmartTube home continuation -> ${items.length} new items');
+          // debugPrint (not dart:developer log): main.dart mirrors only
+          // debugPrint into the in-app Debug Console.
+          debugPrint('[Recommendation] SmartTube home continuation -> ${items.length} new items (hops=$hops)');
           return items;
         }
         final (stItems, next) = await SmartTubeChannel.getHomeFeed();
         if (stItems.isNotEmpty) {
-          debugPrint('[KevTube] SmartTube getHomeFeed() OK (${stItems.length} items)');
-          _smartTubeHomeActive = true;
+          debugPrint('[KevTube] SmartTube getHomeFeed() OK (${stItems.length} items, nextPage=${next != null})');
           _smartTubeHomeNextPage = next;
           _smartTubeHomeExhausted = next == null;
           _smartTubeHomeSeenIds.clear();
           return _mapSmartTubeHomeItems(stItems);
         }
-        _smartTubeHomeActive = false;
+        _smartTubeHomeNextPage = null;
+        _smartTubeHomeExhausted = true;
         debugPrint('[KevTube] SmartTube getHomeFeed() returned 0 items; falling back to GrayJay');
       } catch (e) {
         debugPrint('[KevTube] SmartTube getHomeFeed() failed; falling back to GrayJay: $e');
-        if (page > 1 && _smartTubeHomeActive) {
+        // A failed continuation must end this walk, never restart page 1.
+        if (page > 1) {
           _smartTubeHomeExhausted = true;
+          _smartTubeHomeNextPage = null;
           return const [];
         }
-        _smartTubeHomeActive = false;
       }
     }
 

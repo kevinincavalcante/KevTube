@@ -308,12 +308,11 @@ class TrendingBloc extends Bloc<TrendingEvent, TrendingState> {
 
       emit(state.copyWith(isLoadingMorePersonalizedFeed: true));
 
-      // Build set of existing video IDs for deduplication
-      final existingVideoIds = state.personalizedFeedResult
-          .map((item) =>
-              item.videoId ?? item.url?.split('v=').last.split('&').first ?? '')
-          .where((id) => id.isNotEmpty)
-          .toSet();
+      // Build set of existing video IDs for deduplication. Shorts use
+      // /shorts/<id> URLs, which the old `split('v=')` turned into the
+      // whole URL instead of an id.
+      final existingVideoIds =
+          state.personalizedFeedResult.map(_videoIdOf).where((id) => id.isNotEmpty).toSet();
 
       // Load more queries (fetch total queries including previous + 3 new ones)
       // Then filter out duplicates
@@ -341,9 +340,7 @@ class TrendingBloc extends Bloc<TrendingEvent, TrendingState> {
         (items) {
           // Filter out duplicates
           final uniqueItems = items.where((item) {
-            final videoId = item.videoId ??
-                item.url?.split('v=').last.split('&').first ??
-                '';
+            final videoId = _videoIdOf(item);
             return !existingVideoIds.contains(videoId);
           }).toList();
 
@@ -365,6 +362,16 @@ class TrendingBloc extends Bloc<TrendingEvent, TrendingState> {
         },
       );
     });
+  }
+
+  /// Stable id for dedupe across heterogeneous feed items (NewPipeSearchItem,
+  /// TrendingResp). Shorts arrive as /shorts/<id>, everything else as ?v=<id>.
+  String _videoIdOf(dynamic item) {
+    final url = item.url as String? ?? '';
+    if (url.contains('/shorts/')) {
+      return url.split('/shorts/').last.split('?').first.split('/').first;
+    }
+    return (item.videoId as String?) ?? url.split('v=').last.split('&').first;
   }
 
   Future<void> _fetchPersonalizedFeed(dynamic event, Emitter<TrendingState> emit) async {
