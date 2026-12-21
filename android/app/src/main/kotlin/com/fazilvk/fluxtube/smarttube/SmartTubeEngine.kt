@@ -104,16 +104,22 @@ class SmartTubeEngine(private val appContext: Context) {
                 Log.d(
                     TAG,
                     "attempt client=${attempt.client} ${attempt.elapsedMs}ms " +
-                        "status=${attempt.status} err=${attempt.error?.code}",
+                        "status=${attempt.status} err=${attempt.error?.code} " +
+                        "cause=${attempt.error?.cause}",
                 )
                 // Per-call attempt trail for the response JSON (diagnostics):
                 // shows why queue leaders were rejected (login_required =
                 // bot-check, challenge_failed = decipher, transport, ...),
-                // including the HTTP status when the core recorded one.
+                // including the HTTP status when the core recorded one and
+                // the exception class (the core sanitizes messages, so this
+                // carries no credentials) - it pinpointed the scheme-less
+                // PLAYER_JS_URL regression and keeps the next transport
+                // failure a one-line diagnosis.
                 attemptTrail.get()?.add(
                     "${attempt.client}:" +
                         (attempt.error?.code ?: attempt.status ?: "ok") +
-                        (attempt.error?.status?.let { "#$it" } ?: ""),
+                        (attempt.error?.status?.let { "#$it" } ?: "") +
+                        (attempt.error?.cause?.let { "[$it]" } ?: ""),
                 )
             },
         )
@@ -423,24 +429,34 @@ class SmartTubeEngine(private val appContext: Context) {
      * network never excludes a healthy client.
      */
     private fun probeMedia(url: String, userAgent: String): Boolean {
-        return try {
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", userAgent)
-                // Same first-chunk posture as the player's chunked data
-                // source (2MB Range), not a tiny 1KB range: a 1KB probe
-                // passed in the field while the player's first real chunk
-                // was rejected.
-                .header("Range", "bytes=0-2097151")
-                .get()
-                .build()
-            probeClient.newCall(request).execute().use { resp ->
-                resp.code in 200..299
+        // One retry: a single transport hiccup (transient reset, TLS churn)
+        // used to pass the probe as "inconclusive" right before the player
+        // collected a definitive 403 from the same CDN.
+        var lastCause: String? = null
+        repeat(2) {
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", userAgent)
+                    // Same first-chunk posture as the player's chunked data
+                    // source (2MB Range), not a tiny 1KB range: a 1KB probe
+                    // passed in the field while the player's first real chunk
+                    // was rejected.
+                    .header("Range", "bytes=0-2097151")
+                    .get()
+                    .build()
+                probeClient.newCall(request).execute().use { resp ->
+                    return resp.code in 200..299
+                }
+            } catch (e: Exception) {
+                lastCause = e.javaClass.simpleName
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "media probe inconclusive: ${e.javaClass.simpleName}")
-            true
         }
+        // Still inconclusive after a retry: excluding on a flaky network
+        // would drop healthy clients, so pass and let the player's own HTTP
+        // 403 recovery handle a genuinely rejected answer.
+        Log.w(TAG, "media probe inconclusive after retry: $lastCause")
+        return true
     }
 
     /**
@@ -1071,7 +1087,12 @@ class SmartTubeEngine(private val appContext: Context) {
     private fun loadPersistedIdentity(): Identity? {
         val prefs = prefs()
         val visitor = prefs.getString("visitor_data", null)?.takeIf { it.isNotBlank() }
-        val playerUrl = prefs.getString("player_url", null)?.takeIf { it.isNotBlank() }
+        // Older installs persisted PLAYER_JS_URL verbatim; when YouTube began
+        // serving it as a path-relative reference that left a scheme-less
+        // URL here, which OkHttp rejects on every script fetch. An
+        // unnormalizable legacy value is discarded so the next bootstrap
+        // persists a usable absolute URL.
+        val playerUrl = normalizePlayerUrl(prefs.getString("player_url", null))
         if (visitor == null || playerUrl == null) return null
         return Identity(
             visitorData = visitor,
@@ -1095,11 +1116,25 @@ class SmartTubeEngine(private val appContext: Context) {
             ?: Regex(""""visitorData":"([^"]+)"""").find(page.body)?.groupValues?.get(1)
             ?.takeIf { it.isNotBlank() }
             ?: throw IOException("SMARTTUBE_BOOTSTRAP_NO_VISITOR")
-        val playerUrl = config.get("PLAYER_JS_URL")?.takeIf { it.isJsonPrimitive }?.asString
-            ?.takeIf { it.isNotBlank() }
-            ?: Regex(""""(https://www\.youtube\.com/s/player/[^"]+?\.js)"""").find(page.body)?.groupValues?.get(1)
-            ?: Regex("""(/s/player/[^"/]+/[^"/]+?\.js)""").find(page.body)?.groupValues?.get(1)
-                ?.let { "https://www.youtube.com$it" }
+        // YouTube serves PLAYER_JS_URL as a path-relative reference
+        // ("/s/player/...") now; every shape is normalized to an absolute
+        // https URL before persisting. A scheme-less value used to reach
+        // OkHttp's Request.Builder.url() directly, which threw
+        // IllegalArgumentException before any network I/O - killing every
+        // script-bearing client (WEB_SAFARI, TV_TIZEN, WEB, WEB_EMBED, TV)
+        // instantly with transport_failed while the script-less
+        // VISIONOS/ANDROID_VR pool kept answering.
+        val playerUrl = normalizePlayerUrl(
+            config.get("PLAYER_JS_URL")?.takeIf { it.isJsonPrimitive }?.asString
+                ?.takeIf { it.isNotBlank() },
+        )
+            ?: normalizePlayerUrl(
+                Regex("""(https://www\.youtube\.com/s/player/[^"]+?\.js)""")
+                    .find(page.body)?.groupValues?.get(1),
+            )
+            ?: normalizePlayerUrl(
+                Regex("""(/s/player/[^"/]+/[^"/]+?\.js)""").find(page.body)?.groupValues?.get(1),
+            )
             ?: throw IOException("SMARTTUBE_BOOTSTRAP_NO_PLAYER")
         val videoBound = computeVideoBoundGvs(config) ||
             Regex(
@@ -1172,6 +1207,29 @@ class SmartTubeEngine(private val appContext: Context) {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
     }
+}
+
+/**
+ * Normalizes every PLAYER_JS_URL shape YouTube has served - absolute
+ * ("https://www.youtube.com/s/player/..."), protocol-relative
+ * ("//www.youtube.com/s/player/...") and path-relative
+ * ("/s/player/...") - to an absolute https URL on a youtube.com host.
+ * A scheme-less value used to reach OkHttp's Request.Builder.url()
+ * directly and threw IllegalArgumentException before any network I/O,
+ * surfacing as instant transport_failed failures on every script-bearing
+ * playback client. Returns null when [raw] is absent or not a youtube.com
+ * player URL.
+ */
+internal fun normalizePlayerUrl(raw: String?): String? {
+    val candidate = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val absolute = when {
+        candidate.startsWith("https://") -> candidate
+        candidate.startsWith("//") -> "https:$candidate"
+        candidate.startsWith("/") -> "https://www.youtube.com$candidate"
+        else -> return null
+    }
+    val host = absolute.removePrefix("https://").substringBefore('/')
+    return if (host == "www.youtube.com" || host == "youtube.com") absolute else null
 }
 
 private fun JsonObject.putStr(name: String, value: String?) {

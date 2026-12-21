@@ -4,6 +4,15 @@
 
 ###### Player
 
+- Fixed a regression that broke playback for days at a time: YouTube started serving the player-script URL (`PLAYER_JS_URL`) as a relative path (`/s/player/...`), which the SmartTube engine persisted verbatim. OkHttp rejected that scheme-less URL before any network request, so every script-dependent client (signed-in WEB_SAFARI, TV, TV_TIZEN, WEB, WEB_EMBED) failed instantly as `transport_failed` and only the anonymous VISIONOS/ANDROID_VR pool was left — exactly the pool YouTube bot-checks ("confirm you're not a bot") or serves media that the CDN then rejects with HTTP 403. The URL is now normalized to an absolute https form, and a legacy relative value already saved on the device is migrated on the first load.
+- The media probe that guards against CDN-rejected answers (HTTP 403 on every format of a client) now retries once before declaring a network hiccup "inconclusive"; a single transient reset no longer lets a doomed answer through to the player.
+- Diagnostics: every failed client attempt now reports the exception class next to the error code (e.g. `WEB_SAFARI:transport_failed[IllegalArgumentException]`), in both the in-app log and the response payload, so the next transport-level failure is a one-line diagnosis instead of a week-long hunt.
+- Login cookies captured from the FUTO/GrayJay sign-in are now validated against the HTTP header rules OkHttp enforces (token characters for names, printable ASCII for values) at every point they enter a request — a single malformed cookie used to poison the whole Cookie header, which surfaces as instant transport failures on every signed-in request. Malformed entries are dropped (and counted in the log; values are never logged).
+
+###### Fallbacks
+
+- GrayJay JS failures no longer lose their error message: when a thrown error has a stack trace, the message is now reported with it (QuickJS stacks don't embed it), so plugin failures during playback fallback show what actually broke instead of a bare stack.
+
 - Rotating the phone to landscape now opens fullscreen automatically, YouTube-style, and rotating back to portrait closes it again. Manual fullscreen (button) keeps the previous locked-landscape behaviour.
 - The automatic fullscreen is skipped while Picture-in-Picture is active, while no streams are resolved yet, and when the player is showing an error.
 - Closing the Picture-in-Picture window (X / swipe-away) now ends the video instead of leaving it playing invisible in the background.

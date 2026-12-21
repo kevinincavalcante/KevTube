@@ -2,6 +2,7 @@ package com.fazilvk.fluxtube.grayjay
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import okhttp3.Headers
@@ -54,13 +55,24 @@ class GrayJayAuthStore(context: Context) {
         for ((domain, kvs) in authCookies) {
             if (domainMatches("youtube.com", domain)) merged.putAll(kvs)
         }
+        var dropped = 0
         val flat = merged.entries
             .filter { (name, value) ->
                 name.isNotBlank() && value.isNotBlank() &&
                     !name.contains(';') && !value.contains(';') &&
-                    !name.contains('\n') && !value.contains('\n')
+                    !name.contains('\n') && !value.contains('\n') &&
+                    isHeaderLegalCookiePair(name, value).also { if (!it) dropped++ }
             }
             .joinToString("; ") { "${it.key}=${it.value}" }
+        if (dropped > 0 && dropped != lastLoggedIllegalCookieDrops) {
+            // OkHttp refuses header-illegal names/values with an
+            // IllegalArgumentException, which the SmartTube engine maps to
+            // transport_failed on every signed-in client; one dropped pair
+            // poisons the whole Cookie header. Log the count only - values
+            // are credentials.
+            Log.w(TAG, "dropped $dropped cookie(s) with header-illegal name/value")
+            lastLoggedIllegalCookieDrops = dropped
+        }
         return flat.takeIf { it.isNotBlank() }
     }
 
@@ -75,7 +87,9 @@ class GrayJayAuthStore(context: Context) {
         authCookies.clear()
         for ((domain, kvs) in cookiesByDomain) {
             if (kvs.isNotEmpty()) {
-                authCookies[normalizeDomain(domain)] = ConcurrentHashMap(kvs)
+                authCookies[normalizeDomain(domain)] = ConcurrentHashMap(
+                    kvs.filterKeys { name -> isHeaderLegalCookiePair(name, kvs[name].orEmpty()) },
+                )
             }
         }
         loggedIn = authCookies.isNotEmpty() || !authHeader.isNullOrBlank()
@@ -113,21 +127,22 @@ class GrayJayAuthStore(context: Context) {
         val existingCookieValue = headersBuilder["Cookie"]
 
         val merged = LinkedHashMap<String, String>()
+        fun absorb(kvs: Map<String, String>) {
+            for ((name, value) in kvs) {
+                if (isHeaderLegalCookiePair(name, value)) merged[name] = value
+            }
+        }
         // 1. Ephemeral session cookies
         val jar = ephemeralJars[clientId]
         if (jar != null) {
             for ((dom, kvs) in jar) {
-                if (domainMatches(domain, dom)) {
-                    merged.putAll(kvs)
-                }
+                if (domainMatches(domain, dom)) absorb(kvs)
             }
         }
         // 2. Authenticated account cookies when requested
         if (useAuth && isLoggedIn()) {
             for ((dom, kvs) in authCookies) {
-                if (domainMatches(domain, dom)) {
-                    merged.putAll(kvs)
-                }
+                if (domainMatches(domain, dom)) absorb(kvs)
             }
         }
         if (merged.isNotEmpty()) {
@@ -180,7 +195,7 @@ class GrayJayAuthStore(context: Context) {
             val value = pair.substring(eq + 1).trim()
             if (value.isEmpty() || line.contains("max-age=0", ignoreCase = true)) {
                 targetJar.remove(name)
-            } else {
+            } else if (isHeaderLegalCookiePair(name, value)) {
                 targetJar[name] = value
             }
             if (useAuth && isLoggedIn()) authModified = true
@@ -223,9 +238,32 @@ class GrayJayAuthStore(context: Context) {
     }
 
     companion object {
+        private const val TAG = "GrayJayAuthStore"
+
+        /** Dedup for the illegal-cookie drop warning across store instances. */
+        @Volatile
+        private var lastLoggedIllegalCookieDrops: Int = -1
+
         private const val PREFS_NAME = "kevtube_grayjay_auth"
         private const val KEY_LOGGED_IN = "is_logged_in"
         private const val KEY_AUTH_HEADER = "auth_header"
         private const val KEY_COOKIES_JSON = "cookies_json"
     }
 }
+
+/**
+ * OkHttp (4.12) rejects an HTTP header outright - IllegalArgumentException
+ * before any network I/O - when the name is not an RFC 7230 token or the
+ * value contains a char below 0x20 or above 0x7E. Cookie capture is loose
+ * (WebView cookie strings, Set-Cookie lines), so every cookie that goes
+ * into a request header is validated against the same rule OkHttp applies.
+ */
+internal fun isHeaderLegalCookiePair(name: String, value: String): Boolean {
+    if (!HEADER_LEGAL_COOKIE_NAME.matches(name)) return false
+    for (char in value) {
+        if (char.code <= 0x1F || char.code >= 0x7F) return false
+    }
+    return true
+}
+
+private val HEADER_LEGAL_COOKIE_NAME = Regex("[!#${'$'}%&'*+\\-.^_`|~0-9A-Za-z]+")

@@ -521,11 +521,11 @@ class GrayJayEngine(private val appContext: Context) {
                                     __hostResolveAsync($reqId, typeof val === 'string' ? val : JSON.stringify(val));
                                   },
                                   function(err) {
-                                    __hostRejectAsync($reqId, (err && (err.stack || err.message)) || String(err));
+                                    __hostRejectAsync($reqId, (err && ((err.message ? err.message + "\n" : "") + (err.stack || ""))) || String(err));
                                   }
                                 );
                               } catch (err) {
-                                __hostRejectAsync($reqId, (err && (err.stack || err.message)) || String(err));
+                                __hostRejectAsync($reqId, (err && ((err.message ? err.message + "\n" : "") + (err.stack || ""))) || String(err));
                               }
                             })();
                         """.trimIndent()
