@@ -34,31 +34,42 @@ class NewPipeTrendingVideoInfoCardWidget extends StatelessWidget {
       padding: const EdgeInsets.only(top: 5, left: 20, right: 20, bottom: 10),
       child: Column(
         children: [
-          Container(
+          // Same fix as the search card: DecorationImage.onError could not
+          // replace a failed thumbnail, leaving a 230dp empty rectangle in
+          // the trending list. Only reserve the box when there is a URL,
+          // and let ThumbnailImage show its placeholder/icon on errors.
+          if (cardInfo?.thumbnailUrl != null &&
+              cardInfo!.thumbnailUrl!.isNotEmpty)
+            Container(
               margin: const EdgeInsets.only(bottom: 10),
               width: double.infinity,
               height: 230,
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHigh,
+              child: ClipRRect(
                 borderRadius: BorderRadius.circular(20),
-                image: cardInfo?.thumbnailUrl != null
-                    ? DecorationImage(
-                        image: cachedThumbnailProvider(cardInfo!.thumbnailUrl!),
-                        fit: BoxFit.cover,
-                        onError: (exception, stackTrace) {
-                          const SizedBox();
-                        })
-                    : null,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ThumbnailImage(
+                      url: cardInfo!.thumbnailUrl!,
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                      height: 230,
+                    ),
+                    Align(
+                      alignment: const Alignment(0.85, 0.85),
+                      child: Container(
+                        color: duration == "Live" ? scheme.error : Colors.black87,
+                        padding: const EdgeInsets.only(right: 5, left: 5),
+                        child: Text(
+                          duration,
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              child: Align(
-                  alignment: const Alignment(0.85, 0.85),
-                  child: Container(
-                      color: duration == "Live" ? scheme.error : Colors.black87,
-                      padding: const EdgeInsets.only(right: 5, left: 5),
-                      child: Text(
-                        duration,
-                        style: const TextStyle(color: Colors.white),
-                      )))),
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 12, left: 12),
             child: Column(

@@ -93,56 +93,62 @@ class NewPipeSearchVideoInfoCardWidget extends StatelessWidget {
     final locals = S.of(context);
     final bool isLive = cardInfo?.isLive ?? false;
     final String duration = formatDuration(isLive ? -1 : cardInfo?.duration);
+    final thumbnailUrl = cardInfo?.thumbnailUrl;
     return Padding(
       padding: const EdgeInsets.only(top: 5, left: 20, right: 20, bottom: 10),
       child: Column(
         children: [
-          Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            width: double.infinity,
-            height: 230,
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(20),
-              image: cardInfo?.thumbnailUrl != null
-                  ? DecorationImage(
-                      image: cachedThumbnailProvider(cardInfo!.thumbnailUrl!),
+          // A missing/broken thumbnail used to leave a 230dp dark rectangle
+          // in the middle of search results ("empty space out of nowhere"):
+          // DecorationImage.onError cannot swap in a widget (the old
+          // `const SizedBox()` there was simply discarded), so an
+          // intermittent 403/failed load on i.ytimg.com kept the empty box
+          // on screen. The box now exists only when there is a URL, and
+          // ThumbnailImage draws a real placeholder/icon on load errors.
+          if (thumbnailUrl != null && thumbnailUrl.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              width: double.infinity,
+              height: 230,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ThumbnailImage(
+                      url: thumbnailUrl,
                       fit: BoxFit.cover,
-                      onError: (exception, stackTrace) {
-                        const SizedBox();
-                      },
-                    )
-                  : null,
-            ),
-            child: Stack(
-              children: [
-                // Duration badge (bottom right)
-                Positioned(
-                  bottom: 8,
-                  right: 8,
-                  child: Container(
-                    color: duration == "Live"
-                        ? Theme.of(context).colorScheme.error
-                        : Colors.black87,
-                    padding: const EdgeInsets.only(right: 5, left: 5),
-                    child: Text(
-                      duration,
-                      style: const TextStyle(color: Colors.white),
+                      width: double.infinity,
+                      height: 230,
                     ),
-                  ),
+                    // Duration badge (bottom right)
+                    Positioned(
+                      bottom: 8,
+                      right: 8,
+                      child: Container(
+                        color: duration == "Live"
+                            ? Theme.of(context).colorScheme.error
+                            : Colors.black87,
+                        padding: const EdgeInsets.only(right: 5, left: 5),
+                        child: Text(
+                          duration,
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ),
+                    ),
+                    // Content availability badge (top left)
+                    if (cardInfo?.contentAvailability != null)
+                      Positioned(
+                        top: 8,
+                        left: 8,
+                        child: ContentAvailabilityBadge(
+                          availability: cardInfo!.contentAvailability!,
+                        ),
+                      ),
+                  ],
                 ),
-                // Content availability badge (top left)
-                if (cardInfo?.contentAvailability != null)
-                  Positioned(
-                    top: 8,
-                    left: 8,
-                    child: ContentAvailabilityBadge(
-                      availability: cardInfo!.contentAvailability!,
-                    ),
-                  ),
-              ],
+              ),
             ),
-          ),
           Padding(
             padding: const EdgeInsets.only(right: 12, left: 12),
             child: Column(

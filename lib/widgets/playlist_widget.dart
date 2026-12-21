@@ -41,19 +41,19 @@ class PlaylistWidget extends StatelessWidget {
             // Thumbnail with video count overlay
             Stack(
               children: [
-                Container(
-                  width: double.infinity,
-                  height: 200,
-                  decoration: BoxDecoration(
-                    color: kGreyColor,
-                    borderRadius: BorderRadius.circular(20),
-                    image: thumbnail != null
-                        ? DecorationImage(
-                            image: cachedThumbnailProvider(thumbnail!),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 200,
+                    child: thumbnail != null && thumbnail!.isNotEmpty
+                        ? ThumbnailImage(
+                            url: thumbnail!,
                             fit: BoxFit.cover,
-                            onError: (exception, stackTrace) {},
+                            width: double.infinity,
+                            height: 200,
                           )
-                        : null,
+                        : Container(color: kGreyColor),
                   ),
                 ),
                 // Video count badge on right side

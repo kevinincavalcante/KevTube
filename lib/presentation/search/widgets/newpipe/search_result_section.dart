@@ -75,18 +75,37 @@ class _NewPipeSearchResultSectionState
       builder: (context, subscribeState) {
         final items = widget.state.newPipeSearchResult?.items ?? [];
 
+        // Keep only results this screen can actually draw. Items with an
+        // unknown type or no usable id used to become SizedBox.shrink(),
+        // which still consumes a 12px separator -> orphan gaps in the list.
+        final renderable = items.where((item) {
+          final url = item.url ?? '';
+          if (item.type == 'CHANNEL' || item.type == 'PLAYLIST') {
+            return url.isNotEmpty;
+          }
+          if (item.type == 'STREAM') {
+            final id = url.contains('/shorts/')
+                ? url.split('/shorts/').last.split('?').first.split('/').first
+                : item.videoId ?? url.split('v=').last.split('&').first;
+            return id.length == 11;
+          }
+          return false;
+        }).toList();
+
         // Separate shorts from regular items
-        final shorts = items
+        final shorts = renderable
             .where((item) => item.type == "STREAM" && item.isShort == true)
             .toList();
-        final regularItems = items
+        final regularItems = renderable
             .where((item) => !(item.type == "STREAM" && item.isShort == true))
             .toList();
 
         // Convert shorts to ShortItem list
         final shortItems = shorts.map((s) {
-          final videoId =
-              s.videoId ?? s.url?.split('v=').last.split('&').first ?? '';
+          final url = s.url ?? '';
+          final videoId = url.contains('/shorts/')
+              ? url.split('/shorts/').last.split('?').first.split('/').first
+              : s.videoId ?? url.split('v=').last.split('&').first;
           return ShortItem(
             id: videoId,
             title: s.name,
@@ -158,13 +177,20 @@ class _NewPipeSearchResultSectionState
                       final channelId =
                           result.uploaderUrl?.split("/").last ?? '';
 
-                      // Skip if videoId or channelId is empty
-                      if (videoId.isEmpty || channelId.isEmpty) {
+                      // TV-shaped results can carry no channelId (the
+                      // engine omits uploaderUrl for those). The watch
+                      // route still needs a non-empty segment: use the
+                      // same placeholder as the home feed instead of
+                      // dropping the card and leaving an orphan gap.
+                      if (videoId.isEmpty) {
                         return const SizedBox.shrink();
                       }
+                      final routeChannelId =
+                          channelId.isEmpty ? 'unknown' : channelId;
 
-                      final isSubscribed = subscribeState.subscribedChannels
-                          .any((channel) => channel.id == channelId);
+                      final isSubscribed = channelId.isNotEmpty &&
+                          subscribeState.subscribedChannels
+                              .any((channel) => channel.id == channelId);
                       return GestureDetector(
                         key: ValueKey('video_$videoId'),
                         onTap: () {
@@ -176,30 +202,31 @@ class _NewPipeSearchResultSectionState
                                 thumbnailUrl: result.thumbnailUrl,
                                 channelName: result.uploaderName,
                                 channelThumbnailUrl: result.uploaderAvatarUrl,
-                                channelId: channelId,
+                                channelId: routeChannelId,
                                 uploaderVerified: result.uploaderVerified,
                               ),
                             ),
                           );
                           context.goNamed('watch', pathParameters: {
                             'videoId': videoId,
-                            'channelId': channelId,
+                            'channelId': routeChannelId,
                           });
                         },
                         child: NewPipeSearchVideoInfoCardWidget(
-                          channelId: channelId,
+                          channelId: routeChannelId,
                           cardInfo: result,
                           isSubscribed: isSubscribed,
+                          subscribeRowVisible: channelId.isNotEmpty,
                           onSubscribeTap: () {
                             if (isSubscribed) {
                               BlocProvider.of<SubscribeBloc>(context).add(
                                   SubscribeEvent.deleteSubscribeInfo(
-                                      id: channelId));
+                                      id: routeChannelId));
                             } else {
                               BlocProvider.of<SubscribeBloc>(context).add(
                                 SubscribeEvent.addSubscribe(
                                   channelInfo: Subscribe(
-                                    id: channelId,
+                                    id: routeChannelId,
                                     channelName: result.uploaderName ??
                                         widget.locals.noUploaderName,
                                     isVerified:
