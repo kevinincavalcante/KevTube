@@ -211,6 +211,139 @@ class SmartTubeChannel {
   static Future<void> logoutTv() async {
     await _channel.invokeMethod<bool>('logoutTv');
   }
+
+  /// Personalized YouTube TV Home feed (`browseId: "default"`) authenticated
+  /// via SmartTube TV OAuth2. Continuation tokens carry the `tv:` prefix.
+  static Future<(List<NewPipeTrendingResp>, String?)> getTvHomeFeed({
+    String? continuation,
+  }) async {
+    final raw = await _channel.invokeMethod<String>(
+      'getTvHomeFeed',
+      {if (continuation != null) 'continuation': continuation},
+    );
+    if (raw == null) return (<NewPipeTrendingResp>[], null);
+    final json = jsonDecode(raw) as Map<String, dynamic>;
+    final videos = json['videos'] as List<dynamic>?;
+    if (videos == null) return (<NewPipeTrendingResp>[], null);
+    return (
+      videos
+          .map((v) => NewPipeTrendingResp.fromJson(v as Map<String, dynamic>))
+          .toList(),
+      json['nextPage'] as String?,
+    );
+  }
+
+  static Future<List<String>> getUserSubscriptions() async {
+    final raw = await _channel.invokeMethod<String>('getUserSubscriptions');
+    if (raw == null) return [];
+    final list = jsonDecode(raw) as List<dynamic>;
+    return list.map((e) => e.toString()).toList();
+  }
+
+  static Future<List<String>> getUserPlaylists() async {
+    final raw = await _channel.invokeMethod<String>('getUserPlaylists');
+    if (raw == null) return [];
+    final list = jsonDecode(raw) as List<dynamic>;
+    return list.map((e) => e.toString()).toList();
+  }
+
+  /// Fast playlist list directly from `FEplaylist_aggregation` (+ `WL`/`LL`).
+  static Future<List<Map<String, dynamic>>> getUserPlaylistSummaries() async {
+    final raw = await _channel.invokeMethod<String>('getUserPlaylistSummaries');
+    if (raw == null) return [];
+    final list = jsonDecode(raw) as List<dynamic>;
+    return list.whereType<Map<String, dynamic>>().toList();
+  }
+
+  static Future<NewPipeChannelResp> getUserHistory() async {
+    final raw = await _channel.invokeMethod<String>('getUserHistory');
+    if (raw == null) return NewPipeChannelResp(videos: []);
+    return _decodeJson(raw, NewPipeChannelResp.fromJson);
+  }
+
+  static Future<String?> getAuthenticatedPlaylist(String playlistId) async {
+    return _channel.invokeMethod<String>(
+      'getAuthenticatedPlaylist',
+      {'id': playlistId},
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>> getPlaylistsForVideo(
+    String videoId,
+  ) async {
+    final raw = await _channel.invokeMethod<String>(
+      'getPlaylistsForVideo',
+      {'videoId': videoId},
+    );
+    if (raw == null) return [];
+    final list = jsonDecode(raw) as List<dynamic>;
+    return list.whereType<Map<String, dynamic>>().toList();
+  }
+
+  static Future<bool> editPlaylistVideo({
+    required String playlistId,
+    required String videoId,
+    required bool add,
+  }) async {
+    final ok = await _channel.invokeMethod<bool>(
+      'editPlaylistVideo',
+      {
+        'playlistId': playlistId,
+        'videoId': videoId,
+        'add': add,
+      },
+    );
+    return ok == true;
+  }
+
+  static Future<String?> createPlaylist({
+    required String title,
+    String? videoId,
+  }) async {
+    return _channel.invokeMethod<String>(
+      'createPlaylist',
+      {
+        'title': title,
+        if (videoId != null) 'videoId': videoId,
+      },
+    );
+  }
+
+  static Future<bool> deletePlaylist(String playlistId) async {
+    final ok = await _channel.invokeMethod<bool>(
+      'deletePlaylist',
+      {'playlistId': playlistId},
+    );
+    return ok == true;
+  }
+
+  static Future<bool> setSubscribed({
+    required String channelId,
+    required bool subscribe,
+  }) async {
+    final ok = await _channel.invokeMethod<bool>(
+      'setSubscribed',
+      {
+        'channelId': channelId,
+        'subscribe': subscribe,
+      },
+    );
+    return ok == true;
+  }
+
+  static Future<bool> setLike({
+    required String videoId,
+    required bool like,
+  }) async {
+    final ok = await _channel.invokeMethod<bool>(
+      'setLike',
+      {
+        'videoId': videoId,
+        'like': like,
+      },
+    );
+    return ok == true;
+  }
 }
 
 class TvDeviceCode {

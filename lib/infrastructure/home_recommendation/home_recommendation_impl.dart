@@ -41,15 +41,21 @@ class HomeRecommendationImpl implements HomeRecommendationService {
     try {
       final stopwatch = Stopwatch()..start();
 
-      // When an on-device engine is active and the user opted into YouTube
-      // login, prefer their real personalized YouTube Home feed first. The
-      // GrayJay engine (and its login) is present regardless of the selected
-      // playback source - e.g. SmartTube only replaces stream resolution -
-      // so this must not be gated on the GrayJay *service* alone.
-      if (isOnDeviceYouTubeService(serviceType) &&
-          await GrayJayChannel.getAuthStatus()) {
-        final mapped = await _fetchOnDeviceHomeFeed(serviceType, page: page);
-        if (mapped != null) return Right(mapped);
+      // When an on-device engine is active and the user signed in via
+      // SmartTube TV OAuth2 (primary) or FUTO/GrayJay cookies (fallback),
+      // prefer their real personalized YouTube Home feed first.
+      if (isOnDeviceYouTubeService(serviceType)) {
+        final tvLoggedIn = await SmartTubeChannel.getTvAuthStatus();
+        final futoLoggedIn = await GrayJayChannel.getAuthStatus();
+        if (tvLoggedIn || futoLoggedIn) {
+          final mapped = await _fetchOnDeviceHomeFeed(
+            serviceType,
+            page: page,
+            tvLoggedIn: tvLoggedIn,
+            futoLoggedIn: futoLoggedIn,
+          );
+          if (mapped != null) return Right(mapped);
+        }
       }
 
       // SmartTube V2 runs searches natively over OkHttp (parallel-safe);
@@ -169,13 +175,72 @@ class HomeRecommendationImpl implements HomeRecommendationService {
     return mapped;
   }
 
-  /// Tries SmartTube native Home browse first (no QuickJS mutex), falling
-  /// back to GrayJay when SmartTube fails or returns empty. Page 1 starts
-  /// (or restarts) the SmartTube continuation walk; page 2+ continues it.
+  /// Tries SmartTube TV OAuth2 Home (`browseId: "default"`) first when logged
+  /// in, then SmartTube V2 cookie Home, then GrayJay as fallback. Page 1
+  /// starts (or restarts) the continuation walk; page 2+ continues it.
   Future<List<NewPipeSearchItem>?> _fetchOnDeviceHomeFeed(
     String serviceType, {
     int page = 1,
+    bool tvLoggedIn = false,
+    bool futoLoggedIn = false,
   }) async {
+    if (tvLoggedIn) {
+      try {
+        if (page > 1) {
+          final token = _smartTubeHomeNextPage;
+          if (_smartTubeHomeExhausted ||
+              token == null ||
+              !token.startsWith('tv:')) {
+            if (token != null && token.startsWith('st:')) {
+              // Fall through to V2 continuation walk below.
+            } else {
+              debugPrint('[KevTube] TV OAuth2 home continuation: no token');
+              return const [];
+            }
+          } else {
+            var items = <NewPipeSearchItem>[];
+            var hops = 0;
+            var next = token;
+            while (items.isEmpty && hops < 3) {
+              hops++;
+              final (pageItems, nextToken) =
+                  await SmartTubeChannel.getTvHomeFeed(continuation: next);
+              debugPrint('[KevTube] TV OAuth2 home hop $hops -> ${pageItems.length} raw items, nextPage=${nextToken != null}');
+              if (nextToken == null || nextToken == next) {
+                _smartTubeHomeNextPage = null;
+                _smartTubeHomeExhausted = true;
+              } else {
+                _smartTubeHomeNextPage = nextToken;
+              }
+              items = _mapSmartTubeHomeItems(pageItems);
+              if (_smartTubeHomeExhausted) break;
+              next = _smartTubeHomeNextPage!;
+            }
+            return items;
+          }
+        } else {
+          final (tvItems, next) = await SmartTubeChannel.getTvHomeFeed();
+          if (tvItems.isNotEmpty) {
+            debugPrint('[KevTube] TV OAuth2 getTvHomeFeed() OK (${tvItems.length} items, nextPage=${next != null})');
+            _smartTubeHomeNextPage = next;
+            _smartTubeHomeExhausted = next == null;
+            _smartTubeHomeSeenIds.clear();
+            return _mapSmartTubeHomeItems(tvItems);
+          }
+          debugPrint('[KevTube] TV OAuth2 getTvHomeFeed() returned 0 items; falling back');
+        }
+      } catch (e) {
+        debugPrint('[KevTube] TV OAuth2 getTvHomeFeed() failed; falling back: $e');
+        if (page > 1 && (_smartTubeHomeNextPage?.startsWith('tv:') ?? false)) {
+          _smartTubeHomeExhausted = true;
+          _smartTubeHomeNextPage = null;
+          return const [];
+        }
+      }
+    }
+
+    if (!futoLoggedIn) return null;
+
     if (serviceType == YouTubeServices.smarttube.name) {
       try {
         // Any load-more request continues the walk. It must NEVER fall
@@ -362,15 +427,20 @@ class HomeRecommendationImpl implements HomeRecommendationService {
     try {
       final stopwatch = Stopwatch()..start();
 
-      // When an on-device engine is active and the user opted into YouTube
-      // login, prefer their real personalized YouTube Home feed first. The
-      // GrayJay engine (and its login) is present regardless of the selected
-      // playback source - e.g. SmartTube only replaces stream resolution -
-      // so this must not be gated on the GrayJay *service* alone.
-      if (isOnDeviceYouTubeService(serviceType) &&
-          await GrayJayChannel.getAuthStatus()) {
-        final mapped = await _fetchOnDeviceHomeFeed(serviceType);
-        if (mapped != null) return Right(mapped);
+      // When an on-device engine is active and the user signed in via
+      // SmartTube TV OAuth2 (primary) or FUTO/GrayJay cookies (fallback),
+      // prefer their real personalized YouTube Home feed first.
+      if (isOnDeviceYouTubeService(serviceType)) {
+        final tvLoggedIn = await SmartTubeChannel.getTvAuthStatus();
+        final futoLoggedIn = await GrayJayChannel.getAuthStatus();
+        if (tvLoggedIn || futoLoggedIn) {
+          final mapped = await _fetchOnDeviceHomeFeed(
+            serviceType,
+            tvLoggedIn: tvLoggedIn,
+            futoLoggedIn: futoLoggedIn,
+          );
+          if (mapped != null) return Right(mapped);
+        }
       }
 
       // Use default trending topics (fewer on-device due to single-threaded QuickJS mutex)

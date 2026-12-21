@@ -13,6 +13,7 @@ import 'package:fluxtube/domain/playlist/models/piped/playlist_resp.dart';
 import 'package:fluxtube/domain/playlist/models/piped/playlist_video.dart';
 import 'package:fluxtube/domain/playlist/playlist_service.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
+import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 import 'package:injectable/injectable.dart';
 
 @LazySingleton(as: PlaylistService)
@@ -56,12 +57,28 @@ class PlaylistImpl implements PlaylistService {
   }) async {
     if (Platform.isAndroid) {
       // Watch Later / Liked require authenticated InnerTube directly.
+      // Prefer SmartTube TV OAuth2 first; fall back to FUTO (GrayJay) cookies.
       if (playlistId == 'WL' || playlistId == 'LL') {
         try {
-          final raw = await GrayJayChannel.getAuthenticatedPlaylist(playlistId);
-          if (raw != null && raw.isNotEmpty) {
-            return Right(_parseNativePlaylist(
-                jsonDecode(raw) as Map<String, dynamic>));
+          if (await SmartTubeChannel.getTvAuthStatus()) {
+            final raw =
+                await SmartTubeChannel.getAuthenticatedPlaylist(playlistId);
+            if (raw != null && raw.isNotEmpty) {
+              return Right(_parseNativePlaylist(
+                  jsonDecode(raw) as Map<String, dynamic>));
+            }
+          }
+        } catch (e) {
+          log('TV OAuth2 getPlaylist($playlistId) failed, trying FUTO fallback: $e');
+        }
+        try {
+          if (await GrayJayChannel.getAuthStatus()) {
+            final raw =
+                await GrayJayChannel.getAuthenticatedPlaylist(playlistId);
+            if (raw != null && raw.isNotEmpty) {
+              return Right(_parseNativePlaylist(
+                  jsonDecode(raw) as Map<String, dynamic>));
+            }
           }
         } catch (e) {
           log('Authenticated getPlaylist($playlistId) failed: $e');
@@ -77,7 +94,19 @@ class PlaylistImpl implements PlaylistService {
               jsonDecode(raw) as Map<String, dynamic>));
         }
       } catch (e) {
-        log('Native getPlaylist($playlistId) failed, trying authenticated FUTO: $e');
+        log('Native getPlaylist($playlistId) failed, trying authenticated TV/FUTO: $e');
+        try {
+          if (await SmartTubeChannel.getTvAuthStatus()) {
+            final raw =
+                await SmartTubeChannel.getAuthenticatedPlaylist(playlistId);
+            if (raw != null && raw.isNotEmpty) {
+              return Right(_parseNativePlaylist(
+                  jsonDecode(raw) as Map<String, dynamic>));
+            }
+          }
+        } catch (tvError) {
+          log('TV OAuth2 getPlaylist($playlistId) fallback failed: $tvError');
+        }
         try {
           if (await GrayJayChannel.getAuthStatus()) {
             final raw =

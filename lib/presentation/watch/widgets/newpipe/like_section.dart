@@ -141,7 +141,9 @@ class NewPipeLikeSection extends StatelessWidget {
 
     final accountActions = ytService == YouTubeServices.grayjay.name ||
         ytService == YouTubeServices.smarttube.name;
-    if (!accountActions || !await sync.isLoggedIn()) {
+    final loggedIn = accountActions && await sync.isLoggedIn();
+    if (!context.mounted) return;
+    if (!loggedIn) {
       _toggleLocalSave(context, isSaved, savedState);
       unawaited(sync.syncSaveToWatchLater(
         videoId: id,
@@ -150,7 +152,6 @@ class NewPipeLikeSection extends StatelessWidget {
       ));
       return;
     }
-    if (!context.mounted) return;
 
     final target = await SaveOptionsSheet.show(
       context,

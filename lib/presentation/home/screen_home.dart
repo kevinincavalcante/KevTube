@@ -7,6 +7,7 @@ import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/enums.dart';
 import 'package:fluxtube/core/services/onboarding_interests_service.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
+import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 import 'package:fluxtube/presentation/onboarding/interest_picker_sheet.dart';
 import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/trending/models/newpipe/newpipe_trending_resp.dart';
@@ -57,8 +58,9 @@ class _ScreenHomeState extends State<ScreenHome> {
     final settingsState = context.read<SettingsBloc>().state;
     if (!isOnDeviceYouTubeService(settingsState.ytService)) return;
     if (await OnboardingInterestsService.instance.isCompleted()) return;
-    // Logged-in FUTO users already have a real personalized YouTube feed.
-    if (await GrayJayChannel.getAuthStatus()) return;
+    // Logged-in TV OAuth2 or FUTO users already have a real personalized YouTube feed.
+    if (await SmartTubeChannel.getTvAuthStatus() ||
+        await GrayJayChannel.getAuthStatus()) return;
     if (!mounted) return;
     final saved = await InterestPickerSheet.show(context);
     if (saved && mounted) {

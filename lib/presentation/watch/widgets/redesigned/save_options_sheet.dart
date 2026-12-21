@@ -137,7 +137,10 @@ class _SaveOptionsSheetState extends State<SaveOptionsSheet> {
     if (!mounted) return;
     setState(() => _creating = false);
     if (id == null) {
-      _toast(S.of(widget.screenContext).unknownError);
+      final screenContext = widget.screenContext;
+      if (screenContext.mounted) {
+        _toast(S.of(screenContext).unknownError);
+      }
       return;
     }
     _pick(SaveTarget(
@@ -312,7 +315,7 @@ class _SaveOptionsSheetState extends State<SaveOptionsSheet> {
 }
 
 class _DragHandle extends StatelessWidget {
-  const _DragHandle({super.key});
+  const _DragHandle();
 
   @override
   Widget build(BuildContext context) {
@@ -331,16 +334,13 @@ class _DragHandle extends StatelessWidget {
 
 class _OptionTile extends StatelessWidget {
   const _OptionTile({
-    super.key,
     required this.icon,
     required this.label,
     required this.onTap,
-    this.subtitle,
   });
 
   final IconData icon;
   final String label;
-  final String? subtitle;
   final VoidCallback onTap;
 
   @override
@@ -350,9 +350,6 @@ class _OptionTile extends StatelessWidget {
       visualDensity: VisualDensity.compact,
       leading: Icon(icon, size: 20),
       title: Text(label, style: const TextStyle(fontSize: 14)),
-      subtitle: subtitle == null
-          ? null
-          : Text(subtitle!, style: const TextStyle(fontSize: 11)),
       onTap: onTap,
     );
   }
@@ -360,7 +357,6 @@ class _OptionTile extends StatelessWidget {
 
 class _PlaylistTile extends StatelessWidget {
   const _PlaylistTile({
-    super.key,
     required this.playlist,
     required this.countLabel,
     required this.onTap,

@@ -10,6 +10,7 @@ import 'package:fluxtube/application/settings/settings_bloc.dart';
 import 'package:fluxtube/application/trending/trending_bloc.dart';
 import 'package:fluxtube/core/enums.dart';
 import 'package:fluxtube/core/services/comment_translation_service.dart';
+import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
@@ -191,16 +192,21 @@ class VideoSettingsSection extends StatelessWidget {
                           ? locals.serviceInvidiousNote
                           : locals.serviceRemovedNote,
             ),
-            // Available regardless of the selected service: the GrayJay
-            // engine's login session drives the personalized feed for both
-            // GrayJay and SmartTube, and (planned) account actions via the
-            // SmartTube core's WebSession reuse the same cookies.
+            // Primary login: SmartTube TV OAuth2 drives playback, personalized
+            // Home feed, playlists, subscriptions and history regardless of
+            // which on-device service is selected.
+            if (Platform.isAndroid)
+              _SmartTubeTvAccountTile(
+                profileName: state.currentProfile,
+                serviceType: state.ytService,
+              ),
+            // Optional fallback login: FUTO (GrayJay) cookies act as a
+            // complement when TV OAuth2 is signed out or fails.
             if (Platform.isAndroid)
               _GrayJayAccountTile(
                 profileName: state.currentProfile,
                 serviceType: state.ytService,
               ),
-            if (Platform.isAndroid) const _SmartTubeTvAccountTile(),
             SettingsActionTile(
               icon: Icons.aspect_ratio_outlined,
               title: locals.videoFit,
@@ -420,6 +426,7 @@ class _GrayJayAccountTileState extends State<_GrayJayAccountTile> {
     setState(() => _loading = true);
     try {
       final ok = await GrayJayChannel.startLogin();
+      FutoAccountSyncService.instance.invalidatePlaylistCache();
       await _refreshStatus();
       if (!mounted) return;
       if (ok) {
@@ -457,6 +464,7 @@ class _GrayJayAccountTileState extends State<_GrayJayAccountTile> {
   Future<void> _handleSignOut() async {
     setState(() => _loading = true);
     await GrayJayChannel.logout();
+    FutoAccountSyncService.instance.invalidatePlaylistCache();
     await _refreshStatus();
     if (!mounted) return;
     if (_feedFollowsLogin) {
@@ -479,16 +487,12 @@ class _GrayJayAccountTileState extends State<_GrayJayAccountTile> {
   Widget build(BuildContext context) {
     return SettingsActionTile(
       icon: _loggedIn ? Icons.verified_user_outlined : Icons.person_outline,
-      title: 'YouTube Account (Optional)',
+      title: 'FUTO / GrayJay Login (Fallback opcional)',
       subtitle: _loading
           ? 'Checking session...'
           : _loggedIn
-              ? (_feedFollowsLogin
-                  ? 'Signed in — personalized Home feed active'
-                  : 'Signed in — unused by ${_serviceName(widget.serviceType)} (anonymous feed)')
-              : _feedFollowsLogin
-                  ? 'Sign in for a personalized Home feed'
-                  : 'Sign in (used by GrayJay/SmartTube; ${_serviceName(widget.serviceType)} stays anonymous)',
+              ? 'Conectado — usado como fallback caso o OAuth2 não esteja ativo'
+              : 'Opcional: use a mesma conta Google do login OAuth2 para manter tudo sincronizado',
       trailing: _loading
           ? const SizedBox(
               width: 20,
@@ -512,7 +516,13 @@ class _GrayJayAccountTileState extends State<_GrayJayAccountTile> {
 }
 
 class _SmartTubeTvAccountTile extends StatefulWidget {
-  const _SmartTubeTvAccountTile();
+  final String profileName;
+  final String serviceType;
+
+  const _SmartTubeTvAccountTile({
+    required this.profileName,
+    required this.serviceType,
+  });
 
   @override
   State<_SmartTubeTvAccountTile> createState() => _SmartTubeTvAccountTileState();
@@ -537,6 +547,18 @@ class _SmartTubeTvAccountTileState extends State<_SmartTubeTvAccountTile> {
     });
   }
 
+  void _refreshFeed() {
+    if (!mounted) return;
+    if (isOnDeviceYouTubeService(widget.serviceType)) {
+      context.read<TrendingBloc>().add(
+            TrendingEvent.getForcedPersonalizedFeed(
+              profileName: widget.profileName,
+              serviceType: widget.serviceType,
+            ),
+          );
+    }
+  }
+
   Future<void> _handleSignIn() async {
     setState(() => _loading = true);
     try {
@@ -548,12 +570,16 @@ class _SmartTubeTvAccountTileState extends State<_SmartTubeTvAccountTile> {
         barrierDismissible: false,
         builder: (ctx) => _TvLoginDialog(code: code),
       );
+      FutoAccountSyncService.instance.invalidatePlaylistCache();
       await _refreshStatus();
       if (!mounted) return;
       if (authorized == true) {
+        _refreshFeed();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('SmartTube TV account connected! Playback now uses TV OAuth.'),
+            content: Text(
+              'YouTube OAuth2 conectado! Feed, playlists, inscrições e player prontos.',
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -573,11 +599,13 @@ class _SmartTubeTvAccountTileState extends State<_SmartTubeTvAccountTile> {
   Future<void> _handleSignOut() async {
     setState(() => _loading = true);
     await SmartTubeChannel.logoutTv();
+    FutoAccountSyncService.instance.invalidatePlaylistCache();
     await _refreshStatus();
     if (!mounted) return;
+    _refreshFeed();
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Disconnected SmartTube TV account.'),
+        content: Text('Conta YouTube OAuth2 desconectada.'),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -586,13 +614,13 @@ class _SmartTubeTvAccountTileState extends State<_SmartTubeTvAccountTile> {
   @override
   Widget build(BuildContext context) {
     return SettingsActionTile(
-      icon: _loggedIn ? Icons.tv_rounded : Icons.live_tv_outlined,
-      title: 'SmartTube TV Login (OAuth)',
+      icon: _loggedIn ? Icons.verified_user_rounded : Icons.tv_rounded,
+      title: 'YouTube Account (OAuth2)',
       subtitle: _loading
-          ? 'Checking TV session...'
+          ? 'Checking session...'
           : _loggedIn
-              ? 'Connected — TV playback uses OAuth + TV PoToken'
-              : 'Sign in with activation code (fixes IP/bot blocks)',
+              ? 'Conectado — feed, playlists, inscrições e playback ativos'
+              : 'Recomendado: login por código (youtube.com/activate)',
       trailing: _loading
           ? const SizedBox(
               width: 20,

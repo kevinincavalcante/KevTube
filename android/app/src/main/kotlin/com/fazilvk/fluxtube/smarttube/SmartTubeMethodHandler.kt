@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
  */
 class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandler {
     private val engine = SmartTubeEngine(activity.applicationContext)
+    private val accountClient = SmartTubeAccountClient(engine.tvAuth)
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -40,6 +41,55 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
             "logoutTv" -> {
                 engine.tvAuth.logout()
                 result.success(true)
+            }
+            "getTvHomeFeed" -> {
+                val continuation = call.argument<String>("continuation")
+                launchString(result) { accountClient.getHomeFeed(continuation) }
+            }
+            "getUserSubscriptions" -> launchString(result) { accountClient.getUserSubscriptions() }
+            "getUserPlaylists" -> launchString(result) { accountClient.getUserPlaylists() }
+            "getUserPlaylistSummaries" -> launchString(result) { accountClient.getUserPlaylistSummaries() }
+            "getUserHistory" -> launchString(result) { accountClient.getUserHistory() }
+            "getAuthenticatedPlaylist" -> {
+                val id = call.argument<String>("id")
+                    ?: return result.error("MISSING_ARG", "Playlist ID is required", null)
+                launchString(result) { accountClient.getAuthenticatedPlaylist(id) }
+            }
+            "getPlaylistsForVideo" -> {
+                val videoId = call.argument<String>("videoId")
+                    ?: return result.error("MISSING_ARG", "videoId is required", null)
+                launchString(result) { accountClient.getPlaylistsForVideo(videoId) }
+            }
+            "editPlaylistVideo" -> {
+                val playlistId = call.argument<String>("playlistId")
+                    ?: return result.error("MISSING_ARG", "playlistId is required", null)
+                val videoId = call.argument<String>("videoId")
+                    ?: return result.error("MISSING_ARG", "videoId is required", null)
+                val add = call.argument<Boolean>("add") ?: true
+                launchBool(result) { accountClient.editPlaylistVideo(playlistId, videoId, add) }
+            }
+            "createPlaylist" -> {
+                val title = call.argument<String>("title")
+                    ?: return result.error("MISSING_ARG", "title is required", null)
+                val videoId = call.argument<String>("videoId")
+                launchString(result) { accountClient.createPlaylist(title, videoId) }
+            }
+            "deletePlaylist" -> {
+                val playlistId = call.argument<String>("playlistId")
+                    ?: return result.error("MISSING_ARG", "playlistId is required", null)
+                launchBool(result) { accountClient.deletePlaylist(playlistId) }
+            }
+            "setSubscribed" -> {
+                val channelId = call.argument<String>("channelId")
+                    ?: return result.error("MISSING_ARG", "channelId is required", null)
+                val subscribe = call.argument<Boolean>("subscribe") ?: true
+                launchBool(result) { accountClient.setSubscribed(channelId, subscribe) }
+            }
+            "setLike" -> {
+                val videoId = call.argument<String>("videoId")
+                    ?: return result.error("MISSING_ARG", "videoId is required", null)
+                val like = call.argument<Boolean>("like") ?: true
+                launchBool(result) { accountClient.setLike(videoId, like) }
             }
             "getStreamInfo" -> {
                 val id = call.argument<String>("id")
@@ -105,6 +155,19 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
             try {
                 val payload = block()
                 mainHandler.post { result.success(payload) }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    result.error("SMARTTUBE_ERROR", e.message ?: "SmartTube execution failed", null)
+                }
+            }
+        }
+    }
+
+    private fun launchBool(result: MethodChannel.Result, block: suspend () -> Boolean) {
+        scope.launch {
+            try {
+                val ok = block()
+                mainHandler.post { result.success(ok) }
             } catch (e: Exception) {
                 mainHandler.post {
                     result.error("SMARTTUBE_ERROR", e.message ?: "SmartTube execution failed", null)

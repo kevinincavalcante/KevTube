@@ -9,8 +9,10 @@ import 'package:fluxtube/core/enums.dart';
 import 'package:fluxtube/core/services/log_collector.dart';
 import 'package:fluxtube/domain/saved/models/local_store.dart';
 import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
+import 'package:fluxtube/domain/watch/models/newpipe/newpipe_related.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/newpipe/newpipe_channel.dart';
+import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 
 class FutoPlaylistSummary {
   final String id;
@@ -26,10 +28,13 @@ class FutoPlaylistSummary {
   });
 }
 
-/// Phase 1 read-only sync from the logged-in FUTO (GrayJay) YouTube session:
-/// - Subscriptions -> merged into SubscribeBloc (local profile store)
-/// - History -> merged into SavedBloc (local profile store)
-/// - Playlists -> loaded for display in the Library Playlists tab
+/// Account sync service supporting **SmartTube TV OAuth2** as the primary
+/// session and **FUTO (GrayJay) cookies** as an optional fallback:
+/// - Reads (subscriptions, history, playlists): try TV OAuth2 first, falling
+///   back to FUTO cookies when OAuth2 is signed out or fails.
+/// - Writes (edit playlist, create playlist, subscribe/unsubscribe): strictly
+///   use TV OAuth2 whenever it is signed in (avoiding silent cross-account
+///   writes); only fall back to FUTO when TV OAuth2 is signed out.
 class FutoAccountSyncService {
   FutoAccountSyncService._();
   static final FutoAccountSyncService instance = FutoAccountSyncService._();
@@ -46,13 +51,31 @@ class FutoAccountSyncService {
       (ytService == YouTubeServices.grayjay.name ||
           ytService == YouTubeServices.smarttube.name);
 
-  Future<bool> isLoggedIn() async {
+  Future<bool> _isTvLoggedIn() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await SmartTubeChannel.getTvAuthStatus();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _isFutoLoggedIn() async {
     if (!Platform.isAndroid) return false;
     try {
       return await GrayJayChannel.getAuthStatus();
     } catch (_) {
       return false;
     }
+  }
+
+  Future<bool> isLoggedIn() async {
+    if (!Platform.isAndroid) return false;
+    return (await _isTvLoggedIn()) || (await _isFutoLoggedIn());
+  }
+
+  void invalidatePlaylistCache() {
+    _cachedPlaylists = [];
   }
 
   String _extractChannelId(String raw) {
@@ -117,7 +140,20 @@ class FutoAccountSyncService {
         subscribeBloc.state.subscribedChannels.map((c) => c.id).toSet();
 
     try {
-      final urls = await GrayJayChannel.getUserSubscriptions();
+      List<String> urls = const [];
+      if (await _isTvLoggedIn()) {
+        try {
+          urls = await SmartTubeChannel.getUserSubscriptions();
+        } catch (e) {
+          LogCollector().log(
+            'TV OAuth2 subscriptions fetch failed, trying FUTO fallback: $e',
+            tag: 'TV_SYNC',
+          );
+        }
+      }
+      if (urls.isEmpty && await _isFutoLoggedIn()) {
+        urls = await GrayJayChannel.getUserSubscriptions();
+      }
       final missingIds = <String>[];
       for (final rawUrl in urls) {
         final id = _extractChannelId(rawUrl);
@@ -199,8 +235,22 @@ class FutoAccountSyncService {
         savedBloc.state.localSavedVideos.map((v) => v.id).toSet();
 
     try {
-      final resp = await GrayJayChannel.getUserHistory();
-      final items = resp.videos ?? const [];
+      var items = <NewPipeRelatedStream>[];
+      if (await _isTvLoggedIn()) {
+        try {
+          final tvResp = await SmartTubeChannel.getUserHistory();
+          items = tvResp.videos ?? const [];
+        } catch (e) {
+          LogCollector().log(
+            'TV OAuth2 history fetch failed, trying FUTO fallback: $e',
+            tag: 'TV_SYNC',
+          );
+        }
+      }
+      if (items.isEmpty && await _isFutoLoggedIn()) {
+        final futoResp = await GrayJayChannel.getUserHistory();
+        items = futoResp.videos ?? const [];
+      }
       var added = 0;
       for (final item in items.take(maxNew)) {
         final id = _extractVideoId(item.url);
@@ -255,6 +305,45 @@ class FutoAccountSyncService {
 
     _loadingPlaylists = true;
     try {
+      // 1) Primary: SmartTube TV OAuth2 (fast single-call summary fetch).
+      if (await _isTvLoggedIn()) {
+        try {
+          final rawSummaries =
+              await SmartTubeChannel.getUserPlaylistSummaries();
+          final tvSummaries = <FutoPlaylistSummary>[];
+          for (final item in rawSummaries) {
+            final id = (item['id'] as String?)?.trim() ?? '';
+            final title = (item['title'] as String?)?.trim() ?? '';
+            final thumb = item['thumbnailUrl'] as String?;
+            final count = (item['videoCount'] as num?)?.toInt() ?? 0;
+            if (id.isNotEmpty && title.isNotEmpty && count > 0) {
+              tvSummaries.add(FutoPlaylistSummary(
+                id: id,
+                title: title,
+                thumbnailUrl: thumb,
+                videoCount: count,
+              ));
+            }
+          }
+          if (tvSummaries.isNotEmpty) {
+            _cachedPlaylists = tvSummaries;
+            LogCollector().log(
+              'TV OAuth2 playlists loaded: visible=${tvSummaries.length}',
+              tag: 'TV_SYNC',
+            );
+            return tvSummaries;
+          }
+        } catch (e) {
+          LogCollector().log(
+            'TV OAuth2 playlists load failed, trying FUTO fallback: $e',
+            tag: 'TV_SYNC',
+          );
+        }
+      }
+
+      // 2) Fallback: FUTO (GrayJay) cookie session.
+      if (!await _isFutoLoggedIn()) return _cachedPlaylists;
+
       final urls = await GrayJayChannel.getUserPlaylists();
       final ids = <String>[];
       for (final rawUrl in urls) {
@@ -352,10 +441,9 @@ class FutoAccountSyncService {
   }
 
   /// Adds/removes [videoId] in any signed-in YouTube account playlist
-  /// (`WL` or a user `PL...` list). The account write goes through the
-  /// authenticated FUTO cookie session (SAPISIDHASH), the same identity
-  /// that personalizes the SmartTube home feed - NOT the TV OAuth2 token,
-  /// which only resolves streams.
+  /// (`WL` or a user `PL...` list). Uses SmartTube TV OAuth2 as primary;
+  /// falls back to FUTO (GrayJay) cookies ONLY when TV OAuth2 is signed out
+  /// (so writes never mix two different Google accounts).
   Future<bool> syncSaveToPlaylist({
     required String videoId,
     required String playlistId,
@@ -363,7 +451,29 @@ class FutoAccountSyncService {
     required String ytService,
   }) async {
     if (!_isSupportedService(ytService)) return false;
-    if (!await isLoggedIn()) return false;
+    final tvLoggedIn = await _isTvLoggedIn();
+    if (tvLoggedIn) {
+      try {
+        final ok = await SmartTubeChannel.editPlaylistVideo(
+          playlistId: playlistId,
+          videoId: videoId,
+          add: add,
+        );
+        LogCollector().log(
+          'TV OAuth2 playlist $playlistId ${add ? "add" : "remove"}($videoId) -> ok=$ok',
+          tag: 'TV_SYNC',
+        );
+        if (ok) _cachedPlaylists = [];
+        return ok;
+      } catch (e) {
+        LogCollector().log(
+          'TV OAuth2 playlist $playlistId ${add ? "add" : "remove"}($videoId) failed: $e',
+          tag: 'TV_SYNC',
+        );
+        return false;
+      }
+    }
+    if (!await _isFutoLoggedIn()) return false;
     try {
       final ok = await GrayJayChannel.editPlaylistVideo(
         playlistId: playlistId,
@@ -394,7 +504,27 @@ class FutoAccountSyncService {
     String? videoId,
   }) async {
     if (!_isSupportedService(ytService)) return null;
-    if (!await isLoggedIn()) return null;
+    if (await _isTvLoggedIn()) {
+      try {
+        final id = await SmartTubeChannel.createPlaylist(
+          title: title,
+          videoId: videoId,
+        );
+        LogCollector().log(
+          'TV OAuth2 playlist create("$title") -> id=$id',
+          tag: 'TV_SYNC',
+        );
+        if (id != null) _cachedPlaylists = [];
+        return id;
+      } catch (e) {
+        LogCollector().log(
+          'TV OAuth2 playlist create("$title") failed: $e',
+          tag: 'TV_SYNC',
+        );
+        return null;
+      }
+    }
+    if (!await _isFutoLoggedIn()) return null;
     try {
       final id = await GrayJayChannel.createPlaylist(
         title: title,
@@ -434,7 +564,25 @@ class FutoAccountSyncService {
     required String ytService,
   }) async {
     if (!_isSupportedService(ytService)) return;
-    if (!await isLoggedIn()) return;
+    if (await _isTvLoggedIn()) {
+      try {
+        final ok = await SmartTubeChannel.setSubscribed(
+          channelId: channelId,
+          subscribe: subscribe,
+        );
+        LogCollector().log(
+          'TV OAuth2 ${subscribe ? "subscribe" : "unsubscribe"}($channelId) -> ok=$ok',
+          tag: 'TV_SYNC',
+        );
+      } catch (e) {
+        LogCollector().log(
+          'TV OAuth2 ${subscribe ? "subscribe" : "unsubscribe"}($channelId) failed: $e',
+          tag: 'TV_SYNC',
+        );
+      }
+      return;
+    }
+    if (!await _isFutoLoggedIn()) return;
     try {
       final ok = await GrayJayChannel.setSubscribed(
         channelId: channelId,

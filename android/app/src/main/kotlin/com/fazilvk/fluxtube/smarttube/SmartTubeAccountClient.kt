@@ -1,0 +1,1034 @@
+package com.fazilvk.fluxtube.smarttube
+
+import android.util.Log
+import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+
+/**
+ * Authenticated YouTube TV InnerTube client backed by [SmartTubeTvAuth]
+ * (`Authorization: Bearer <access_token>`), mirroring `yuliskov/SmartTube`
+ * (`BrowseApiHelper`, `BrowseService2`, `PlaylistApi`, `PlaylistApiHelper`,
+ * `ActionsApi`, `ActionsApiHelper`):
+ *
+ * - Personalized Home feed (`browseId: "default"` + `tv:` continuation)
+ * - User playlists (`FEplaylist_aggregation`, with `WL`/`LL` support)
+ * - Playlist items including private playlists & `WL` (`VL<id>`)
+ * - Check which playlists contain a video (`playlist/get_add_to_playlist`)
+ * - Add/remove video in playlist (`browse/edit_playlist`)
+ * - Create/delete playlist (`playlist/create`, `playlist/delete` via `WEB`
+ *   context with the same Bearer token, matching `PlaylistApiHelper.java`)
+ * - User subscriptions (`FEsubscriptions`) & history (`FEhistory`)
+ * - Subscribe/unsubscribe channels & like/unlike videos
+ */
+class SmartTubeAccountClient(
+    private val tvAuth: SmartTubeTvAuth,
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build(),
+) {
+    private val gson = Gson()
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+    // --- Home feed ------------------------------------------------------------
+
+    /**
+     * Fetches one page of the TV OAuth2 personalized Home feed
+     * (`browseId: "default"`), returning `{videos: [...], nextPage: "tv:..."}`
+     * matching [NewPipeTrendingResp] on the Dart side.
+     */
+    fun getHomeFeed(continuation: String?): String {
+        val rawToken = continuation?.removePrefix(TV_TOKEN_PREFIX)?.takeIf { it.isNotBlank() }
+        val body = tvBrowseContext().apply {
+            if (rawToken != null) {
+                addProperty("continuation", rawToken)
+            } else {
+                addProperty("browseId", "default")
+            }
+        }
+        val root = postInnerTube("browse", body, useWebClient = false)
+        val videos = JsonArray()
+        val seen = HashSet<String>()
+        collectVideos(root, videos, seen, includeTileVideos = true)
+
+        val nextToken = findContinuationToken(root)
+            ?.takeIf { it.isNotBlank() && it != rawToken }
+            ?.let { "$TV_TOKEN_PREFIX$it" }
+
+        val out = JsonObject().apply {
+            add("videos", videos)
+            if (nextToken != null) addProperty("nextPage", nextToken)
+        }
+        Log.d(
+            TAG,
+            "TV getHomeFeed(cont=${rawToken != null}) -> ${videos.size()} videos, next=${nextToken != null}",
+        )
+        return gson.toJson(out)
+    }
+
+    // --- Playlists ------------------------------------------------------------
+
+    /** Returns JSON array of playlist URLs (`https://www.youtube.com/playlist?list=...`). */
+    fun getUserPlaylists(): String {
+        val summaries = fetchUserPlaylistSummaries()
+        val urls = JsonArray()
+        for (s in summaries) {
+            urls.add("https://www.youtube.com/playlist?list=${s.id}")
+        }
+        return gson.toJson(urls)
+    }
+
+    /**
+     * Returns JSON array of `{id, title, thumbnailUrl, videoCount}` directly
+     * from `FEplaylist_aggregation` (plus `WL`/`LL` if available) without
+     * firing N extra `getPlaylist` calls.
+     */
+    fun getUserPlaylistSummaries(): String {
+        val summaries = fetchUserPlaylistSummaries()
+        val arr = JsonArray()
+        for (s in summaries) {
+            arr.add(
+                JsonObject().apply {
+                    addProperty("id", s.id)
+                    addProperty("title", s.title)
+                    if (!s.thumbnailUrl.isNullOrBlank()) addProperty("thumbnailUrl", s.thumbnailUrl)
+                    addProperty("videoCount", s.videoCount)
+                },
+            )
+        }
+        Log.d(TAG, "TV getUserPlaylistSummaries -> ${summaries.size} playlists")
+        return gson.toJson(arr)
+    }
+
+    private data class PlaylistSummary(
+        val id: String,
+        val title: String,
+        val thumbnailUrl: String?,
+        val videoCount: Int,
+    )
+
+    private fun fetchUserPlaylistSummaries(): List<PlaylistSummary> {
+        val result = LinkedHashMap<String, PlaylistSummary>()
+
+        // Primary TV playlists aggregation matching BrowseApiHelper.MY_PLAYLISTS.
+        val body = tvBrowseContext().apply {
+            addProperty("browseId", "FEplaylist_aggregation")
+        }
+        val root = postInnerTube("browse", body, useWebClient = false)
+        collectPlaylists(root, result)
+
+        // Watch Later / Liked Videos sometimes live in the library root on TV.
+        if (!result.containsKey("WL") || !result.containsKey("LL")) {
+            runCatching {
+                val libBody = tvBrowseContext().apply {
+                    addProperty("browseId", "FElibrary")
+                }
+                val libRoot = postInnerTube("browse", libBody, useWebClient = false)
+                collectPlaylists(libRoot, result)
+            }.onFailure {
+                Log.w(TAG, "TV FElibrary supplemental fetch failed: ${it.message}")
+            }
+        }
+
+        // If WL is still absent, probe VLWL lightly so users always see Watch Later when populated.
+        if (!result.containsKey("WL")) {
+            runCatching {
+                val wl = fetchPlaylistSummary("WL")
+                if (wl != null && wl.videoCount > 0) {
+                    val ordered = LinkedHashMap<String, PlaylistSummary>()
+                    ordered["WL"] = wl
+                    ordered.putAll(result)
+                    return ordered.values.toList()
+                }
+            }
+        }
+
+        return result.values.toList()
+    }
+
+    private fun fetchPlaylistSummary(playlistId: String): PlaylistSummary? {
+        val cleanId = playlistId.removePrefix("VL").trim()
+        val body = tvBrowseContext().apply {
+            addProperty("browseId", "VL$cleanId")
+        }
+        val root = postInnerTube("browse", body, useWebClient = false)
+        val parsed = parsePlaylistResponse(root, cleanId)
+        val count = parsed.get("streamCount")?.asInt ?: 0
+        if (count <= 0) return null
+        return PlaylistSummary(
+            id = cleanId,
+            title = parsed.str("name") ?: if (cleanId == "WL") "Watch Later" else cleanId,
+            thumbnailUrl = parsed.str("thumbnailUrl"),
+            videoCount = count,
+        )
+    }
+
+    /**
+     * Fetches a playlist (including private lists, `WL`, and `LL`) using TV OAuth2.
+     * Matches the exact JSON shape parsed by `PlaylistImpl._parseNativePlaylist`.
+     */
+    fun getAuthenticatedPlaylist(playlistId: String): String {
+        val cleanId = playlistId.removePrefix("VL").trim()
+        val body = tvBrowseContext().apply {
+            addProperty("browseId", "VL$cleanId")
+        }
+        val root = postInnerTube("browse", body, useWebClient = false)
+        val parsed = parsePlaylistResponse(root, cleanId)
+        val count = parsed.getAsJsonArray("videos")?.size() ?: 0
+        Log.d(TAG, "TV getAuthenticatedPlaylist($cleanId) -> title='${parsed.str("name")}', videos=$count")
+        return gson.toJson(parsed)
+    }
+
+    private fun parsePlaylistResponse(root: JsonObject, cleanId: String): JsonObject {
+        val header = findFirstObject(root, "playlistHeaderRenderer")
+            ?: findFirstObject(root, "playlistSidebarPrimaryInfoRenderer")
+            ?: findFirstObject(root, "tvSurfaceContentRenderer")
+                ?.getAsJsonObject("header")
+                ?.getAsJsonObject("playlistHeaderRenderer")
+        val metadata = findFirstObject(root, "playlistMetadataRenderer")
+        val pageHeader = findFirstObject(root, "pageHeaderViewModel")
+
+        val title = readText(header?.get("title"))
+            ?: readText(pageHeader?.getAsJsonObject("title")?.getAsJsonObject("dynamicTextViewModel")?.get("text"))
+            ?: pageHeader?.getAsJsonObject("title")?.getAsJsonObject("dynamicTextViewModel")
+                ?.getAsJsonObject("text")?.str("content")
+            ?: metadata?.str("title")
+            ?: when (cleanId) {
+                "WL" -> "Watch Later"
+                "LL" -> "Liked Videos"
+                else -> cleanId
+            }
+
+        val uploader = readText(header?.get("ownerText"))
+            ?: readText(header?.get("ownerName"))
+        val uploaderUrl = header
+            ?.getAsJsonObject("ownerEndpoint")
+            ?.getAsJsonObject("browseEndpoint")
+            ?.str("browseId")
+            ?.takeIf { it.isNotBlank() }
+            ?.let { "https://www.youtube.com/channel/$it" }
+        val thumb = bestThumbnail(header?.getAsJsonObject("playlistHeaderBanner"))
+            ?: bestThumbnail(header?.getAsJsonObject("thumbnail"))
+
+        val videos = JsonArray()
+        val seen = HashSet<String>()
+        collectVideos(root, videos, seen, includeTileVideos = true)
+
+        val resolvedThumb = thumb
+            ?: videos.firstOrNull()?.asJsonObject?.str("thumbnailUrl")
+        val countFromHeader = readText(header?.get("numVideosText"))
+            ?.filter { it.isDigit() }
+            ?.toIntOrNull()
+        val streamCount = countFromHeader ?: videos.size()
+        val nextToken = findContinuationToken(root)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { "$TV_TOKEN_PREFIX$it" }
+
+        return JsonObject().apply {
+            addProperty("id", cleanId)
+            addProperty("name", title)
+            if (!resolvedThumb.isNullOrBlank()) addProperty("thumbnailUrl", resolvedThumb)
+            if (!uploader.isNullOrBlank()) addProperty("uploaderName", uploader)
+            if (!uploaderUrl.isNullOrBlank()) addProperty("uploaderUrl", uploaderUrl)
+            addProperty("streamCount", streamCount)
+            add("videos", videos)
+            if (nextToken != null) addProperty("nextPage", nextToken)
+        }
+    }
+
+    /**
+     * Checks which playlists contain [videoId] via `playlist/get_add_to_playlist`.
+     * Returns JSON array of `{id, title, isSelected}`.
+     */
+    fun getPlaylistsForVideo(videoId: String): String {
+        val body = tvBrowseContext().apply {
+            add("videoIds", JsonArray().apply { add(videoId) })
+        }
+        val root = postInnerTube("playlist/get_add_to_playlist", body, useWebClient = false)
+        val options = ArrayList<JsonObject>()
+        collectObjects(root, "playlistAddToOptionRenderer", options)
+
+        val out = JsonArray()
+        for (opt in options) {
+            val id = opt.str("playlistId")?.takeIf { it.isNotBlank() } ?: continue
+            val title = readText(opt.get("title")) ?: id
+            val containsStatus = opt.str("containsSelectedVideos")
+            val isSelected = containsStatus.equals("ALL", ignoreCase = true) ||
+                containsStatus.equals("SOME", ignoreCase = true)
+            out.add(
+                JsonObject().apply {
+                    addProperty("id", id)
+                    addProperty("title", title)
+                    addProperty("isSelected", isSelected)
+                },
+            )
+        }
+        return gson.toJson(out)
+    }
+
+    fun editPlaylistVideo(playlistId: String, videoId: String, add: Boolean): Boolean {
+        val cleanId = playlistId.removePrefix("VL").trim()
+        val action = JsonObject().apply {
+            if (add) {
+                addProperty("action", "ACTION_ADD_VIDEO")
+                addProperty("addedVideoId", videoId)
+            } else {
+                addProperty("action", "ACTION_REMOVE_VIDEO_BY_VIDEO_ID")
+                addProperty("removedVideoId", videoId)
+            }
+        }
+        val body = tvBrowseContext().apply {
+            addProperty("playlistId", cleanId)
+            add("actions", JsonArray().apply { add(action) })
+        }
+        val root = postInnerTube("browse/edit_playlist", body, useWebClient = false)
+        val status = root.str("status")
+        val ok = status == null || status.equals("STATUS_SUCCEEDED", ignoreCase = true)
+        Log.d(TAG, "TV editPlaylistVideo($cleanId, $videoId, add=$add) -> ok=$ok status=$status")
+        return ok
+    }
+
+    /**
+     * Creates a private playlist. Mirrors `smarttube-ref`'s `PlaylistApiHelper`:
+     * sends a `WEB` client context with the TV OAuth2 `Bearer` token.
+     */
+    fun createPlaylist(title: String, firstVideoId: String?): String {
+        val body = webContext().apply {
+            addProperty("title", title)
+            addProperty("privacyStatus", "PRIVATE")
+            if (!firstVideoId.isNullOrBlank()) {
+                add("videoIds", JsonArray().apply { add(firstVideoId) })
+            }
+        }
+        val root = postInnerTube("playlist/create", body, useWebClient = true)
+        val playlistId = root.str("playlistId")
+            ?: throw IOException("No playlistId returned by YouTube")
+        Log.d(TAG, "TV createPlaylist('$title') -> $playlistId")
+        return playlistId
+    }
+
+    /**
+     * Deletes a user-owned playlist. Mirrors `smarttube-ref`'s `PlaylistApiHelper`:
+     * sends a `WEB` client context with the TV OAuth2 `Bearer` token.
+     */
+    fun deletePlaylist(playlistId: String): Boolean {
+        val cleanId = playlistId.removePrefix("VL").trim()
+        if (cleanId.length < 5) {
+            throw IllegalArgumentException("Built-in playlists cannot be deleted")
+        }
+        val body = webContext().apply {
+            addProperty("playlistId", cleanId)
+        }
+        val root = postInnerTube("playlist/delete", body, useWebClient = true)
+        val status = root.str("status")
+        val ok = status == null || status.equals("STATUS_SUCCEEDED", ignoreCase = true)
+        Log.d(TAG, "TV deletePlaylist($cleanId) -> ok=$ok status=$status")
+        return ok
+    }
+
+    // --- Subscriptions & History ---------------------------------------------
+
+    /**
+     * Returns JSON array of subscribed channel URLs (`https://www.youtube.com/channel/UC...`)
+     * from `FEsubscriptions`, matching [GrayJayChannel.getUserSubscriptions].
+     */
+    fun getUserSubscriptions(): String {
+        val body = tvBrowseContext().apply {
+            addProperty("browseId", "FEsubscriptions")
+        }
+        val root = postInnerTube("browse", body, useWebClient = false)
+        val channelIds = LinkedHashSet<String>()
+        collectSubscribedChannelIds(root, channelIds)
+
+        val urls = JsonArray()
+        for (cid in channelIds) {
+            urls.add("https://www.youtube.com/channel/$cid")
+        }
+        Log.d(TAG, "TV getUserSubscriptions -> ${urls.size()} channels")
+        return gson.toJson(urls)
+    }
+
+    /**
+     * Returns JSON `{videos: [...]}` from `FEhistory`, matching
+     * `NewPipeChannelResp` on the Dart side.
+     */
+    fun getUserHistory(): String {
+        val body = tvBrowseContext().apply {
+            addProperty("browseId", "FEhistory")
+        }
+        val root = postInnerTube("browse", body, useWebClient = false)
+        val videos = JsonArray()
+        val seen = HashSet<String>()
+        collectVideos(root, videos, seen, includeTileVideos = true)
+
+        val out = JsonObject().apply {
+            add("videos", videos)
+        }
+        Log.d(TAG, "TV getUserHistory -> ${videos.size()} videos")
+        return gson.toJson(out)
+    }
+
+    // --- Actions --------------------------------------------------------------
+
+    fun setSubscribed(channelId: String, subscribe: Boolean): Boolean {
+        val endpoint = if (subscribe) "subscription/subscribe" else "subscription/unsubscribe"
+        val body = tvBrowseContext().apply {
+            add("channelIds", JsonArray().apply { add(channelId) })
+            if (subscribe) addProperty("params", "")
+        }
+        postInnerTube(endpoint, body, useWebClient = false)
+        Log.d(TAG, "TV setSubscribed($channelId, subscribe=$subscribe) OK")
+        return true
+    }
+
+    fun setLike(videoId: String, like: Boolean): Boolean {
+        val endpoint = if (like) "like/like" else "like/removelike"
+        val body = tvBrowseContext().apply {
+            add(
+                "target",
+                JsonObject().apply {
+                    addProperty("videoId", videoId)
+                },
+            )
+        }
+        postInnerTube(endpoint, body, useWebClient = false)
+        Log.d(TAG, "TV setLike($videoId, like=$like) OK")
+        return true
+    }
+
+    // --- HTTP & Context -------------------------------------------------------
+
+    private fun postInnerTube(
+        endpoint: String,
+        bodyJson: JsonObject,
+        useWebClient: Boolean,
+    ): JsonObject {
+        var accessToken = tvAuth.getAccessToken(forceRefresh = false)
+            ?: throw IOException("Not logged in via SmartTube TV OAuth2")
+        val url = "https://www.youtube.com/youtubei/v1/$endpoint?prettyPrint=false"
+        val payload = gson.toJson(bodyJson)
+
+        fun executeOnce(token: String): Pair<Int, String> {
+            val builder = Request.Builder()
+                .url(url)
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer $token")
+                .header("Origin", "https://www.youtube.com")
+            if (useWebClient) {
+                builder
+                    .header("User-Agent", WEB_UA)
+                    .header("Referer", "https://www.youtube.com/")
+                    .header("X-Youtube-Client-Name", "1")
+                    .header("X-Youtube-Client-Version", WEB_CLIENT_VERSION)
+            } else {
+                builder
+                    .header("User-Agent", SmartTubeTvAuth.TV_UA)
+                    .header("Referer", "https://www.youtube.com/tv")
+                    .header("X-Youtube-Client-Name", TV_CLIENT_ID)
+                    .header("X-Youtube-Client-Version", TV_CLIENT_VERSION)
+            }
+            builder.post(payload.toRequestBody(jsonMedia))
+            http.newCall(builder.build()).execute().use { resp ->
+                return resp.code to (resp.body?.string().orEmpty())
+            }
+        }
+
+        var (code, raw) = executeOnce(accessToken)
+        if (code == 401) {
+            val renewed = tvAuth.getAccessToken(forceRefresh = true)
+            if (!renewed.isNullOrBlank()) {
+                accessToken = renewed
+                val retried = executeOnce(accessToken)
+                code = retried.first
+                raw = retried.second
+            }
+        }
+        if (code !in 200..299) {
+            throw IOException("TV InnerTube $endpoint HTTP $code: ${raw.take(240)}")
+        }
+        return if (raw.isBlank()) JsonObject() else JsonParser.parseString(raw).asJsonObject
+    }
+
+    private fun tvBrowseContext(): JsonObject {
+        val locale = Locale.getDefault()
+        val lang = locale.language.ifBlank { "pt" }
+        val country = locale.country.uppercase(Locale.US).ifBlank { "BR" }
+        val utcOffsetMinutes = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+        val client = JsonObject().apply {
+            addProperty("clientName", "TVHTML5")
+            addProperty("clientVersion", TV_CLIENT_VERSION)
+            addProperty("clientScreen", "WATCH")
+            addProperty("userAgent", SmartTubeTvAuth.TV_UA)
+            addProperty("hl", lang)
+            addProperty("gl", country)
+            addProperty("acceptLanguage", lang)
+            addProperty("acceptRegion", country)
+            addProperty("utcOffsetMinutes", utcOffsetMinutes)
+            add(
+                "tvAppInfo",
+                JsonObject().apply {
+                    addProperty("appQuality", "TV_APP_QUALITY_FULL_ANIMATION")
+                    addProperty("zylonLeftNav", true)
+                },
+            )
+            addProperty("webpSupport", false)
+            addProperty("animatedWebpSupport", true)
+        }
+        val context = JsonObject().apply {
+            add("client", client)
+            add(
+                "user",
+                JsonObject().apply {
+                    addProperty("enableSafetyMode", false)
+                    addProperty("lockedSafetyMode", false)
+                },
+            )
+        }
+        return JsonObject().apply {
+            add("context", context)
+            addProperty("racyCheckOk", true)
+            addProperty("contentCheckOk", true)
+        }
+    }
+
+    private fun webContext(): JsonObject {
+        val locale = Locale.getDefault()
+        val lang = locale.language.ifBlank { "pt" }
+        val country = locale.country.uppercase(Locale.US).ifBlank { "BR" }
+        val hl = if (locale.country.isNotBlank()) "$lang-$country" else lang
+        val client = JsonObject().apply {
+            addProperty("clientName", "WEB")
+            addProperty("clientVersion", WEB_CLIENT_VERSION)
+            addProperty("hl", hl)
+            addProperty("gl", country)
+        }
+        return JsonObject().apply {
+            add("context", JsonObject().apply { add("client", client) })
+        }
+    }
+
+    // --- Renderer Parsing -----------------------------------------------------
+
+    private fun collectVideos(
+        element: JsonElement?,
+        out: JsonArray,
+        seen: MutableSet<String>,
+        includeTileVideos: Boolean,
+    ) {
+        if (element == null || element.isJsonNull) return
+        if (element.isJsonArray) {
+            for (item in element.asJsonArray) {
+                collectVideos(item, out, seen, includeTileVideos)
+            }
+            return
+        }
+        if (!element.isJsonObject) return
+        val obj = element.asJsonObject
+
+        if (includeTileVideos) {
+            obj.getAsJsonObject("tileRenderer")?.let { tile ->
+                parseTileVideo(tile)?.let { parsed ->
+                    val id = parsed.str("_videoId")
+                    if (id != null && seen.add(id)) {
+                        parsed.remove("_videoId")
+                        out.add(parsed)
+                    }
+                }
+            }
+        }
+        for (key in VIDEO_RENDERER_KEYS) {
+            obj.getAsJsonObject(key)?.let { vr ->
+                parseStandardVideo(vr)?.let { parsed ->
+                    val id = parsed.str("_videoId")
+                    if (id != null && seen.add(id)) {
+                        parsed.remove("_videoId")
+                        out.add(parsed)
+                    }
+                }
+            }
+        }
+        for ((_, value) in obj.entrySet()) {
+            collectVideos(value, out, seen, includeTileVideos)
+        }
+    }
+
+    private fun parseTileVideo(tile: JsonObject): JsonObject? {
+        val contentType = tile.str("contentType")
+        if (contentType == "TILE_CONTENT_TYPE_PLAYLIST" ||
+            contentType == "TILE_CONTENT_TYPE_CHANNEL" ||
+            contentType == "TILE_CONTENT_TYPE_EDU"
+        ) {
+            return null
+        }
+        val onSelect = tile.getAsJsonObject("onSelectCommand")
+        val watchEndpoint = onSelect?.getAsJsonObject("watchEndpoint")
+        val reelEndpoint = onSelect?.getAsJsonObject("reelWatchEndpoint")
+        val videoId = watchEndpoint?.str("videoId")
+            ?: reelEndpoint?.str("videoId")
+            ?: return null
+        if (videoId.length != 11) return null
+
+        val isShort = tile.str("style") == "TILE_STYLE_YTLR_SHORTS" ||
+            reelEndpoint?.str("overlay")?.contains("SHORTS") == true ||
+            reelEndpoint != null
+
+        val header = tile.getAsJsonObject("header")
+        val tileHeader = header?.getAsJsonObject("tileHeaderRenderer")
+            ?: header?.getAsJsonObject("trackTileHeaderRenderer")
+        val meta = tile.getAsJsonObject("metadata")?.getAsJsonObject("tileMetadataRenderer")
+
+        val title = readText(meta?.get("title"))
+            ?: readText(tileHeader?.get("title"))
+            ?: readText(
+                tile.getAsJsonObject("onLongPressCommand")
+                    ?.getAsJsonObject("showMenuCommand")
+                    ?.get("title"),
+            )
+            ?: return null
+
+        val thumb = bestThumbnail(tileHeader?.getAsJsonObject("thumbnail"))
+            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+
+        var durationSec = -1
+        var isLive = false
+        val overlays = tileHeader?.getAsJsonArray("thumbnailOverlays")
+        if (overlays != null) {
+            for (ov in overlays) {
+                val ts = ov?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.getAsJsonObject("thumbnailOverlayTimeStatusRenderer")
+                    ?: continue
+                val style = ts.str("style")
+                if (style == "LIVE") isLive = true
+                if (durationSec < 0) {
+                    durationSec = parseDurationText(readText(ts.get("text"))) ?: -1
+                }
+            }
+        }
+        if (durationSec < 0) {
+            durationSec = parseDurationText(readText(tileHeader?.get("duration"))) ?: -1
+        }
+
+        val lineTexts = extractTileLines(meta)
+        val uploader = lineTexts.firstOrNull()
+        val channelId = findChannelIdInMenu(tile)
+        val uploadDate = lineTexts.lastOrNull { it.contains("ago") || it.contains("há") || it.contains("atrás") }
+        val viewText = lineTexts.firstOrNull {
+            val lower = it.lowercase(Locale.US)
+            lower.contains("view") || lower.contains("visualiza")
+        }
+
+        return JsonObject().apply {
+            addProperty("_videoId", videoId)
+            addProperty(
+                "url",
+                if (isShort) "https://www.youtube.com/shorts/$videoId"
+                else "https://www.youtube.com/watch?v=$videoId",
+            )
+            addProperty("name", title)
+            addProperty("thumbnailUrl", thumb)
+            addProperty("type", "STREAM")
+            if (!uploader.isNullOrBlank()) addProperty("uploaderName", uploader)
+            if (!channelId.isNullOrBlank()) {
+                addProperty("uploaderUrl", "https://www.youtube.com/channel/$channelId")
+            }
+            addProperty("duration", durationSec)
+            addProperty("viewCount", viewText?.let(::parseApproxCount) ?: -1)
+            if (!uploadDate.isNullOrBlank()) addProperty("uploadDate", uploadDate)
+            addProperty("isLive", isLive)
+            addProperty("isShort", isShort)
+            addProperty("contentAvailability", "AVAILABLE")
+        }
+    }
+
+    private fun parseStandardVideo(vr: JsonObject): JsonObject? {
+        val videoId = vr.str("videoId")?.takeIf { it.length == 11 } ?: return null
+        val title = readText(vr.get("title")) ?: readText(vr.get("headline")) ?: return null
+        val thumb = bestThumbnail(vr.getAsJsonObject("thumbnail"))
+            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        val uploader = readText(vr.get("shortBylineText"))
+            ?: readText(vr.get("longBylineText"))
+            ?: readText(vr.get("ownerText"))
+        val uploaderId = vr.getAsJsonObject("shortBylineText")
+            ?.getAsJsonArray("runs")
+            ?.firstOrNull()?.asJsonObject
+            ?.getAsJsonObject("navigationEndpoint")
+            ?.getAsJsonObject("browseEndpoint")
+            ?.str("browseId")
+            ?: vr.getAsJsonObject("longBylineText")
+                ?.getAsJsonArray("runs")
+                ?.firstOrNull()?.asJsonObject
+                ?.getAsJsonObject("navigationEndpoint")
+                ?.getAsJsonObject("browseEndpoint")
+                ?.str("browseId")
+        val durationSec = vr.str("lengthSeconds")?.toIntOrNull()
+            ?: parseDurationText(readText(vr.get("lengthText")))
+            ?: -1
+        val viewText = readText(vr.get("shortViewCountText")) ?: readText(vr.get("viewCountText"))
+        val isLive = viewText?.lowercase(Locale.US)?.contains("watching") == true ||
+            viewText?.lowercase(Locale.US)?.contains("assistindo") == true ||
+            vr.getAsJsonArray("badges")?.any {
+                it.toString().contains("LIVE")
+            } == true
+        val uploadDate = readText(vr.get("publishedTimeText"))
+
+        return JsonObject().apply {
+            addProperty("_videoId", videoId)
+            addProperty("url", "https://www.youtube.com/watch?v=$videoId")
+            addProperty("name", title)
+            addProperty("thumbnailUrl", thumb)
+            addProperty("type", "STREAM")
+            if (!uploader.isNullOrBlank()) addProperty("uploaderName", uploader)
+            if (!uploaderId.isNullOrBlank()) {
+                addProperty("uploaderUrl", "https://www.youtube.com/channel/$uploaderId")
+            }
+            addProperty("duration", durationSec)
+            addProperty("viewCount", viewText?.let(::parseApproxCount) ?: -1)
+            if (!uploadDate.isNullOrBlank()) addProperty("uploadDate", uploadDate)
+            addProperty("isLive", isLive)
+            addProperty("isShort", false)
+            addProperty("contentAvailability", "AVAILABLE")
+        }
+    }
+
+    private fun collectPlaylists(
+        element: JsonElement?,
+        out: MutableMap<String, PlaylistSummary>,
+    ) {
+        if (element == null || element.isJsonNull) return
+        if (element.isJsonArray) {
+            for (item in element.asJsonArray) collectPlaylists(item, out)
+            return
+        }
+        if (!element.isJsonObject) return
+        val obj = element.asJsonObject
+
+        obj.getAsJsonObject("tileRenderer")?.let { tile ->
+            parseTilePlaylist(tile)?.let { summary ->
+                out.putIfAbsent(summary.id, summary)
+            }
+        }
+        for (key in PLAYLIST_RENDERER_KEYS) {
+            obj.getAsJsonObject(key)?.let { pr ->
+                val rawId = pr.str("playlistId") ?: return@let
+                val cleanId = rawId.removePrefix("VL").trim()
+                if (cleanId.isBlank() || isBuiltInNoiseId(cleanId)) return@let
+                val title = readText(pr.get("title")) ?: cleanId
+                val thumb = bestThumbnail(pr.getAsJsonObject("thumbnail"))
+                    ?: pr.getAsJsonArray("thumbnails")?.firstOrNull()
+                        ?.takeIf { it.isJsonObject }?.asJsonObject
+                        ?.let(::bestThumbnail)
+                val count = readText(pr.get("videoCountText"))
+                    ?.filter { it.isDigit() }?.toIntOrNull()
+                    ?: pr.str("videoCount")?.filter { it.isDigit() }?.toIntOrNull()
+                    ?: readText(pr.get("videoCountShortText"))
+                        ?.filter { it.isDigit() }?.toIntOrNull()
+                    ?: 1
+                out.putIfAbsent(cleanId, PlaylistSummary(cleanId, title, thumb, count))
+            }
+        }
+        for ((_, value) in obj.entrySet()) {
+            collectPlaylists(value, out)
+        }
+    }
+
+    private fun parseTilePlaylist(tile: JsonObject): PlaylistSummary? {
+        val contentType = tile.str("contentType")
+        val onSelect = tile.getAsJsonObject("onSelectCommand")
+        val browseId = onSelect?.getAsJsonObject("browseEndpoint")?.str("browseId")
+        val watchPlaylistId = onSelect?.getAsJsonObject("watchEndpoint")?.str("playlistId")
+            ?: onSelect?.getAsJsonObject("watchPlaylistEndpoint")?.str("playlistId")
+
+        val isPlaylist = contentType == "TILE_CONTENT_TYPE_PLAYLIST" ||
+            (browseId != null && browseId.startsWith("VL")) ||
+            (!watchPlaylistId.isNullOrBlank() &&
+                onSelect?.getAsJsonObject("watchEndpoint")?.str("videoId").isNullOrBlank())
+        if (!isPlaylist) return null
+
+        val rawId = when {
+            !watchPlaylistId.isNullOrBlank() -> watchPlaylistId
+            browseId != null && browseId.startsWith("VL") -> browseId.removePrefix("VL")
+            else -> return null
+        }.trim()
+        if (rawId.isBlank() || isBuiltInNoiseId(rawId)) return null
+
+        val header = tile.getAsJsonObject("header")?.getAsJsonObject("tileHeaderRenderer")
+        val meta = tile.getAsJsonObject("metadata")?.getAsJsonObject("tileMetadataRenderer")
+        val title = readText(meta?.get("title"))
+            ?: readText(header?.get("title"))
+            ?: when (rawId) {
+                "WL" -> "Watch Later"
+                "LL" -> "Liked Videos"
+                else -> rawId
+            }
+        val thumb = bestThumbnail(header?.getAsJsonObject("thumbnail"))
+
+        var count = 0
+        header?.getAsJsonArray("thumbnailOverlays")?.forEach { ov ->
+            val txt = ov?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.getAsJsonObject("thumbnailOverlayTimeStatusRenderer")
+                ?.get("text")
+            val parsed = readText(txt)?.filter { it.isDigit() }?.toIntOrNull()
+            if (parsed != null && parsed > count) count = parsed
+        }
+        if (count == 0) {
+            extractTileLines(meta).forEach { line ->
+                val digits = line.filter { it.isDigit() }
+                val lower = line.lowercase(Locale.US)
+                if (digits.isNotEmpty() && (lower.contains("video") || lower.contains("vídeo"))) {
+                    digits.toIntOrNull()?.let { if (it > count) count = it }
+                }
+            }
+        }
+        // Keep the playlist visible even if TV didn't echo the numeric count.
+        if (count == 0) count = 1
+
+        return PlaylistSummary(rawId, title, thumb, count)
+    }
+
+    private fun isBuiltInNoiseId(id: String): Boolean =
+        id.startsWith("RD") || id == "LM"
+
+    private fun collectSubscribedChannelIds(element: JsonElement?, out: MutableSet<String>) {
+        if (element == null || element.isJsonNull) return
+        if (element.isJsonArray) {
+            for (item in element.asJsonArray) collectSubscribedChannelIds(item, out)
+            return
+        }
+        if (!element.isJsonObject) return
+        val obj = element.asJsonObject
+
+        for (key in CHANNEL_RENDERER_KEYS) {
+            obj.getAsJsonObject(key)?.let { ch ->
+                val cid = ch.str("channelId")
+                    ?: ch.getAsJsonObject("navigationEndpoint")
+                        ?.getAsJsonObject("browseEndpoint")
+                        ?.str("browseId")
+                if (cid != null && cid.startsWith("UC")) out.add(cid)
+            }
+        }
+        obj.getAsJsonObject("tileRenderer")?.let { tile ->
+            val browseId = tile.getAsJsonObject("onSelectCommand")
+                ?.getAsJsonObject("browseEndpoint")
+                ?.str("browseId")
+            val isChannel = tile.str("contentType") == "TILE_CONTENT_TYPE_CHANNEL"
+            if (browseId != null && browseId.startsWith("UC") && isChannel) {
+                out.add(browseId)
+            }
+        }
+        for ((_, value) in obj.entrySet()) {
+            collectSubscribedChannelIds(value, out)
+        }
+    }
+
+    private fun findContinuationToken(element: JsonElement?): String? {
+        if (element == null || element.isJsonNull) return null
+        if (element.isJsonArray) {
+            for (item in element.asJsonArray) {
+                findContinuationToken(item)?.let { return it }
+            }
+            return null
+        }
+        if (!element.isJsonObject) return null
+        val obj = element.asJsonObject
+
+        obj.getAsJsonObject("nextContinuationData")?.str("continuation")?.takeIf { it.isNotBlank() }?.let { return it }
+        obj.getAsJsonObject("reloadContinuationData")?.str("continuation")?.takeIf { it.isNotBlank() }?.let { return it }
+        obj.getAsJsonObject("continuationCommand")?.str("token")?.takeIf { it.isNotBlank() }?.let { return it }
+
+        for ((_, value) in obj.entrySet()) {
+            findContinuationToken(value)?.let { return it }
+        }
+        return null
+    }
+
+    private fun extractTileLines(meta: JsonObject?): List<String> {
+        val lines = meta?.getAsJsonArray("lines") ?: return emptyList()
+        val result = ArrayList<String>()
+        for (lineEl in lines) {
+            val items = lineEl?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.getAsJsonObject("lineRenderer")
+                ?.getAsJsonArray("items")
+                ?: continue
+            val parts = ArrayList<String>()
+            for (itemEl in items) {
+                val item = itemEl?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.getAsJsonObject("lineItemRenderer")
+                    ?: continue
+                readText(item.get("text"))?.let { parts.add(it) }
+            }
+            val joined = parts.joinToString(" · ").trim()
+            if (joined.isNotEmpty()) result.add(joined)
+        }
+        return result
+    }
+
+    private fun findChannelIdInMenu(tile: JsonObject): String? {
+        val items = tile.getAsJsonObject("menu")?.getAsJsonObject("menuRenderer")
+            ?.getAsJsonArray("items")
+            ?: tile.getAsJsonObject("onLongPressCommand")
+                ?.getAsJsonObject("showMenuCommand")
+                ?.getAsJsonObject("menu")
+                ?.getAsJsonObject("menuRenderer")
+                ?.getAsJsonArray("items")
+            ?: return null
+        for (el in items) {
+            val browseId = el?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.getAsJsonObject("menuNavigationItemRenderer")
+                ?.getAsJsonObject("navigationEndpoint")
+                ?.getAsJsonObject("browseEndpoint")
+                ?.str("browseId")
+            if (browseId != null && browseId.startsWith("UC")) return browseId
+        }
+        return null
+    }
+
+    // --- Generic JSON helpers -------------------------------------------------
+
+    private fun findFirstObject(element: JsonElement?, key: String): JsonObject? {
+        if (element == null || element.isJsonNull) return null
+        if (element.isJsonObject) {
+            val obj = element.asJsonObject
+            val hit = obj.get(key)
+            if (hit != null && hit.isJsonObject) return hit.asJsonObject
+            for ((_, value) in obj.entrySet()) {
+                findFirstObject(value, key)?.let { return it }
+            }
+        } else if (element.isJsonArray) {
+            for (item in element.asJsonArray) {
+                findFirstObject(item, key)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun collectObjects(element: JsonElement?, key: String, out: MutableList<JsonObject>) {
+        if (element == null || element.isJsonNull) return
+        if (element.isJsonObject) {
+            val obj = element.asJsonObject
+            val hit = obj.get(key)
+            if (hit != null && hit.isJsonObject) out.add(hit.asJsonObject)
+            for ((_, value) in obj.entrySet()) collectObjects(value, key, out)
+        } else if (element.isJsonArray) {
+            for (item in element.asJsonArray) collectObjects(item, key, out)
+        }
+    }
+
+    private fun readText(el: JsonElement?): String? {
+        if (el == null || el.isJsonNull) return null
+        if (el.isJsonPrimitive) return el.asString.takeIf { it.isNotBlank() }
+        if (!el.isJsonObject) return null
+        val obj = el.asJsonObject
+        obj.str("simpleText")?.takeIf { it.isNotBlank() }?.let { return it }
+        obj.str("content")?.takeIf { it.isNotBlank() }?.let { return it }
+        val runs = obj.getAsJsonArray("runs") ?: return null
+        val joined = buildString {
+            for (r in runs) {
+                if (r.isJsonObject) r.asJsonObject.str("text")?.let { append(it) }
+            }
+        }.trim()
+        return joined.ifEmpty { null }
+    }
+
+    private fun bestThumbnail(container: JsonObject?): String? {
+        if (container == null) return null
+        val arr = container.getAsJsonArray("thumbnails")
+            ?: container.getAsJsonObject("heroPlaylistThumbnailRenderer")
+                ?.getAsJsonObject("thumbnail")
+                ?.getAsJsonArray("thumbnails")
+            ?: return null
+        var bestUrl: String? = null
+        var bestArea = -1
+        for (el in arr) {
+            if (!el.isJsonObject) continue
+            val o = el.asJsonObject
+            val u = o.str("url") ?: continue
+            val w = o.get("width")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
+            val h = o.get("height")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
+            val area = w * h
+            if (area >= bestArea) {
+                bestArea = area
+                bestUrl = if (u.startsWith("//")) "https:$u" else u
+            }
+        }
+        return bestUrl
+    }
+
+    private fun parseDurationText(text: String?): Int? {
+        if (text.isNullOrBlank()) return null
+        val parts = text.trim().split(":").mapNotNull { it.toIntOrNull() }
+        return when (parts.size) {
+            2 -> parts[0] * 60 + parts[1]
+            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+            else -> null
+        }
+    }
+
+    private fun parseApproxCount(raw: String): Int {
+        val cleaned = raw.lowercase(Locale.US)
+            .replace("views", "")
+            .replace("visualizações", "")
+            .replace("visualizacoes", "")
+            .replace("de", "")
+            .trim()
+        val match = COUNT_REGEX.find(cleaned) ?: return -1
+        val numStr = match.groupValues[1].replace(",", ".").replace(" ", "")
+        val num = numStr.toDoubleOrNull() ?: return -1
+        val suffix = match.groupValues[2].trim()
+        val mult = when (suffix) {
+            "k", "mil" -> 1_000.0
+            "m", "mi", "mln" -> 1_000_000.0
+            "b", "bi" -> 1_000_000_000.0
+            else -> 1.0
+        }
+        return (num * mult).toLong().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    private fun JsonObject.str(key: String): String? =
+        get(key)?.takeIf { it.isJsonPrimitive }?.asString
+
+    companion object {
+        private const val TAG = "SmartTubeAccount"
+        const val TV_TOKEN_PREFIX = "tv:"
+        private const val TV_CLIENT_ID = "7"
+        private const val TV_CLIENT_VERSION = "7.20260901.15.00"
+        private const val WEB_CLIENT_VERSION = "2.20250115.01.00"
+        private const val WEB_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+
+        private val COUNT_REGEX = Regex("""(\d+(?:[.,]\d+)?)\s*(k|m|b|mil|mi|bi|mln)?""")
+
+        private val VIDEO_RENDERER_KEYS = listOf(
+            "playlistVideoRenderer",
+            "gridVideoRenderer",
+            "compactVideoRenderer",
+            "videoRenderer",
+            "pivotVideoRenderer",
+            "reelItemRenderer",
+        )
+        private val PLAYLIST_RENDERER_KEYS = listOf(
+            "gridPlaylistRenderer",
+            "pivotPlaylistRenderer",
+            "compactPlaylistRenderer",
+            "playlistRenderer",
+        )
+        private val CHANNEL_RENDERER_KEYS = listOf(
+            "pivotChannelRenderer",
+            "gridChannelRenderer",
+            "compactChannelRenderer",
+        )
+    }
+}
