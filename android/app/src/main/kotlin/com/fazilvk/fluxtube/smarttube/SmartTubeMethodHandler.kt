@@ -72,7 +72,10 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
                     ?: return result.error("MISSING_ARG", "Replies page token is required", null)
                 launchString(result) { engine.getCommentReplies(replyKey) }
             }
-            "getHomeFeed" -> launchString(result) { engine.getHomeFeed() }
+            "getHomeFeed" -> {
+                val continuation = call.argument<String>("continuation")
+                launchString(result) { engine.getHomeFeed(continuation) }
+            }
             "getShorts" -> {
                 val continuation = call.argument<String>("nextPage")
                 launchString(result) { engine.getShorts(continuation) }

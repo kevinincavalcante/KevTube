@@ -323,7 +323,10 @@ class TrendingBloc extends Bloc<TrendingEvent, TrendingState> {
         resultsPerQuery: 3,
         queryLimit: state.personalizedFeedQueryOffset +
             3, // Get all queries including new ones
-        page: 1,
+        // Page 2+ continues the SmartTube native Home walk; the
+        // search-accumulation path ignores `page` (it grows via
+        // queryLimit above), so this is safe for every service.
+        page: 2,
       );
 
       result.fold(

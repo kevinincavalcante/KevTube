@@ -106,15 +106,27 @@ class SmartTubeChannel {
   }
 
   /// Native InnerTube Home feed via SmartTube V2 (`loadHome(HOME)`).
-  static Future<List<NewPipeTrendingResp>> getHomeFeed() async {
-    final raw = await _channel.invokeMethod<String>('getHomeFeed');
-    if (raw == null) return [];
+  /// One page of the native SmartTube Home feed plus its continuation
+  /// token (`st:`-prefixed, engine-local). Pass [continuation] back for
+  /// the next page. Previously the token was dropped here, which capped
+  /// the home feed at its first page forever.
+  static Future<(List<NewPipeTrendingResp>, String?)> getHomeFeed({
+    String? continuation,
+  }) async {
+    final raw = await _channel.invokeMethod<String>(
+      'getHomeFeed',
+      {'continuation': continuation},
+    );
+    if (raw == null) return (<NewPipeTrendingResp>[], null);
     final json = jsonDecode(raw) as Map<String, dynamic>;
     final videos = json['videos'] as List<dynamic>?;
-    if (videos == null) return [];
-    return videos
-        .map((v) => NewPipeTrendingResp.fromJson(v as Map<String, dynamic>))
-        .toList();
+    if (videos == null) return (<NewPipeTrendingResp>[], null);
+    return (
+      videos
+          .map((v) => NewPipeTrendingResp.fromJson(v as Map<String, dynamic>))
+          .toList(),
+      json['nextPage'] as String?,
+    );
   }
 
   /// Native InnerTube Shorts feed via SmartTube V2 (`loadHome(SHORTS)`).

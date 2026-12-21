@@ -79,7 +79,8 @@ class _FeedVideoSectionState extends State<FeedVideoSection> {
         if (showHero && index == 0) {
           final hero = widget.trendingState.feedResult.first;
           final String videoId = hero.url!.split('=').last;
-          final String channelId = hero.uploaderUrl!.split("/").last;
+          final String channelId =
+              hero.uploaderUrl?.split("/").last ?? '';
           final bool isLive = hero.duration == -1;
           return AnimatedListItem(
             index: 0,
@@ -106,7 +107,7 @@ class _FeedVideoSectionState extends State<FeedVideoSection> {
         final feed = widget.trendingState.feedResult[contentIndex + heroOffset];
         final String videoId = feed.url!.split('=').last;
 
-        final String channelId = feed.uploaderUrl!.split("/").last;
+        final String channelId = feed.uploaderUrl?.split("/").last ?? '';
         final bool isSubscribed = widget.subscribeState.subscribedChannels
             .any((channel) => channel.id == channelId);
         return HomeVideoInfoCardWidget(
@@ -136,9 +137,11 @@ class _FeedVideoSectionState extends State<FeedVideoSection> {
             channelThumbnailUrl: feed.uploaderAvatar,
             channelId: channelId,
             uploaderVerified: feed.uploaderVerified)));
+    // Same empty-channelId route guard as the personalized feed: the
+    // watch route needs a non-empty second segment.
     context.goNamed('watch', pathParameters: {
       'videoId': videoId,
-      'channelId': channelId,
+      'channelId': channelId.isEmpty ? 'unknown' : channelId,
     });
   }
 

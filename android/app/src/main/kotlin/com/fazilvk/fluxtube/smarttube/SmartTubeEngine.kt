@@ -169,12 +169,15 @@ class SmartTubeEngine(private val appContext: Context) {
 
     // --- Home feed & Shorts ---------------------------------------------------
 
-    fun getHomeFeed(): String {
+    fun getHomeFeed(continuation: String?): String {
         val started = System.currentTimeMillis()
         val context = requestContext()
+        val rawContinuation = continuation?.removePrefix(SMARTTUBE_TOKEN_PREFIX)
+            ?.takeIf { it.isNotBlank() }
         val result = loadHome(
             section = HomeSection.HOME,
             context = context,
+            continuation = rawContinuation,
             http = httpBridge,
         )
         if (!result.ok) {
@@ -201,7 +204,10 @@ class SmartTubeEngine(private val appContext: Context) {
                     putStr("thumbnailUrl", item.thumbnail ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg")
                     putStr("type", "STREAM")
                     putStr("uploaderName", item.author)
-                    putStr("uploaderUrl", item.channelId?.let { "https://www.youtube.com/channel/$it" })
+                    // Blank channelId (TV hero items carry none) must omit
+                    // uploaderUrl entirely: "…/channel/" derives an empty
+                    // channelId in Dart and breaks the watch route.
+                    putStr("uploaderUrl", item.channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" })
                     putStr("uploaderAvatarUrl", item.authorThumbnail)
                     putNum("duration", parseDurationText(item.duration) ?: -1)
                     putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
@@ -258,7 +264,7 @@ class SmartTubeEngine(private val appContext: Context) {
                     putStr("thumbnailUrl", item.thumbnail ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg")
                     putStr("type", "STREAM")
                     putStr("uploaderName", item.author)
-                    putStr("uploaderUrl", item.channelId?.let { "https://www.youtube.com/channel/$it" })
+                    putStr("uploaderUrl", item.channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" })
                     putStr("uploaderAvatarUrl", item.authorThumbnail)
                     putNum("duration", parseDurationText(item.duration) ?: -1)
                     putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
@@ -399,7 +405,7 @@ class SmartTubeEngine(private val appContext: Context) {
                     putStr("uploaderName", item.author)
                     putStr(
                         "uploaderUrl",
-                        item.channelId?.let { "https://www.youtube.com/channel/$it" },
+                        item.channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" },
                     )
                     putStr("uploaderAvatarUrl", item.authorThumbnail)
                     putNum("duration", parseDurationText(item.duration) ?: -1)
@@ -640,7 +646,7 @@ class SmartTubeEngine(private val appContext: Context) {
                     putStr("thumbnailUrl", item.thumbnail)
                     putStr("type", "STREAM")
                     putStr("uploaderName", item.author)
-                    putStr("uploaderUrl", item.channelId?.let { "https://www.youtube.com/channel/$it" })
+                    putStr("uploaderUrl", item.channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" })
                     putStr("uploaderAvatarUrl", item.authorThumbnail)
                     putNum("duration", parseDurationText(item.duration) ?: -1)
                     putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
@@ -883,7 +889,7 @@ class SmartTubeEngine(private val appContext: Context) {
         root.putStr("title", watch?.title ?: details?.title)
         root.putStr("description", watch?.description ?: details?.description)
         root.putStr("uploaderName", watch?.author ?: details?.author)
-        root.putStr("uploaderUrl", channelId?.let { "https://www.youtube.com/channel/$it" })
+        root.putStr("uploaderUrl", channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" })
         root.putStr("uploaderAvatarUrl", watch?.authorThumbnail)
         root.putStr("thumbnailUrl", details?.thumbnail ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
         root.putNum("duration", details?.durationSeconds?.toInt())
@@ -936,7 +942,7 @@ class SmartTubeEngine(private val appContext: Context) {
                 putStr("uploaderName", item.author)
                 putStr(
                     "uploaderUrl",
-                    item.channelId?.let { "https://www.youtube.com/channel/$it" },
+                    item.channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" },
                 )
                 putStr("uploaderAvatarUrl", item.authorThumbnail)
                 putNum("duration", parseDurationText(item.duration) ?: -1)

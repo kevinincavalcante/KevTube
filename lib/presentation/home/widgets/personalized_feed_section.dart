@@ -87,9 +87,14 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
     // Track video watch
     context.read<SavedBloc>().add(SavedEvent.trackVideoWatch(videoId: videoId));
 
+    // The watch route requires a non-empty channelId segment. Items whose
+    // source carries no channel (SmartTube TV hero items) would navigate
+    // to /watch/<id> and die with a GoException "no routes" page; land on
+    // a placeholder segment instead (subscribe state just reads as
+    // not-subscribed for that one video).
     context.goNamed('watch', pathParameters: {
       'videoId': videoId,
-      'channelId': channelId,
+      'channelId': channelId.isEmpty ? 'unknown' : channelId,
     });
   }
 

@@ -21,6 +21,15 @@ class HomeRecommendationImpl implements HomeRecommendationService {
 
   HomeRecommendationImpl(this.userPreferencesService, this.searchService);
 
+  // SmartTube native Home pagination state. The engine hands back an
+  // opaque continuation per page; page 1 (re)starts the walk, page 2+
+  // (TrendingBloc LoadMorePersonalizedFeed) continues it. Seen ids guard
+  // against shelf overlap between pages.
+  String? _smartTubeHomeNextPage;
+  bool _smartTubeHomeExhausted = false;
+  bool _smartTubeHomeActive = false;
+  final Set<String> _smartTubeHomeSeenIds = {};
+
   @override
   Future<Either<MainFailure, List<NewPipeSearchItem>>> getPersonalizedFeed({
     required String profileName,
@@ -39,7 +48,7 @@ class HomeRecommendationImpl implements HomeRecommendationService {
       // so this must not be gated on the GrayJay *service* alone.
       if (isOnDeviceYouTubeService(serviceType) &&
           await GrayJayChannel.getAuthStatus()) {
-        final mapped = await _fetchOnDeviceHomeFeed(serviceType);
+        final mapped = await _fetchOnDeviceHomeFeed(serviceType, page: page);
         if (mapped != null) return Right(mapped);
       }
 
@@ -129,40 +138,92 @@ class HomeRecommendationImpl implements HomeRecommendationService {
     }
   }
 
+  /// Maps one SmartTube home page, dropping ids already seen on earlier
+  /// pages of the walk (shelves repeat items across continuations).
+  List<NewPipeSearchItem> _mapSmartTubeHomeItems(
+      List<NewPipeTrendingResp> items) {
+    final mapped = <NewPipeSearchItem>[];
+    for (final v in items) {
+      final url = v.url ?? '';
+      final id = url.contains('/shorts/')
+          ? url.split('/').last
+          : url.split('v=').last.split('&').first;
+      if (id.isEmpty || !_smartTubeHomeSeenIds.add(id)) continue;
+      mapped.add(NewPipeSearchItem(
+        url: v.url,
+        name: v.name,
+        thumbnailUrl: v.thumbnailUrl,
+        type: v.type ?? 'STREAM',
+        uploaderName: v.uploaderName,
+        uploaderUrl: v.uploaderUrl,
+        uploaderAvatarUrl: v.uploaderAvatarUrl,
+        uploaderVerified: v.uploaderVerified,
+        duration: v.duration,
+        viewCount: v.viewCount,
+        uploadDate: v.uploadDate,
+        isLive: v.isLive,
+        isShort: v.isShort,
+        contentAvailability: v.contentAvailability,
+      ));
+    }
+    return mapped;
+  }
+
   /// Tries SmartTube native Home browse first (no QuickJS mutex), falling
-  /// back to GrayJay when SmartTube fails or returns empty.
-  Future<List<NewPipeSearchItem>?> _fetchOnDeviceHomeFeed(String serviceType) async {
+  /// back to GrayJay when SmartTube fails or returns empty. Page 1 starts
+  /// (or restarts) the SmartTube continuation walk; page 2+ continues it.
+  Future<List<NewPipeSearchItem>?> _fetchOnDeviceHomeFeed(
+    String serviceType, {
+    int page = 1,
+  }) async {
     if (serviceType == YouTubeServices.smarttube.name) {
       try {
-        final stItems = await SmartTubeChannel.getHomeFeed();
+        // Continuation walk (page 2+ from LoadMorePersonalizedFeed): keep
+        // fetching while pages yield only already-seen items (shelf
+        // overlap), but never loop unboundedly on a stuck token.
+        if (page > 1 && _smartTubeHomeActive) {
+          if (_smartTubeHomeExhausted || _smartTubeHomeNextPage == null) {
+            return const [];
+          }
+          var items = <NewPipeSearchItem>[];
+          var hops = 0;
+          while (items.isEmpty && !_smartTubeHomeExhausted && hops < 3) {
+            hops++;
+            final (pageItems, next) = await SmartTubeChannel.getHomeFeed(
+                continuation: _smartTubeHomeNextPage);
+            _smartTubeHomeNextPage = next;
+            if (next == null) _smartTubeHomeExhausted = true;
+            items = _mapSmartTubeHomeItems(pageItems);
+          }
+          log('[Recommendation] SmartTube home continuation -> ${items.length} new items');
+          return items;
+        }
+        final (stItems, next) = await SmartTubeChannel.getHomeFeed();
         if (stItems.isNotEmpty) {
           debugPrint('[KevTube] SmartTube getHomeFeed() OK (${stItems.length} items)');
-          return stItems
-              .map((v) => NewPipeSearchItem(
-                    url: v.url,
-                    name: v.name,
-                    thumbnailUrl: v.thumbnailUrl,
-                    type: v.type ?? 'STREAM',
-                    uploaderName: v.uploaderName,
-                    uploaderUrl: v.uploaderUrl,
-                    uploaderAvatarUrl: v.uploaderAvatarUrl,
-                    uploaderVerified: v.uploaderVerified,
-                    duration: v.duration,
-                    viewCount: v.viewCount,
-                    uploadDate: v.uploadDate,
-                    isLive: v.isLive,
-                    isShort: v.isShort,
-                    contentAvailability: v.contentAvailability,
-                  ))
-              .toList();
+          _smartTubeHomeActive = true;
+          _smartTubeHomeNextPage = next;
+          _smartTubeHomeExhausted = next == null;
+          _smartTubeHomeSeenIds.clear();
+          return _mapSmartTubeHomeItems(stItems);
         }
+        _smartTubeHomeActive = false;
         debugPrint('[KevTube] SmartTube getHomeFeed() returned 0 items; falling back to GrayJay');
       } catch (e) {
         debugPrint('[KevTube] SmartTube getHomeFeed() failed; falling back to GrayJay: $e');
+        if (page > 1 && _smartTubeHomeActive) {
+          _smartTubeHomeExhausted = true;
+          return const [];
+        }
+        _smartTubeHomeActive = false;
       }
     }
 
     try {
+      // The GrayJay binding exposes no home continuation: page 2+ ends the
+      // walk here (empty success -> bloc marks no-more-content) instead of
+      // refetching the identical first page just to dedupe it away.
+      if (page > 1) return const [];
       var homeItems = await GrayJayChannel.getHomeFeed();
       if (homeItems.isEmpty) {
         debugPrint('[KevTube] GrayJay getHomeFeed() returned 0 items, retrying once...');
