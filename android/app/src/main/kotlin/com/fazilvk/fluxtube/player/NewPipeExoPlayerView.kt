@@ -37,6 +37,25 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.platform.PlatformView
 
+import java.util.concurrent.ConcurrentHashMap
+
+object StreamClientRegistry {
+    private val clients = ConcurrentHashMap<String, Pair<String, String>>()
+
+    fun set(videoId: String, client: String, userAgent: String) {
+        if (videoId.isBlank() || userAgent.isBlank()) return
+        if (clients.size > 64) clients.clear()
+        clients[videoId] = client to userAgent
+    }
+
+    fun clear(videoId: String?) {
+        if (!videoId.isNullOrBlank()) clients.remove(videoId)
+    }
+
+    fun get(videoId: String?): Pair<String, String>? =
+        if (videoId.isNullOrBlank()) null else clients[videoId]
+}
+
 @UnstableApi
 object NewPipeSharedExoPlayer {
     private var player: ExoPlayer? = null
@@ -181,7 +200,7 @@ class NewPipeExoPlayerView(
         .setCache(NewPipeSharedExoPlayer.cache(context))
         .setUpstreamDataSourceFactory(YouTubeChunkedHttpDataSource.Factory(httpDataSourceFactory))
         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-    private val liveDataSourceFactory: DataSource.Factory = DefaultHttpDataSource.Factory()
+    private val liveDataSourceFactory = DefaultHttpDataSource.Factory()
         .setUserAgent(USER_AGENT)
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(30_000)
@@ -236,7 +255,8 @@ class NewPipeExoPlayerView(
                     "httpStatus" to httpStatus,
                     "isPlaylistStuck" to isPlaylistStuck,
                     "sourceType" to sourceType,
-                    "isLive" to isLive
+                    "isLive" to isLive,
+                    "client" to activeClientName
                 )
             )
             if (isPlaylistStuck && isLive) {
@@ -254,6 +274,7 @@ class NewPipeExoPlayerView(
 
     private var sourceType = ""
     private var isLive = false
+    private var activeClientName = "default"
 
     init {
         channel.setMethodCallHandler(this)
@@ -363,6 +384,22 @@ class NewPipeExoPlayerView(
         sourceType = params["sourceType"] as? String ?: "progressive"
         isLive = params["isLive"] as? Boolean ?: false
         val sourceKey = params["sourceKey"] as? String
+        val videoId = (params["videoId"] as? String)?.takeIf { it.isNotBlank() }
+            ?: sourceKey?.substringBefore('|')?.takeIf { it.isNotBlank() }
+        val clearUserAgent = params["clearUserAgent"] as? Boolean ?: false
+        if (clearUserAgent) {
+            StreamClientRegistry.clear(videoId)
+        }
+        val explicitUa = (params["userAgent"] as? String)?.takeIf { it.isNotBlank() }
+        val registered = if (clearUserAgent) null else StreamClientRegistry.get(videoId)
+        val effectiveUserAgent = explicitUa ?: registered?.second ?: USER_AGENT
+        activeClientName = when {
+            explicitUa != null -> "explicit"
+            registered != null -> registered.first
+            else -> "default"
+        }
+        httpDataSourceFactory.setUserAgent(effectiveUserAgent)
+        liveDataSourceFactory.setUserAgent(effectiveUserAgent)
         val startPositionMs = (params["startPositionMs"] as? Number)?.toLong() ?: 0L
         val playWhenReady = params["playWhenReady"] as? Boolean ?: true
         playerView.resizeMode = resizeModeFrom(params["fitMode"] as? String)

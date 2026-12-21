@@ -285,7 +285,13 @@ class SmartTubeEngine(private val appContext: Context) {
         }
 
         val watch = awaitWatch(watchFuture)
-        val json = buildResponseJson(videoId, load, watch)
+        val clientUa = userAgentForClient(load.client)
+        com.fazilvk.fluxtube.player.StreamClientRegistry.set(
+            videoId,
+            load.client.name,
+            clientUa,
+        )
+        val json = buildResponseJson(videoId, load, watch, clientUa)
         Log.d(
             TAG,
             "getStreamInfo($videoId, fast=$fast) completed in " +
@@ -452,11 +458,18 @@ class SmartTubeEngine(private val appContext: Context) {
         return value!!
     }
 
-    private fun buildResponseJson(videoId: String, load: PlaybackLoad, watch: WatchPage?): String {
+    private fun buildResponseJson(
+        videoId: String,
+        load: PlaybackLoad,
+        watch: WatchPage?,
+        clientUa: String,
+    ): String {
         val answer = load.answer!!
         val details = answer.details
         val channelId = details?.channelId ?: watch?.channelId
         val root = JsonObject()
+        root.putStr("client", load.client.name)
+        root.putStr("userAgent", clientUa)
         root.putStr("id", details?.videoId ?: videoId)
         root.putStr("title", watch?.title ?: details?.title)
         root.putStr("description", watch?.description ?: details?.description)
@@ -838,6 +851,33 @@ class SmartTubeEngine(private val appContext: Context) {
     private fun deviceLanguageCode(): String {
         val lang = Locale.getDefault().language.orEmpty().lowercase(Locale.US)
         return if (lang.length in 2..3) lang else "pt"
+    }
+
+    /**
+     * YouTube's googlevideo.com CDN enforces User-Agent alignment with the
+     * client that issued the /player response. Mirrors MediaServiceCore's
+     * PlayerRequest.kt specs without requiring a newer library symbol.
+     */
+    private fun userAgentForClient(client: PlayerClient): String = when (client.name) {
+        "VISIONOS" ->
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 " +
+                "(KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+        "WEB" ->
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        "WEB_EMBED", "WEB_SAFARI" ->
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 " +
+                "(KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
+        "TV" ->
+            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold " +
+                "(unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)"
+        "TV_TIZEN" ->
+            "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 " +
+                "(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1"
+        "ANDROID_VR" ->
+            "com.google.android.apps.youtube.vr.oculus/1.65.10 " +
+                "(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+        else -> DESKTOP_UA
     }
 
     private companion object {

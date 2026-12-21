@@ -390,7 +390,41 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
         }
       }
 
-      // 2. Fast fallback (~600ms): try NewPipe Extractor directly.
+      // 2. Fallback: GrayJay (PoToken + FUTO cookies). Tried before NewPipe
+      //    because NewPipe frequently hits anonymous IP bot-blocks.
+      if (!_triedGrayJayFallback) {
+        _triedGrayJayFallback = true;
+        LogCollector().log(
+          'Recovering from HTTP ${httpStatus ?? "error"} on ${widget.videoId}: retrying via GrayJay',
+          tag: 'PLAYER',
+        );
+        final freshInfo = await GrayJayChannel.getStreamInfo(widget.videoId);
+        final resolved = _resolver.resolve(
+          watchResp: freshInfo,
+          preferredQuality:
+              _currentQuality == 'Auto' ? _initialQuality() : _currentQuality,
+          preferHighQuality: true,
+          preferAdaptive: _currentQuality == 'Auto',
+        );
+        if (resolved.isValid && mounted) {
+          _config = resolved;
+          setState(() {
+            _errorMessage = null;
+            _isBuffering = true;
+          });
+          await _channel?.invokeMethod(
+            'load',
+            _sourceParams(keepPosition: true, clearUserAgent: true),
+          );
+          LogCollector().log(
+            'Recovered ${widget.videoId} via GrayJay (${_sourceTypeName(resolved.sourceType)})',
+            tag: 'PLAYER',
+          );
+          return;
+        }
+      }
+
+      // 3. Final fallback: NewPipe Extractor directly.
       if (!_triedNewPipeFallback && Platform.isAndroid) {
         _triedNewPipeFallback = true;
         try {
@@ -404,8 +438,8 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
             {'id': widget.videoId},
           );
           if (raw != null && raw.isNotEmpty) {
-            final freshInfo =
-                NewPipeWatchResp.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+            final freshInfo = NewPipeWatchResp.fromJson(
+                jsonDecode(raw) as Map<String, dynamic>);
             final resolved = _resolver.resolve(
               watchResp: freshInfo,
               preferredQuality: _currentQuality == 'Auto'
@@ -422,7 +456,7 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
               });
               await _channel?.invokeMethod(
                 'load',
-                _sourceParams(keepPosition: true),
+                _sourceParams(keepPosition: true, clearUserAgent: true),
               );
               LogCollector().log(
                 'Recovered ${widget.videoId} via NewPipe (${_sourceTypeName(resolved.sourceType)})',
@@ -437,37 +471,6 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
             tag: 'PLAYER',
           );
         }
-      }
-
-      // 3. Final fallback: GrayJay (PoToken + FUTO cookies).
-      if (!_triedGrayJayFallback) {
-        _triedGrayJayFallback = true;
-        LogCollector().log(
-          'Recovering from HTTP ${httpStatus ?? "error"} on ${widget.videoId}: retrying via GrayJay',
-          tag: 'PLAYER',
-        );
-        final freshInfo = await GrayJayChannel.getStreamInfo(widget.videoId);
-        final resolved = _resolver.resolve(
-          watchResp: freshInfo,
-          preferredQuality:
-              _currentQuality == 'Auto' ? _initialQuality() : _currentQuality,
-          preferHighQuality: true,
-          preferAdaptive: _currentQuality == 'Auto',
-        );
-        if (!resolved.isValid || !mounted) return;
-        _config = resolved;
-        setState(() {
-          _errorMessage = null;
-          _isBuffering = true;
-        });
-        await _channel?.invokeMethod(
-          'load',
-          _sourceParams(keepPosition: true),
-        );
-        LogCollector().log(
-          'Recovered ${widget.videoId} via GrayJay (${_sourceTypeName(resolved.sourceType)})',
-          tag: 'PLAYER',
-        );
       }
     } catch (e) {
       LogCollector().log(
@@ -506,9 +509,12 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   Map<String, Object?> _sourceParams({
     bool keepPosition = false,
     int? startPositionMs,
+    bool clearUserAgent = false,
   }) {
     final subtitle = _selectedSubtitle;
     return {
+      'videoId': widget.videoId,
+      'clearUserAgent': clearUserAgent,
       'sourceType': _sourceTypeName(_config.sourceType),
       'sourceKey': _sourceKey,
       'videoUrl': _config.videoUrl,
@@ -628,8 +634,9 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
           final args = Map<String, dynamic>.from(call.arguments as Map);
           final errorCode = args['code'] as String?;
           final httpStatus = args['httpStatus'];
+          final client = args['client'];
           LogCollector().log(
-            'ExoPlayer error (${widget.videoId}, live=${_config.isLive}, src=${_config.sourceType.name}): '
+            'ExoPlayer error (${widget.videoId}, live=${_config.isLive}, src=${_config.sourceType.name}, client=${client ?? "-"}): '
             'code=$errorCode http=${httpStatus ?? "-"} msg=${args['message']}',
             tag: 'PLAYER',
           );

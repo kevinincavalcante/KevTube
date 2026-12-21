@@ -29,6 +29,7 @@ class NewPipeChannel {
   /// so the FUTO login continues to drive those surfaces regardless of the
   /// selected playback source.
   static bool useSmartTubePlayback = true;
+  static final Map<String, Future<NewPipeWatchResp>> _inFlightSmartTube = {};
 
   static bool _isGrayJayToken(String? token) =>
       token != null && token.startsWith('gj_page_');
@@ -265,6 +266,24 @@ class NewPipeChannel {
   /// NewPipe hits YouTube's anonymous-IP bot block (see
   /// [_newPipeStreamInfoWithFallback]).
   static Future<NewPipeWatchResp> _smartTubeStreamInfo(
+      String opName, String videoId,
+      {required bool fast}) async {
+    final existing = _inFlightSmartTube[videoId];
+    if (existing != null) {
+      return existing;
+    }
+    final future = _fetchSmartTubeStreamInfo(opName, videoId, fast: fast);
+    _inFlightSmartTube[videoId] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightSmartTube[videoId], future)) {
+        _inFlightSmartTube.remove(videoId);
+      }
+    }
+  }
+
+  static Future<NewPipeWatchResp> _fetchSmartTubeStreamInfo(
       String opName, String videoId,
       {required bool fast}) async {
     const maxAttempts = 2;
