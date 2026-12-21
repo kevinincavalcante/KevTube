@@ -26,7 +26,11 @@ class UpdateChecker {
   factory UpdateChecker() => _instance;
   UpdateChecker._();
 
-  static const _repo = 'mu-fazil-vk/fluxtube';
+  // This fork's own releases (kevinincavalcante/KevTube), NOT the upstream
+  // author's mu-fazil-vk/fluxtube this code was inherited from - checking
+  // upstream here either never finds KevTube builds or, worse, offers an
+  // upstream FluxTube build as an "update".
+  static const _repo = 'kevinincavalcante/KevTube';
   static const _minCheckInterval = Duration(hours: 12);
 
   final _dio = Dio(BaseOptions(
@@ -101,8 +105,10 @@ class UpdateChecker {
     final info = UpdateInfo.fromGitHubRelease(data);
     if (info.version.isEmpty || info.htmlUrl.isEmpty) return null;
 
-    final current = (await PackageInfo.fromPlatform()).version;
-    return _isNewer(info.version, current) ? info : null;
+    final packageInfo = await PackageInfo.fromPlatform();
+    final currentVersion = packageInfo.version;
+    final currentBuild = int.tryParse(packageInfo.buildNumber) ?? 0;
+    return _isNewer(info.version, currentVersion, currentBuild) ? info : null;
   }
 
   Future<bool> _throttleElapsed() async {
@@ -115,12 +121,22 @@ class UpdateChecker {
   Future<void> _stampCheck() =>
       _db.setSetting(updateCheckLastCheckKey, DateTime.now().toIso8601String());
 
-  /// Compares dotted numeric versions (`1.2.10` > `1.2.9`), ignoring any
-  /// `-beta`/`+build` suffix. Good enough for this project's `x.y.z` scheme
-  /// without pulling in a semver package for one comparison.
-  static bool _isNewer(String remote, String local) {
-    final remoteParts = _numericParts(remote);
-    final localParts = _numericParts(local);
+  /// Compares a release tag against the installed build.
+  ///
+  /// Release tags look like `0.10.3-18-run-68` (pubspec `0.10.3+18` with the
+  /// `+` turned into `-`, plus the workflow run number), and the release
+  /// workflow stamps that same run number into the APK as `--build-number`,
+  /// so [PackageInfo.buildNumber] of a current install IS its run number.
+  /// Compare core version (`0.10.3`) first; on a tie, compare the effective
+  /// build: the tag's `-run-N` when present, else its `-N` segment, else 0 -
+  /// against the installed build number. Installs predating the workflow
+  /// stamp carry the static pubspec build (18), so they prompt once and
+  /// then compare exactly. Tags without any build segment fall back to
+  /// core-only comparison (the previous behavior).
+  static bool _isNewer(String remote, String localVersion, int localBuild) {
+    final remoteParsed = _parseRemote(remote);
+    final localParts = _numericParts(localVersion);
+    final remoteParts = remoteParsed.core;
     final length = remoteParts.length > localParts.length
         ? remoteParts.length
         : localParts.length;
@@ -129,7 +145,23 @@ class UpdateChecker {
       final l = i < localParts.length ? localParts[i] : 0;
       if (r != l) return r > l;
     }
-    return false;
+    return remoteParsed.effectiveBuild > localBuild;
+  }
+
+  static ({List<int> core, int effectiveBuild}) _parseRemote(String remote) {
+    final match =
+        RegExp(r'^(\d+(?:\.\d+)*)(?:-(\d+))?(?:-run-(\d+))?').firstMatch(remote);
+    if (match == null) {
+      return (core: _numericParts(remote), effectiveBuild: 0);
+    }
+    final core = _numericParts(match.group(1)!);
+    final run = match.group(3);
+    final build = match.group(2);
+    final effectiveBuild =
+        (run != null ? int.tryParse(run) : null) ??
+            (build != null ? int.tryParse(build) : null) ??
+            0;
+    return (core: core, effectiveBuild: effectiveBuild);
   }
 
   static List<int> _numericParts(String version) {

@@ -126,10 +126,15 @@ jobs:
         run: flutter analyze
 
       - name: Build universal APK
-        run: flutter build apk --release
+        # --build-number stamps the workflow run number as the APK build
+        # number (versionCode), matching the -run-N suffix in the release
+        # tag. The in-app update checker compares PackageInfo.buildNumber
+        # against that suffix; without the stamp every build reports the
+        # static pubspec build (18) and comparisons can never be exact.
+        run: flutter build apk --release --build-number=${{ github.run_number }}
 
       - name: Build split APKs
-        run: flutter build apk --release --split-per-abi
+        run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }}
 
       - name: Collect APKs
         shell: bash
