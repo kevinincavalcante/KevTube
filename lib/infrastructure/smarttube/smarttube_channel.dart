@@ -36,14 +36,18 @@ class SmartTubeChannel {
     return _decodeJson(raw, NewPipeWatchResp.fromJson);
   }
 
-  /// The engine stamps the issuing client into its JSON; surfacing it in the
-  /// in-app console makes client-bound media rejections (HTTP 403 on every
-  /// format of one client) diagnosable without logcat.
+  /// The engine stamps the issuing client (and whether the FUTO login
+  /// cookies were applied) into its JSON; surfacing both in the in-app
+  /// console makes client-bound media rejections (HTTP 403 on every
+  /// format of one client) and signed-out fallbacks diagnosable without
+  /// logcat.
   static void _logClient(String videoId, String raw) {
     final match = RegExp(r'"client":"([^"]+)"').firstMatch(raw);
     if (match != null) {
+      final signedIn = RegExp(r'"signedIn":(true|false)').firstMatch(raw);
       LogCollector().log(
-        '[KevTube] SmartTube resolved $videoId via client=${match.group(1)}',
+        '[KevTube] SmartTube resolved $videoId via client=${match.group(1)} '
+        'signedIn=${signedIn?.group(1) ?? "?"}',
         tag: 'SMARTTUBE',
       );
     }

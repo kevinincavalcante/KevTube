@@ -137,6 +137,7 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   late List<AudioTrackInfo> _audioTracks;
   late String _currentQuality;
   bool _notificationReady = false;
+  bool _invalidConfigLogged = false;
   DateTime _lastNotificationStateUpdate =
       DateTime.fromMillisecondsSinceEpoch(0);
   late final Map<String, Object?> _creationParams;
@@ -1375,6 +1376,29 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
     return parts.isEmpty ? null : parts.last;
   }
 
+  /// The invalid-config error box used to render silently (no native
+  /// player is created, so no onError ever fires). Log the response shape
+  /// once per player instance so the case is diagnosable from the
+  /// in-app console: which stream lists arrived empty (e.g. SABR-only
+  /// answers carry no direct URLs) vs. present-but-unusable.
+  void _logInvalidConfig() {
+    if (_invalidConfigLogged) return;
+    _invalidConfigLogged = true;
+    final info = widget.watchInfo;
+    int withUrl(List? streams) =>
+        (streams ?? []).where((s) => (s.url as String?)?.isNotEmpty ?? false).length;
+    LogCollector().log(
+      'No playable config for ${widget.videoId}: '
+      'muxed=${(info.videoStreams ?? []).length}(${withUrl(info.videoStreams)}) '
+      'videoOnly=${(info.videoOnlyStreams ?? []).length}(${withUrl(info.videoOnlyStreams)}) '
+      'audio=${(info.audioStreams ?? []).length}(${withUrl(info.audioStreams)}) '
+      'dash=${info.dashMpdUrl?.isNotEmpty ?? false} '
+      'hls=${info.hlsUrl?.isNotEmpty ?? false} live=${info.isLive ?? false} '
+      'quality=$_currentQuality',
+      tag: 'PLAYER',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!Platform.isAndroid) {
@@ -1382,6 +1406,7 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
     }
 
     if (!_config.isValid) {
+      _logInvalidConfig();
       return AspectRatio(
         aspectRatio: 16 / 9,
         child: _errorBox('No playable stream was found'),

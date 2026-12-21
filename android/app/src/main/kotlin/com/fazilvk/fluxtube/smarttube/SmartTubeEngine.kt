@@ -325,7 +325,7 @@ class SmartTubeEngine(private val appContext: Context) {
             clientUa,
             floorUa,
         )
-        val json = buildResponseJson(videoId, readyLoad, watch, clientUa)
+        val json = buildResponseJson(videoId, readyLoad, watch, clientUa, context.signedIn)
         Log.d(
             TAG,
             "getStreamInfo($videoId, fast=$fast) completed in " +
@@ -544,6 +544,7 @@ class SmartTubeEngine(private val appContext: Context) {
         load: PlaybackLoad,
         watch: WatchPage?,
         clientUa: String,
+        signedIn: Boolean,
     ): String {
         val answer = load.answer!!
         val details = answer.details
@@ -551,6 +552,7 @@ class SmartTubeEngine(private val appContext: Context) {
         val root = JsonObject()
         root.putStr("client", load.client?.name)
         root.putStr("userAgent", clientUa)
+        root.putBool("signedIn", signedIn)
         root.putStr("id", details?.videoId ?: videoId)
         root.putStr("title", watch?.title ?: details?.title)
         root.putStr("description", watch?.description ?: details?.description)
