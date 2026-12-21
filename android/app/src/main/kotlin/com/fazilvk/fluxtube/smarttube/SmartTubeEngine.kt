@@ -82,6 +82,9 @@ class SmartTubeEngine(private val appContext: Context) {
     private val minter = SmartTubePoTokenMinter(appContext) { smartContext() }
     private val httpBridge = HttpBridge()
 
+    /** Per-thread attempt trail for the in-flight getStreamInfo call (see onAttempt). */
+    private val attemptTrail = ThreadLocal<MutableList<String>?>()
+
     // The watch page (related videos, chapters, localized title) is fetched
     // alongside stream resolution. It only needs OkHttp, so it can run off
     // the calling thread without touching the main-thread WebView runtimes.
@@ -102,6 +105,12 @@ class SmartTubeEngine(private val appContext: Context) {
                     TAG,
                     "attempt client=${attempt.client} ${attempt.elapsedMs}ms " +
                         "status=${attempt.status} err=${attempt.error?.code}",
+                )
+                // Per-call attempt trail for the response JSON (diagnostics):
+                // shows why queue leaders were rejected (login_required =
+                // bot-check, challenge_failed = decipher, transport, ...).
+                attemptTrail.get()?.add(
+                    "${attempt.client}:${attempt.error?.code ?: attempt.status ?: "ok"}",
                 )
             },
         )
@@ -287,6 +296,7 @@ class SmartTubeEngine(private val appContext: Context) {
         // definitive 4xx from the CDN does.
         val excluded = mutableSetOf<PlayerClient>()
         var load: PlaybackLoad? = null
+        attemptTrail.set(mutableListOf())
         while (true) {
             val loadResult = session.load(videoId, context, excluded = excluded)
             if (!loadResult.ok) {
@@ -325,7 +335,11 @@ class SmartTubeEngine(private val appContext: Context) {
             clientUa,
             floorUa,
         )
-        val json = buildResponseJson(videoId, readyLoad, watch, clientUa, context.signedIn)
+        val json = buildResponseJson(
+            videoId, readyLoad, watch, clientUa, context.signedIn,
+            attemptTrail.get()?.joinToString(",").orEmpty(),
+        )
+        attemptTrail.remove()
         Log.d(
             TAG,
             "getStreamInfo($videoId, fast=$fast) completed in " +
@@ -545,6 +559,7 @@ class SmartTubeEngine(private val appContext: Context) {
         watch: WatchPage?,
         clientUa: String,
         signedIn: Boolean,
+        attempts: String,
     ): String {
         val answer = load.answer!!
         val details = answer.details
@@ -553,6 +568,7 @@ class SmartTubeEngine(private val appContext: Context) {
         root.putStr("client", load.client?.name)
         root.putStr("userAgent", clientUa)
         root.putBool("signedIn", signedIn)
+        root.putStr("attempts", attempts)
         root.putStr("id", details?.videoId ?: videoId)
         root.putStr("title", watch?.title ?: details?.title)
         root.putStr("description", watch?.description ?: details?.description)
@@ -910,22 +926,100 @@ class SmartTubeEngine(private val appContext: Context) {
             ?.takeIf { it.isNotBlank() }
     }
 
-    private fun requestContext(): RequestContext = RequestContext(
-        visitor = identity().visitorData,
-        // Match the device language so localized titles/metadata agree with
-        // the (pt-BR) logged home feed instead of always coming back in
-        // English. The V2 core parses structured JSON, so a non-English
-        // hl/gl is safe here (unlike the GrayJay plugin's text parsers).
-        language = deviceLanguageCode(),
-        region = deviceRegionCode(),
-        // Signed-in when the FUTO login session exists: the core then sends
-        // SAPISIDHASH authorization and starts from the cookie-bearing
-        // WEB_SAFARI client instead of the anonymous queue whose media the
-        // CDN rejects from bot-flagged IPs.
-        webSession = futoCookies()
+    @Volatile
+    private var cachedAccountVisitor: String? = null
+
+    @Volatile
+    private var cachedAccountVisitorDigest: String? = null
+
+    /**
+     * The logged-in account's visitorData, fetched once from a cookie-bearing
+     * homepage load and cached against a digest of the cookie set (persisted
+     * in smarttube_identity prefs). Signed-in /player requests must present
+     * THIS visitorData: pairing account cookies with the anonymous bootstrap
+     * visitorData mixes two identities and the WEB attempts get bot-checked
+     * (LOGIN_REQUIRED), leaving only the anonymous VISIONOS/VR pool - whose
+     * media the CDN then rejects from flagged IPs. Returns null on any
+     * failure; callers fall back to the anonymous visitorData.
+     */
+    private fun accountVisitorData(cookies: String): String? {
+        val digest = try {
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest(cookies.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        } catch (_: Exception) {
+            return null
+        }
+        if (digest == cachedAccountVisitorDigest) return cachedAccountVisitor
+        val sp = prefs()
+        if (sp.getString("account_visitor_digest", null) == digest) {
+            sp.getString("account_visitor_data", null)
+                ?.takeIf { it.isNotBlank() }
+                ?.let {
+                    cachedAccountVisitor = it
+                    cachedAccountVisitorDigest = digest
+                    return it
+                }
+        }
+        return try {
+            val bootstrapContext = SmartTubeContext(contextClient, "", DESKTOP_UA)
+            val page = bootstrapContext.get(
+                "https://www.youtube.com/",
+                mapOf(
+                    "User-Agent" to listOf(DESKTOP_UA),
+                    "Cookie" to listOf(cookies),
+                ),
+            )
+            if (page.code != 200) null else {
+                val config = parseYoutubePageConfig(page.body)
+                val visitor = config.getAsJsonObject("INNERTUBE_CONTEXT")
+                    ?.getAsJsonObject("client")
+                    ?.get("visitorData")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
+                    ?: Regex(""""visitorData":"([^"]+)"""").find(page.body)?.groupValues?.get(1)
+                        ?.takeIf { it.isNotBlank() }
+                if (visitor != null) {
+                    cachedAccountVisitor = visitor
+                    cachedAccountVisitorDigest = digest
+                    sp.edit()
+                        .putString("account_visitor_data", visitor)
+                        .putString("account_visitor_digest", digest)
+                        .apply()
+                }
+                visitor
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "account visitorData fetch failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    private fun requestContext(): RequestContext {
+        val cookies = futoCookies()
+        val webSession = cookies
             ?.let { WebSession(it) }
-            ?.takeIf { it.signedIn },
-    )
+            ?.takeIf { it.signedIn }
+        return RequestContext(
+            // Signed-in requests present the ACCOUNT visitorData (cookies and
+            // visitor must be the same identity; see accountVisitorData).
+            // Anonymous requests keep the bootstrap visitorData.
+            visitor = if (webSession != null && cookies != null) {
+                accountVisitorData(cookies) ?: identity().visitorData
+            } else {
+                identity().visitorData
+            },
+            // Match the device language so localized titles/metadata agree with
+            // the (pt-BR) logged home feed instead of always coming back in
+            // English. The V2 core parses structured JSON, so a non-English
+            // hl/gl is safe here (unlike the GrayJay plugin's text parsers).
+            language = deviceLanguageCode(),
+            region = deviceRegionCode(),
+            // Signed-in when the FUTO login session exists: the core then sends
+            // SAPISIDHASH authorization and starts from the cookie-bearing
+            // WEB_SAFARI client instead of the anonymous queue whose media the
+            // CDN rejects from bot-flagged IPs.
+            webSession = webSession,
+        )
+    }
 
     private fun prefs() = appContext.getSharedPreferences("smarttube_identity", Context.MODE_PRIVATE)
 

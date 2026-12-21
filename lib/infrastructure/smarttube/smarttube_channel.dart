@@ -45,9 +45,11 @@ class SmartTubeChannel {
     final match = RegExp(r'"client":"([^"]+)"').firstMatch(raw);
     if (match != null) {
       final signedIn = RegExp(r'"signedIn":(true|false)').firstMatch(raw);
+      final attempts = RegExp(r'"attempts":"([^"]*)"').firstMatch(raw);
       LogCollector().log(
         '[KevTube] SmartTube resolved $videoId via client=${match.group(1)} '
-        'signedIn=${signedIn?.group(1) ?? "?"}',
+        'signedIn=${signedIn?.group(1) ?? "?"} '
+        'attempts=${attempts?.group(1) ?? "?"}',
         tag: 'SMARTTUBE',
       );
     }
