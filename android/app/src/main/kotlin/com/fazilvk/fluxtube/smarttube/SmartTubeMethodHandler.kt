@@ -21,6 +21,12 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    init {
+        // Prime pools/minter at app start so the first tapped video does
+        // not pay cold-start costs (see SmartTubeEngine.warmUp).
+        scope.launch { engine.warmUp() }
+    }
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "isAvailable" -> result.success(true)

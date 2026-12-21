@@ -108,9 +108,12 @@ class SmartTubeEngine(private val appContext: Context) {
                 )
                 // Per-call attempt trail for the response JSON (diagnostics):
                 // shows why queue leaders were rejected (login_required =
-                // bot-check, challenge_failed = decipher, transport, ...).
+                // bot-check, challenge_failed = decipher, transport, ...),
+                // including the HTTP status when the core recorded one.
                 attemptTrail.get()?.add(
-                    "${attempt.client}:${attempt.error?.code ?: attempt.status ?: "ok"}",
+                    "${attempt.client}:" +
+                        (attempt.error?.code ?: attempt.status ?: "ok") +
+                        (attempt.error?.status?.let { "#$it" } ?: ""),
                 )
             },
         )
@@ -120,6 +123,37 @@ class SmartTubeEngine(private val appContext: Context) {
         watchExecutor.shutdownNow()
         cipherSolver.releaseRuntime()
         minter.invalidate()
+    }
+
+    /**
+     * Cold-start priming, fired once when the handler is created at app
+     * start: the first /player of a session used to pay for a cold
+     * connection pool, the account visitorData homepage fetch, and the
+     * BgUtils minter initialization all at tap time - and the first
+     * attempts then failed bot-checks (no PoToken yet) or transports
+     * while everything warmed up. Warm the bridge pool, resolve the
+     * account visitor, and initialize the minter runtime in the
+     * background. Best-effort: every step swallows its own failure.
+     */
+    fun warmUp() {
+        val sw0 = System.currentTimeMillis()
+        runCatching {
+            bridgeClient.newCall(
+                Request.Builder()
+                    .url("https://www.youtube.com/")
+                    .header("User-Agent", DESKTOP_UA)
+                    .get()
+                    .build(),
+            ).execute().use { it.close() }
+        }.onFailure { Log.w(TAG, "warmUp bridge prime failed: ${it.javaClass.simpleName}") }
+        runCatching {
+            futoCookies()?.let { accountVisitorData(it) }
+            // Dummy PLAYER mint: forces BgUtils init (challenge +
+            // interpreter + GenerateIT) and caches a token under the
+            // dummy id; real mints afterwards reuse the runtime.
+            minter.token(TokenPurpose.PLAYER, PoBinding.VIDEO, "jNQXAC9IVRw")
+        }.onFailure { Log.w(TAG, "warmUp minter prime failed: ${it.javaClass.simpleName}") }
+        Log.d(TAG, "warmUp finished in ${System.currentTimeMillis() - sw0}ms")
     }
 
     // --- Search & suggestions -------------------------------------------------
