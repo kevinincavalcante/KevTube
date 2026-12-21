@@ -51,6 +51,13 @@ class FutoAccountSyncService {
       (ytService == YouTubeServices.grayjay.name ||
           ytService == YouTubeServices.smarttube.name);
 
+  final Set<String> _sessionLikedIds = {};
+
+  bool isVideoLikedInSession(String videoId) =>
+      _sessionLikedIds.contains(videoId);
+
+  Future<bool> isTvLoggedIn() => _isTvLoggedIn();
+
   Future<bool> _isTvLoggedIn() async {
     if (!Platform.isAndroid) return false;
     try {
@@ -556,6 +563,67 @@ class FutoAccountSyncService {
       add: save,
       ytService: ytService,
     );
+  }
+
+  /// Deletes a user-owned YouTube playlist via SmartTube TV OAuth2.
+  /// Built-in playlists (`WL`, `LL`, etc.) cannot be deleted.
+  Future<bool> deleteUserPlaylist({
+    required String playlistId,
+    required String ytService,
+  }) async {
+    final cleanId = playlistId.replaceFirst(RegExp(r'^VL'), '').trim();
+    if (!_isSupportedService(ytService)) return false;
+    if (cleanId.length < 5 || cleanId == 'WL' || cleanId == 'LL') return false;
+    if (!await _isTvLoggedIn()) return false;
+    try {
+      final ok = await SmartTubeChannel.deletePlaylist(cleanId);
+      LogCollector().log(
+        'TV OAuth2 playlist delete($cleanId) -> ok=$ok',
+        tag: 'TV_SYNC',
+      );
+      if (ok) _cachedPlaylists = [];
+      return ok;
+    } catch (e) {
+      LogCollector().log(
+        'TV OAuth2 playlist delete($cleanId) failed: $e',
+        tag: 'TV_SYNC',
+      );
+      return false;
+    }
+  }
+
+  /// Likes or unlikes [videoId] on YouTube via SmartTube TV OAuth2.
+  Future<bool> syncLikeVideo({
+    required String videoId,
+    required bool like,
+    required String ytService,
+  }) async {
+    if (!_isSupportedService(ytService)) return false;
+    if (!await _isTvLoggedIn()) return false;
+    try {
+      final ok = await SmartTubeChannel.setLike(
+        videoId: videoId,
+        like: like,
+      );
+      if (ok) {
+        if (like) {
+          _sessionLikedIds.add(videoId);
+        } else {
+          _sessionLikedIds.remove(videoId);
+        }
+      }
+      LogCollector().log(
+        'TV OAuth2 ${like ? "like" : "removelike"}($videoId) -> ok=$ok',
+        tag: 'TV_SYNC',
+      );
+      return ok;
+    } catch (e) {
+      LogCollector().log(
+        'TV OAuth2 ${like ? "like" : "removelike"}($videoId) failed: $e',
+        tag: 'TV_SYNC',
+      );
+      return false;
+    }
   }
 
   Future<void> syncSubscribeChannel({

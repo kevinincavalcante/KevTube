@@ -6,28 +6,191 @@ import 'package:fluxtube/core/colors.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/enums.dart';
 import 'package:fluxtube/core/operations/time_operations.dart';
+import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/widgets/widgets.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
-class ScreenPlaylist extends StatelessWidget {
+class ScreenPlaylist extends StatefulWidget {
   const ScreenPlaylist({super.key, required this.playlistId});
 
   final String playlistId;
 
   @override
+  State<ScreenPlaylist> createState() => _ScreenPlaylistState();
+}
+
+class _ScreenPlaylistState extends State<ScreenPlaylist> {
+  final ScrollController _scrollController = ScrollController();
+  final Set<String> _removedVideoIds = {};
+  bool _fetched = false;
+  bool _loggedIn = false;
+  bool _tvLoggedIn = false;
+  bool _deletingPlaylist = false;
+
+  String get _cleanPlaylistId =>
+      widget.playlistId.replaceFirst(RegExp(r'^VL'), '').trim();
+
+  bool get _canRemoveVideos {
+    if (!_loggedIn) return false;
+    final id = _cleanPlaylistId;
+    return id == 'WL' || id.startsWith('PL');
+  }
+
+  bool get _canDeletePlaylist {
+    if (!_tvLoggedIn) return false;
+    final id = _cleanPlaylistId;
+    return id.length >= 5 && id != 'WL' && id != 'LL';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _checkAuth();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_fetched) {
+      _fetched = true;
+      final settingsBloc = BlocProvider.of<SettingsBloc>(context);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        BlocProvider.of<PlaylistBloc>(context).add(
+          PlaylistEvent.getPlaylistData(
+            playlistId: widget.playlistId,
+            serviceType: settingsBloc.state.ytService,
+          ),
+        );
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _checkAuth() async {
+    final sync = FutoAccountSyncService.instance;
+    final tv = await sync.isTvLoggedIn();
+    final any = tv || await sync.isLoggedIn();
+    if (!mounted) return;
+    setState(() {
+      _tvLoggedIn = tv;
+      _loggedIn = any;
+    });
+  }
+
+  String _extractVideoId(String? rawUrl) {
+    if (rawUrl == null || rawUrl.isEmpty) return '';
+    final uri = Uri.tryParse(rawUrl);
+    if (uri != null) {
+      final v = uri.queryParameters['v'];
+      if (v != null && v.isNotEmpty) return v;
+      final segs = uri.pathSegments;
+      final shortsIdx = segs.indexOf('shorts');
+      if (shortsIdx != -1 && shortsIdx + 1 < segs.length) {
+        return segs[shortsIdx + 1];
+      }
+      if (uri.host.contains('youtu.be') && segs.isNotEmpty) {
+        return segs.first;
+      }
+    }
+    return rawUrl.split('=').last.split('&').first;
+  }
+
+  Future<void> _removeVideo(String videoId, String? title) async {
+    if (videoId.isEmpty) return;
+    final ytService = context.read<SettingsBloc>().state.ytService;
+    setState(() => _removedVideoIds.add(videoId));
+
+    final ok = await FutoAccountSyncService.instance.syncSaveToPlaylist(
+      videoId: videoId,
+      playlistId: _cleanPlaylistId,
+      add: false,
+      ytService: ytService,
+    );
+    if (!mounted) return;
+
+    if (!ok) {
+      setState(() => _removedVideoIds.remove(videoId));
+    }
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? 'Vídeo removido da playlist${title != null ? ': $title' : ''}'
+                : S.of(context).unknownError,
+          ),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+  }
+
+  Future<void> _confirmDeletePlaylist(String playlistTitle) async {
+    if (_deletingPlaylist) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Excluir playlist?'),
+          content: Text(
+            'A playlist "$playlistTitle" será excluída permanentemente da sua conta do YouTube.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(S.of(dialogContext).cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(dialogContext).colorScheme.error,
+              ),
+              child: const Text('Excluir'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _deletingPlaylist = true);
+    final ytService = context.read<SettingsBloc>().state.ytService;
+    final ok = await FutoAccountSyncService.instance.deleteUserPlaylist(
+      playlistId: _cleanPlaylistId,
+      ytService: ytService,
+    );
+    if (!mounted) return;
+    setState(() => _deletingPlaylist = false);
+
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            ok ? 'Playlist excluída.' : S.of(context).unknownError,
+          ),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    if (ok) {
+      context.pop(true);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final settingsBloc = BlocProvider.of<SettingsBloc>(context);
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      BlocProvider.of<PlaylistBloc>(context).add(PlaylistEvent.getPlaylistData(
-        playlistId: playlistId,
-        serviceType: settingsBloc.state.ytService,
-      ));
-    });
-
     final locals = S.of(context);
 
     return BlocBuilder<PlaylistBloc, PlaylistState>(
@@ -48,7 +211,7 @@ class ScreenPlaylist extends StatelessWidget {
                 lottie: 'assets/black-cat.zip',
                 onTap: () => BlocProvider.of<PlaylistBloc>(context).add(
                   PlaylistEvent.getPlaylistData(
-                    playlistId: playlistId,
+                    playlistId: widget.playlistId,
                     serviceType: settingsBloc.state.ytService,
                   ),
                 ),
@@ -62,7 +225,7 @@ class ScreenPlaylist extends StatelessWidget {
           return _buildInvidiousPlaylist(context, state, locals, settingsBloc);
         }
 
-        // Piped playlist
+        // Piped / Native playlist
         if (state.pipedPlaylistResp != null) {
           return _buildPipedPlaylist(context, state, locals, settingsBloc);
         }
@@ -82,70 +245,78 @@ class ScreenPlaylist extends StatelessWidget {
     SettingsBloc settingsBloc,
   ) {
     final playlist = state.pipedPlaylistResp!;
-    final videos = playlist.relatedStreams ?? [];
-    final scrollController = ScrollController();
+    final allVideos = playlist.relatedStreams ?? [];
+    final videos = allVideos.where((v) {
+      final id = _extractVideoId(v.url);
+      return !_removedVideoIds.contains(id);
+    }).toList();
+    final displayedCount = (playlist.videos ?? allVideos.length) - _removedVideoIds.length;
+    final playlistTitle = playlist.name ?? S.of(context).playlist;
 
-    scrollController.addListener(() {
-      if (scrollController.position.pixels ==
-              scrollController.position.maxScrollExtent &&
-          state.moreFetchStatus != ApiStatus.loading &&
-          !state.isMoreFetchCompleted) {
-        BlocProvider.of<PlaylistBloc>(context).add(
-          PlaylistEvent.getMorePlaylistVideos(
-            playlistId: playlistId,
-            nextPage: playlist.nextpage,
-          ),
-        );
-      }
-    });
-
-    return Scaffold(
-      body: CustomScrollView(
-        controller: scrollController,
-        slivers: [
-          _buildSliverAppBar(
-            context,
-            title: playlist.name ?? S.of(context).playlist,
-            thumbnailUrl: playlist.thumbnailUrl,
-            bannerUrl: playlist.bannerUrl,
-            videoCount: playlist.videos,
-            uploaderName: playlist.uploader,
-            uploaderAvatar: playlist.uploaderAvatar,
-          ),
-          SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (context, index) {
-                if (index < videos.length) {
-                  final video = videos[index];
-                  final videoId = video.url?.split('=').last ?? '';
-                  final channelId = video.uploaderUrl?.split('/').last ?? '';
-
-                  return _buildVideoItem(
-                    context: context,
-                    index: index,
-                    videoId: videoId,
-                    channelId: channelId,
-                    title: video.title,
-                    thumbnail: video.thumbnail,
-                    uploaderName: video.uploaderName,
-                    uploaderAvatar: video.uploaderAvatar,
-                    duration: video.duration,
-                    views: video.views,
-                    uploadedDate: video.uploadedDate,
-                    uploaderVerified: video.uploaderVerified,
-                  );
-                } else if (!state.isMoreFetchCompleted) {
-                  return Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Center(child: cIndicator(context)),
-                  );
-                }
-                return null;
-              },
-              childCount: videos.length + (state.isMoreFetchCompleted ? 0 : 1),
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification.metrics.pixels >=
+                notification.metrics.maxScrollExtent - 200 &&
+            state.moreFetchStatus != ApiStatus.loading &&
+            !state.isMoreFetchCompleted &&
+            playlist.nextpage != null) {
+          BlocProvider.of<PlaylistBloc>(context).add(
+            PlaylistEvent.getMorePlaylistVideos(
+              playlistId: widget.playlistId,
+              nextPage: playlist.nextpage,
             ),
-          ),
-        ],
+          );
+        }
+        return false;
+      },
+      child: Scaffold(
+        body: CustomScrollView(
+          controller: _scrollController,
+          slivers: [
+            _buildSliverAppBar(
+              context,
+              title: playlistTitle,
+              thumbnailUrl: playlist.thumbnailUrl,
+              bannerUrl: playlist.bannerUrl,
+              videoCount: displayedCount < 0 ? 0 : displayedCount,
+              uploaderName: playlist.uploader,
+              uploaderAvatar: playlist.uploaderAvatar,
+            ),
+            SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  if (index < videos.length) {
+                    final video = videos[index];
+                    final videoId = _extractVideoId(video.url);
+                    final channelId = video.uploaderUrl?.split('/').last ?? '';
+
+                    return _buildVideoItem(
+                      context: context,
+                      index: index,
+                      videoId: videoId,
+                      channelId: channelId,
+                      title: video.title,
+                      thumbnail: video.thumbnail,
+                      uploaderName: video.uploaderName,
+                      uploaderAvatar: video.uploaderAvatar,
+                      duration: video.duration,
+                      views: video.views,
+                      uploadedDate: video.uploadedDate,
+                      uploaderVerified: video.uploaderVerified,
+                    );
+                  } else if (!state.isMoreFetchCompleted) {
+                    return Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Center(child: cIndicator(context)),
+                    );
+                  }
+                  return null;
+                },
+                childCount: videos.length + (state.isMoreFetchCompleted ? 0 : 1),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -226,6 +397,23 @@ class ScreenPlaylist extends StatelessWidget {
     return SliverAppBar(
       expandedHeight: 280,
       pinned: true,
+      actions: [
+        if (_canDeletePlaylist)
+          _deletingPlaylist
+              ? const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              : IconButton(
+                  tooltip: 'Excluir playlist',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => _confirmDeletePlaylist(title),
+                ),
+      ],
       flexibleSpace: FlexibleSpaceBar(
         background: Stack(
           fit: StackFit.expand,
@@ -485,6 +673,27 @@ class ScreenPlaylist extends StatelessWidget {
                 ],
               ),
             ),
+            if (_canRemoveVideos)
+              PopupMenuButton<String>(
+                icon: Icon(Icons.more_vert, color: kGreyColor, size: 20),
+                onSelected: (value) {
+                  if (value == 'remove') {
+                    _removeVideo(videoId, title);
+                  }
+                },
+                itemBuilder: (menuContext) => const [
+                  PopupMenuItem(
+                    value: 'remove',
+                    child: Row(
+                      children: [
+                        Icon(Icons.playlist_remove, size: 18),
+                        SizedBox(width: 8),
+                        Text('Remover da playlist'),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
           ],
         ),
       ),

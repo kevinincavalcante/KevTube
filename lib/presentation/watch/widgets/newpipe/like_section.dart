@@ -17,7 +17,7 @@ import 'package:fluxtube/presentation/watch/widgets/redesigned/action_buttons_ro
 import 'package:fluxtube/presentation/watch/widgets/redesigned/save_options_sheet.dart';
 import 'package:fluxtube/presentation/watch/widgets/redesigned/share_bottom_sheet.dart';
 
-class NewPipeLikeSection extends StatelessWidget {
+class NewPipeLikeSection extends StatefulWidget {
   const NewPipeLikeSection({
     super.key,
     required this.id,
@@ -30,6 +30,79 @@ class NewPipeLikeSection extends StatelessWidget {
   final NewPipeWatchResp watchInfo;
   final WatchState state;
   final VoidCallback pipClicked;
+
+  @override
+  State<NewPipeLikeSection> createState() => _NewPipeLikeSectionState();
+}
+
+class _NewPipeLikeSectionState extends State<NewPipeLikeSection> {
+  bool _isLiked = false;
+  bool _likeBusy = false;
+  int _likeDelta = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _isLiked = FutoAccountSyncService.instance.isVideoLikedInSession(widget.id);
+  }
+
+  @override
+  void didUpdateWidget(covariant NewPipeLikeSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.id != widget.id) {
+      _isLiked =
+          FutoAccountSyncService.instance.isVideoLikedInSession(widget.id);
+      _likeBusy = false;
+      _likeDelta = 0;
+    }
+  }
+
+  String get id => widget.id;
+  NewPipeWatchResp get watchInfo => widget.watchInfo;
+  WatchState get state => widget.state;
+  VoidCallback get pipClicked => widget.pipClicked;
+
+  Future<void> _onTapLike(BuildContext context, SettingsState settingsState) async {
+    if (_likeBusy) return;
+    final sync = FutoAccountSyncService.instance;
+    final tvLoggedIn = await sync.isTvLoggedIn();
+    if (!context.mounted) return;
+    if (!tvLoggedIn) {
+      _toast(
+        context,
+        'Conecte sua conta YouTube (OAuth2) nas configurações para curtir vídeos.',
+      );
+      return;
+    }
+
+    final nextLiked = !_isLiked;
+    setState(() {
+      _likeBusy = true;
+      _isLiked = nextLiked;
+      _likeDelta += nextLiked ? 1 : -1;
+    });
+
+    final ok = await sync.syncLikeVideo(
+      videoId: id,
+      like: nextLiked,
+      ytService: settingsState.ytService,
+    );
+    if (!mounted) return;
+    setState(() {
+      _likeBusy = false;
+      if (!ok) {
+        _isLiked = !nextLiked;
+        _likeDelta -= nextLiked ? 1 : -1;
+      }
+    });
+    if (!context.mounted) return;
+    _toast(
+      context,
+      ok
+          ? (nextLiked ? 'Vídeo curtido!' : 'Curtida removida.')
+          : S.of(context).unknownError,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -70,10 +143,16 @@ class NewPipeLikeSection extends StatelessWidget {
 
   Widget _buildRow(BuildContext context, SettingsState settingsState,
       bool isSaved, SavedState savedState, int dislikes) {
+    final baseLikes = watchInfo.likeCount ?? 0;
+    final displayedLikes =
+        baseLikes < 0 ? baseLikes : (baseLikes + _likeDelta).clamp(0, 1 << 30);
+
     return ActionButtonsRow(
-      likes: watchInfo.likeCount ?? 0,
+      likes: displayedLikes,
       dislikes: dislikes,
       showDislike: settingsState.isDislikeVisible,
+      isLiked: _isLiked,
+      onTapLike: () => _onTapLike(context, settingsState),
       isCommentActive: state.isTapComments,
       showPip: !settingsState.isPipDisabled,
       isSaved: isSaved,

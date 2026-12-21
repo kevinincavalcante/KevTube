@@ -21,6 +21,7 @@ class _PlaylistsSectionState extends State<PlaylistsSection> {
   final LocalPlaylistService _service = LocalPlaylistService();
   List<FutoPlaylistSummary> _futoPlaylists = const [];
   bool _futoLoaded = false;
+  bool _tvLoggedIn = false;
 
   @override
   void initState() {
@@ -38,13 +39,73 @@ class _PlaylistsSectionState extends State<PlaylistsSection> {
     }
   }
 
-  Future<void> _loadFutoPlaylists() async {
+  Future<void> _loadFutoPlaylists({bool forceRefresh = false}) async {
     final ytService = context.read<SettingsBloc>().state.ytService;
+    final tv = await FutoAccountSyncService.instance.isTvLoggedIn();
     final items = await FutoAccountSyncService.instance.loadUserPlaylists(
+      ytService: ytService,
+      forceRefresh: forceRefresh,
+    );
+    if (!mounted) return;
+    setState(() {
+      _tvLoggedIn = tv;
+      _futoPlaylists = items;
+    });
+  }
+
+  Future<void> _confirmDeleteRemotePlaylist(FutoPlaylistSummary remote) async {
+    final canDelete = _tvLoggedIn &&
+        remote.id.length >= 5 &&
+        remote.id != 'WL' &&
+        remote.id != 'LL';
+    if (!canDelete) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Excluir playlist?'),
+          content: Text(
+            'A playlist "${remote.title}" será excluída permanentemente da sua conta do YouTube.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(S.of(dialogContext).cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(dialogContext).colorScheme.error,
+              ),
+              child: const Text('Excluir'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+
+    final ytService = context.read<SettingsBloc>().state.ytService;
+    final ok = await FutoAccountSyncService.instance.deleteUserPlaylist(
+      playlistId: remote.id,
       ytService: ytService,
     );
     if (!mounted) return;
-    setState(() => _futoPlaylists = items);
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            ok ? 'Playlist excluída.' : S.of(context).unknownError,
+          ),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    if (ok) {
+      await _loadFutoPlaylists(forceRefresh: true);
+    }
   }
 
   @override
@@ -88,10 +149,16 @@ class _PlaylistsSectionState extends State<PlaylistsSection> {
             index: index,
             child: ScaleTap(
               enableHaptic: false,
-              onTap: () => context.pushNamed(
-                'playlist',
-                pathParameters: {'playlistId': remote.id},
-              ),
+              onTap: () async {
+                final deleted = await context.pushNamed<bool>(
+                  'playlist',
+                  pathParameters: {'playlistId': remote.id},
+                );
+                if (deleted == true && mounted) {
+                  await _loadFutoPlaylists(forceRefresh: true);
+                }
+              },
+              onLongPress: () => _confirmDeleteRemotePlaylist(remote),
               scaleDown: 0.97,
               child: _FutoPlaylistCard(playlist: remote),
             ),
