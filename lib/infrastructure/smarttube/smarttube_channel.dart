@@ -105,6 +105,79 @@ class SmartTubeChannel {
     return _decodeJson(raw, NewPipeCommentsResp.fromJson);
   }
 
+  /// Whether comment writes (create/reply/rate/delete via MediaServiceCore,
+  /// backed by the complementary FUTO WebSession cookies) are available.
+  static Future<({bool signedIn, bool canCreate})> getCommentWriteStatus(
+    String videoId,
+  ) async {
+    try {
+      final raw = await _channel.invokeMethod<String>(
+        'getCommentWriteStatus',
+        {'id': videoId},
+      );
+      if (raw == null) return (signedIn: false, canCreate: false);
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      return (
+        signedIn: map['signedIn'] == true,
+        canCreate: map['canCreate'] == true,
+      );
+    } catch (_) {
+      return (signedIn: false, canCreate: false);
+    }
+  }
+
+  /// Posts a new top-level comment using MediaServiceCore (same as LiTube).
+  static Future<NewPipeComment?> createComment({
+    required String videoId,
+    required String text,
+  }) async {
+    final raw = await _channel.invokeMethod<String>(
+      'createComment',
+      {'id': videoId, 'text': text},
+    );
+    if (raw == null) return null;
+    final map = jsonDecode(raw) as Map<String, dynamic>;
+    final commentMap = map['comment'] as Map<String, dynamic>?;
+    return commentMap != null ? NewPipeComment.fromJson(commentMap) : null;
+  }
+
+  /// Replies to [parentCommentId] using MediaServiceCore (same as LiTube).
+  static Future<NewPipeComment?> replyToComment({
+    required String videoId,
+    required String parentCommentId,
+    required String text,
+  }) async {
+    final raw = await _channel.invokeMethod<String>(
+      'replyToComment',
+      {'id': videoId, 'parentId': parentCommentId, 'text': text},
+    );
+    if (raw == null) return null;
+    final map = jsonDecode(raw) as Map<String, dynamic>;
+    final commentMap = map['comment'] as Map<String, dynamic>?;
+    return commentMap != null ? NewPipeComment.fromJson(commentMap) : null;
+  }
+
+  /// Deletes a comment owned by the signed-in user.
+  static Future<bool> deleteComment(String commentId) async {
+    final ok = await _channel.invokeMethod<bool>(
+      'deleteComment',
+      {'commentId': commentId},
+    );
+    return ok == true;
+  }
+
+  /// Rates a comment: `'LIKE'`, `'UNLIKE'`, `'DISLIKE'`, or `'UNDISLIKE'`.
+  static Future<bool> rateComment({
+    required String commentId,
+    required String vote,
+  }) async {
+    final ok = await _channel.invokeMethod<bool>(
+      'rateComment',
+      {'commentId': commentId, 'vote': vote},
+    );
+    return ok == true;
+  }
+
   /// Native InnerTube Home feed via SmartTube V2 (`loadHome(HOME)`).
   /// One page of the native SmartTube Home feed plus its continuation
   /// token (`st:`-prefixed, engine-local). Pass [continuation] back for

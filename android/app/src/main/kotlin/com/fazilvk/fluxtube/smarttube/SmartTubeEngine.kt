@@ -6,7 +6,9 @@ import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.liskovsoft.youtubeapi.videoinfo.V2.ChatPage
+import com.liskovsoft.youtubeapi.videoinfo.V2.Comment
 import com.liskovsoft.youtubeapi.videoinfo.V2.CommentPage
+import com.liskovsoft.youtubeapi.videoinfo.V2.CommentVote
 import com.liskovsoft.youtubeapi.videoinfo.V2.HomeSection
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpClient
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpReply
@@ -30,6 +32,8 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.RequestContext
 import com.liskovsoft.youtubeapi.videoinfo.V2.TokenPurpose
 import com.liskovsoft.youtubeapi.videoinfo.V2.WatchPage
 import com.liskovsoft.youtubeapi.videoinfo.V2.WebSession
+import com.liskovsoft.youtubeapi.videoinfo.V2.createVideoComment
+import com.liskovsoft.youtubeapi.videoinfo.V2.deleteComment
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadChat
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadCommentReplies
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadComments
@@ -37,6 +41,8 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.loadHome
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadSearch
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadSearchSuggestions
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadWatch
+import com.liskovsoft.youtubeapi.videoinfo.V2.rateComment
+import com.liskovsoft.youtubeapi.videoinfo.V2.replyVideoComment
 import com.liskovsoft.youtubeapi.videoinfo.V2.transportError
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -800,6 +806,30 @@ class SmartTubeEngine(private val appContext: Context) {
 
     // --- Comments ---------------------------------------------------------------
 
+    private val commentCacheLock = Any()
+    private val commentCreateKeys = LinkedHashMap<String, String>()
+    private val cachedComments = LinkedHashMap<String, Comment>()
+
+    private fun cacheCommentPage(videoId: String?, page: CommentPage) {
+        synchronized(commentCacheLock) {
+            if (!videoId.isNullOrBlank() && !page.createKey.isNullOrBlank()) {
+                commentCreateKeys[videoId] = page.createKey!!
+                while (commentCreateKeys.size > 50) {
+                    val firstKey = commentCreateKeys.keys.firstOrNull() ?: break
+                    commentCreateKeys.remove(firstKey)
+                }
+            }
+            for (comment in page.comments) {
+                val cid = comment.id?.takeIf { it.isNotBlank() } ?: continue
+                cachedComments[cid] = comment
+            }
+            while (cachedComments.size > 1200) {
+                val firstKey = cachedComments.keys.firstOrNull() ?: break
+                cachedComments.remove(firstKey)
+            }
+        }
+    }
+
     /**
      * Comment page for [videoId]. Without a continuation this resolves the
      * comments key from the watch page internally (same shape as the live
@@ -816,12 +846,13 @@ class SmartTubeEngine(private val appContext: Context) {
             loadComments(videoId, context, continuation, http = httpBridge)
                 .okOrThrow("getComments($videoId) continuation")
         }
+        cacheCommentPage(videoId, page)
         val json = commentsJson(page)
         Log.d(
             TAG,
             "getComments($videoId) ok: ${page.comments.size} comments, " +
-                "nextKey=${page.nextKey != null}, total=${page.total ?: "n/a"} " +
-                "(${System.currentTimeMillis() - started}ms)",
+                "nextKey=${page.nextKey != null}, canCreate=${!page.createKey.isNullOrBlank()}, " +
+                "total=${page.total ?: "n/a"} (${System.currentTimeMillis() - started}ms)",
         )
         return json
     }
@@ -831,12 +862,122 @@ class SmartTubeEngine(private val appContext: Context) {
         val started = System.currentTimeMillis()
         val page = loadCommentReplies(replyKey, requestContext(), httpBridge)
             .okOrThrow("getCommentReplies")
+        cacheCommentPage(null, page)
         Log.d(
             TAG,
             "getCommentReplies ok: ${page.comments.size} replies, " +
                 "nextKey=${page.nextKey != null} (${System.currentTimeMillis() - started}ms)",
         )
         return commentsJson(page)
+    }
+
+    /**
+     * Returns whether comment write actions (create/reply/rate/delete via
+     * MediaServiceCore, matching LiTube) are available for [videoId].
+     * Comment writes require the complementary FUTO/GrayJay WebSession cookies.
+     */
+    fun getCommentWriteStatus(videoId: String): String {
+        val signedIn = requestContext().signedIn
+        val canCreate = synchronized(commentCacheLock) {
+            !commentCreateKeys[videoId].isNullOrBlank()
+        }
+        val out = JsonObject().apply {
+            addProperty("signedIn", signedIn)
+            addProperty("canCreate", signedIn && canCreate)
+        }
+        return gson.toJson(out)
+    }
+
+    /** Posts a new top-level comment on [videoId] using MediaServiceCore (same as LiTube). */
+    fun createComment(videoId: String, text: String): String {
+        val context = requestContext()
+        if (!context.signedIn) throw IOException("COMMENT_AUTH_REQUIRED")
+        var createKey = synchronized(commentCacheLock) { commentCreateKeys[videoId] }
+        if (createKey.isNullOrBlank()) {
+            val page = loadComments(videoId, context, http = httpBridge)
+                .okOrThrow("createComment loadComments($videoId)")
+            cacheCommentPage(videoId, page)
+            createKey = page.createKey
+        }
+        val reply = createVideoComment(videoId, text.trim(), createKey, context, httpBridge)
+            .okOrThrow("createComment($videoId)")
+        if (!reply.action.confirmed) {
+            throw IOException("COMMENT_CREATE_UNCONFIRMED_HTTP_${reply.action.httpStatus}")
+        }
+        val created = reply.comment
+        if (created != null && !created.id.isNullOrBlank()) {
+            synchronized(commentCacheLock) { cachedComments[created.id!!] = created }
+        }
+        val out = JsonObject().apply {
+            addProperty("ok", true)
+            if (created != null) add("comment", commentJson(created))
+        }
+        return gson.toJson(out)
+    }
+
+    /** Replies to [parentCommentId] on [videoId] using MediaServiceCore (same as LiTube). */
+    fun replyToComment(videoId: String, parentCommentId: String, text: String): String {
+        val context = requestContext()
+        if (!context.signedIn) throw IOException("COMMENT_AUTH_REQUIRED")
+        val parent = synchronized(commentCacheLock) { cachedComments[parentCommentId] }
+            ?: throw IOException("COMMENT_NOT_CACHED")
+        val reply = replyVideoComment(
+            videoId,
+            parentCommentId,
+            text.trim(),
+            parent.replyCreateKey,
+            context,
+            httpBridge,
+        ).okOrThrow("replyToComment($parentCommentId)")
+        if (!reply.action.confirmed) {
+            throw IOException("COMMENT_REPLY_UNCONFIRMED_HTTP_${reply.action.httpStatus}")
+        }
+        val created = reply.comment
+        if (created != null && !created.id.isNullOrBlank()) {
+            synchronized(commentCacheLock) { cachedComments[created.id!!] = created }
+        }
+        val out = JsonObject().apply {
+            addProperty("ok", true)
+            if (created != null) add("comment", commentJson(created))
+        }
+        return gson.toJson(out)
+    }
+
+    /** Deletes a comment owned by the signed-in user using MediaServiceCore. */
+    fun deleteOwnComment(commentId: String): Boolean {
+        val context = requestContext()
+        if (!context.signedIn) throw IOException("COMMENT_AUTH_REQUIRED")
+        val target = synchronized(commentCacheLock) { cachedComments[commentId] }
+            ?: throw IOException("COMMENT_NOT_CACHED")
+        val reply = deleteComment(target, context, httpBridge)
+            .okOrThrow("deleteComment($commentId)")
+        if (reply.action.confirmed) {
+            synchronized(commentCacheLock) { cachedComments.remove(commentId) }
+        }
+        return reply.action.confirmed
+    }
+
+    /** Likes/unlikes/dislikes/undislikes a comment using MediaServiceCore. */
+    fun rateCommentById(commentId: String, vote: String): Boolean {
+        val context = requestContext()
+        if (!context.signedIn) throw IOException("COMMENT_AUTH_REQUIRED")
+        val target = synchronized(commentCacheLock) { cachedComments[commentId] }
+            ?: throw IOException("COMMENT_NOT_CACHED")
+        val commentVote = when (vote.uppercase(Locale.US)) {
+            "LIKE" -> CommentVote.LIKE
+            "UNLIKE" -> CommentVote.UNLIKE
+            "DISLIKE" -> CommentVote.DISLIKE
+            "UNDISLIKE" -> CommentVote.UNDISLIKE
+            else -> throw IllegalArgumentException("Unsupported vote: $vote")
+        }
+        val reply = rateComment(target, commentVote, context, httpBridge)
+            .okOrThrow("rateComment($commentId, $vote)")
+        reply.comment?.let { updated ->
+            if (!updated.id.isNullOrBlank()) {
+                synchronized(commentCacheLock) { cachedComments[updated.id!!] = updated }
+            }
+        }
+        return reply.action.confirmed
     }
 
     /**
@@ -849,27 +990,29 @@ class SmartTubeEngine(private val appContext: Context) {
         val root = JsonObject()
         val comments = JsonArray()
         for (comment in page.comments) {
-            comments.add(JsonObject().apply {
-                putStr("id", comment.id)
-                putStr("text", comment.text)
-                putStr("authorName", comment.author)
-                putStr("authorUrl", comment.authorId?.let { "https://www.youtube.com/channel/$it" })
-                putStr("authorAvatarUrl", comment.authorPhoto)
-                putBool("authorVerified", comment.isVerified)
-                putNum("likeCount", comment.likeCount?.let(::parseCount))
-                putNum("replyCount", comment.replyCount?.let(::parseCount))
-                putBool("isPinned", comment.isPinned)
-                putBool("isHearted", comment.isHearted == true)
-                putBool("isEdited", false)
-                putStr("uploadDate", comment.published)
-                putStr("repliesPage", comment.replyKey)
-            })
+            comments.add(commentJson(comment))
         }
         root.add("comments", comments)
         root.putStr("nextPage", page.nextKey)
         root.putNum("commentCount", page.total?.let(::parseCount))
         root.putBool("isDisabled", page.turnedOff)
         return gson.toJson(root)
+    }
+
+    private fun commentJson(comment: Comment): JsonObject = JsonObject().apply {
+        putStr("id", comment.id)
+        putStr("text", comment.text)
+        putStr("authorName", comment.author)
+        putStr("authorUrl", comment.authorId?.let { "https://www.youtube.com/channel/$it" })
+        putStr("authorAvatarUrl", comment.authorPhoto)
+        putBool("authorVerified", comment.isVerified)
+        putNum("likeCount", comment.likeCount?.let(::parseCount))
+        putNum("replyCount", comment.replyCount?.let(::parseCount))
+        putBool("isPinned", comment.isPinned)
+        putBool("isHearted", comment.isHearted == true)
+        putBool("isEdited", false)
+        putStr("uploadDate", comment.published)
+        putStr("repliesPage", comment.replyKey)
     }
 
     private fun <T> ReadResult<T>.okOrThrow(what: String): T {

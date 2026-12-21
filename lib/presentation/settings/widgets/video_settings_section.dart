@@ -620,7 +620,7 @@ class _SmartTubeTvAccountTileState extends State<_SmartTubeTvAccountTile> {
           ? 'Checking session...'
           : _loggedIn
               ? 'Conectado — feed, playlists, inscrições e playback ativos'
-              : 'Recomendado: login por código (youtube.com/activate)',
+              : 'Recomendado: login por código (yt.be/activate)',
       trailing: _loading
           ? const SizedBox(
               width: 20,
@@ -698,10 +698,8 @@ class _TvLoginDialogState extends State<_TvLoginDialog> {
   }
 
   Future<void> _openActivationUrl() async {
-    final uri = Uri.tryParse(widget.code.verificationUrl);
-    if (uri != null) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
+    final uri = Uri.parse('https://yt.be/activate');
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
   @override
@@ -720,7 +718,7 @@ class _TvLoginDialogState extends State<_TvLoginDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Open ${widget.code.verificationUrl} and enter this code:',
+            'Abra https://yt.be/activate e digite este código:',
             style: Theme.of(context).textTheme.bodyMedium,
           ),
           const SizedBox(height: 16),

@@ -122,6 +122,39 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
                     ?: return result.error("MISSING_ARG", "Replies page token is required", null)
                 launchString(result) { engine.getCommentReplies(replyKey) }
             }
+            "getCommentWriteStatus" -> {
+                val id = call.argument<String>("id")
+                    ?: return result.error("MISSING_ARG", "Video ID is required", null)
+                launchString(result) { engine.getCommentWriteStatus(id) }
+            }
+            "createComment" -> {
+                val id = call.argument<String>("id")
+                    ?: return result.error("MISSING_ARG", "Video ID is required", null)
+                val text = call.argument<String>("text")
+                    ?: return result.error("MISSING_ARG", "Comment text is required", null)
+                launchString(result) { engine.createComment(id, text) }
+            }
+            "replyToComment" -> {
+                val id = call.argument<String>("id")
+                    ?: return result.error("MISSING_ARG", "Video ID is required", null)
+                val parentId = call.argument<String>("parentId")
+                    ?: return result.error("MISSING_ARG", "parentId is required", null)
+                val text = call.argument<String>("text")
+                    ?: return result.error("MISSING_ARG", "Reply text is required", null)
+                launchString(result) { engine.replyToComment(id, parentId, text) }
+            }
+            "deleteComment" -> {
+                val commentId = call.argument<String>("commentId")
+                    ?: return result.error("MISSING_ARG", "commentId is required", null)
+                launchBool(result) { engine.deleteOwnComment(commentId) }
+            }
+            "rateComment" -> {
+                val commentId = call.argument<String>("commentId")
+                    ?: return result.error("MISSING_ARG", "commentId is required", null)
+                val vote = call.argument<String>("vote")
+                    ?: return result.error("MISSING_ARG", "vote is required", null)
+                launchBool(result) { engine.rateCommentById(commentId, vote) }
+            }
             "getHomeFeed" -> {
                 val continuation = call.argument<String>("continuation")
                 launchString(result) { engine.getHomeFeed(continuation) }

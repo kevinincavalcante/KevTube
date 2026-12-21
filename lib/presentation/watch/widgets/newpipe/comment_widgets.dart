@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/cupertino.dart';
 import 'package:fluxtube/widgets/thumbnail_image.dart';
 import 'package:flutter/gestures.dart';
@@ -12,6 +14,7 @@ import 'package:fluxtube/core/operations/time_operations.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_comments_resp.dart';
 import 'package:fluxtube/generated/l10n.dart';
+import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 import 'package:fluxtube/presentation/watch/widgets/newpipe/translatable_comment_text.dart';
 import 'package:fluxtube/widgets/indicator.dart';
 import 'package:go_router/go_router.dart';
@@ -37,12 +40,284 @@ class NewPipeCommentSection extends StatefulWidget {
 
 class _NewPipeCommentSectionState extends State<NewPipeCommentSection> {
   late ScrollController _scrollController;
+  bool _commentWriteSignedIn = false;
+  final List<NewPipeComment> _postedComments = [];
+  final Set<String> _postedCommentIds = {};
+  final Set<String> _deletedCommentIds = {};
+  final Set<String> _likedCommentIds = {};
+  final Map<String, int> _likeDeltas = {};
 
   @override
   void initState() {
     super.initState();
     _scrollController = ScrollController();
     _scrollController.addListener(_onScroll);
+    _refreshWriteStatus();
+  }
+
+  @override
+  void didUpdateWidget(covariant NewPipeCommentSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.videoId != widget.videoId) {
+      _postedComments.clear();
+      _postedCommentIds.clear();
+      _deletedCommentIds.clear();
+      _likedCommentIds.clear();
+      _likeDeltas.clear();
+      _refreshWriteStatus();
+    }
+  }
+
+  Future<void> _refreshWriteStatus() async {
+    if (!Platform.isAndroid) return;
+    final status = await SmartTubeChannel.getCommentWriteStatus(widget.videoId);
+    if (!mounted) return;
+    setState(() => _commentWriteSignedIn = status.signedIn);
+  }
+
+  void _showAuthRequiredHint() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Para comentar, responder ou curtir comentários, conecte o login complementar (FUTO) nas Configurações com a mesma conta.',
+          ),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 3),
+        ),
+      );
+  }
+
+  void _showToast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+  }
+
+  Future<void> _openComposer({String? parentCommentId, String? replyToAuthor}) async {
+    if (!Platform.isAndroid) return;
+    final status = await SmartTubeChannel.getCommentWriteStatus(widget.videoId);
+    if (!mounted) return;
+    if (!status.signedIn) {
+      _showAuthRequiredHint();
+      return;
+    }
+
+    final controller = TextEditingController();
+    final text = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        final bottomInset = MediaQuery.viewInsetsOf(sheetContext).bottom;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                parentCommentId != null
+                    ? 'Responder${replyToAuthor != null ? ' a $replyToAuthor' : ''}'
+                    : 'Novo comentário',
+                style: Theme.of(sheetContext).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                minLines: 2,
+                maxLines: 5,
+                textInputAction: TextInputAction.newline,
+                decoration: InputDecoration(
+                  hintText: parentCommentId != null
+                      ? 'Escreva sua resposta...'
+                      : 'Escreva um comentário...',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(sheetContext),
+                    child: Text(widget.locals.cancel),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: () {
+                      final trimmed = controller.text.trim();
+                      if (trimmed.isNotEmpty) {
+                        Navigator.pop(sheetContext, trimmed);
+                      }
+                    },
+                    icon: const Icon(Icons.send_rounded, size: 16),
+                    label: const Text('Enviar'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    controller.dispose();
+    if (text == null || text.isEmpty || !mounted) return;
+
+    try {
+      if (parentCommentId != null) {
+        await SmartTubeChannel.replyToComment(
+          videoId: widget.videoId,
+          parentCommentId: parentCommentId,
+          text: text,
+        );
+        if (!mounted) return;
+        _showToast('Resposta enviada!');
+      } else {
+        final created = await SmartTubeChannel.createComment(
+          videoId: widget.videoId,
+          text: text,
+        );
+        if (!mounted) return;
+        if (created != null) {
+          setState(() {
+            _postedComments.insert(0, created);
+            if (created.id != null && created.id!.isNotEmpty) {
+              _postedCommentIds.add(created.id!);
+            }
+          });
+        } else {
+          final tempId = 'local_${DateTime.now().millisecondsSinceEpoch}';
+          setState(() {
+            _postedComments.insert(
+              0,
+              NewPipeComment(
+                id: tempId,
+                text: text,
+                authorName: 'Você',
+                uploadDate: 'Agora',
+                likeCount: 0,
+                replyCount: 0,
+              ),
+            );
+          });
+        }
+        _showToast('Comentário publicado!');
+      }
+    } catch (e) {
+      if (!mounted) return;
+      _showToast('Não foi possível enviar: $e');
+    }
+  }
+
+  Future<void> _toggleCommentLike(NewPipeComment comment) async {
+    final commentId = comment.id;
+    if (!Platform.isAndroid || commentId == null || commentId.isEmpty) return;
+    if (commentId.startsWith('local_')) return;
+
+    if (!_commentWriteSignedIn) {
+      final status =
+          await SmartTubeChannel.getCommentWriteStatus(widget.videoId);
+      if (!mounted) return;
+      if (!status.signedIn) {
+        _showAuthRequiredHint();
+        return;
+      }
+      _commentWriteSignedIn = true;
+    }
+
+    final currentlyLiked = _likedCommentIds.contains(commentId);
+    final nextLiked = !currentlyLiked;
+    setState(() {
+      if (nextLiked) {
+        _likedCommentIds.add(commentId);
+        _likeDeltas[commentId] = (_likeDeltas[commentId] ?? 0) + 1;
+      } else {
+        _likedCommentIds.remove(commentId);
+        _likeDeltas[commentId] = (_likeDeltas[commentId] ?? 0) - 1;
+      }
+    });
+
+    try {
+      final ok = await SmartTubeChannel.rateComment(
+        commentId: commentId,
+        vote: nextLiked ? 'LIKE' : 'UNLIKE',
+      );
+      if (!mounted) return;
+      if (!ok) {
+        throw Exception('unconfirmed');
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        if (nextLiked) {
+          _likedCommentIds.remove(commentId);
+          _likeDeltas[commentId] = (_likeDeltas[commentId] ?? 0) - 1;
+        } else {
+          _likedCommentIds.add(commentId);
+          _likeDeltas[commentId] = (_likeDeltas[commentId] ?? 0) + 1;
+        }
+      });
+      _showToast(widget.locals.unknownError);
+    }
+  }
+
+  Future<void> _confirmDeleteComment(String commentId) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Excluir comentário?'),
+        content: const Text('Este comentário será removido do vídeo.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(widget.locals.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(dialogContext).colorScheme.error,
+            ),
+            child: const Text('Excluir'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final ok = await SmartTubeChannel.deleteComment(commentId);
+      if (!mounted) return;
+      if (ok) {
+        setState(() {
+          _deletedCommentIds.add(commentId);
+          _postedComments.removeWhere((c) => c.id == commentId);
+        });
+        _showToast('Comentário excluído.');
+      } else {
+        _showToast(widget.locals.unknownError);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _showToast(widget.locals.unknownError);
+    }
   }
 
   @override
@@ -85,6 +360,8 @@ class _NewPipeCommentSectionState extends State<NewPipeCommentSection> {
         mainAxisSize: MainAxisSize.min,
         children: [
           _buildHeader(theme, isDark),
+          if (Platform.isAndroid && widget.state.newPipeComments.isDisabled != true)
+            _buildComposerBar(theme, scheme),
           Flexible(
             child: BlocBuilder<WatchBloc, WatchState>(
               buildWhen: (previous, current) =>
@@ -137,6 +414,45 @@ class _NewPipeCommentSectionState extends State<NewPipeCommentSection> {
     );
   }
 
+  Widget _buildComposerBar(ThemeData theme, ColorScheme scheme) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: InkWell(
+        onTap: () => _openComposer(),
+        borderRadius: BorderRadius.circular(24),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                CupertinoIcons.chat_bubble_text,
+                size: 16,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _commentWriteSignedIn
+                      ? 'Adicionar um comentário...'
+                      : 'Adicionar comentário (login FUTO opcional)...',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildCommentsList(ThemeData theme, bool isDark, WatchState state) {
     if (state.fetchNewPipeCommentsStatus == ApiStatus.initial ||
         state.fetchNewPipeCommentsStatus == ApiStatus.loading) {
@@ -151,11 +467,18 @@ class _NewPipeCommentSectionState extends State<NewPipeCommentSection> {
       return _buildDisabledState(theme, isDark);
     }
 
-    if (state.newPipeComments.comments?.isEmpty == true) {
+    if (state.newPipeComments.comments?.isEmpty == true && _postedComments.isEmpty) {
       return _buildEmptyState(theme, isDark);
     }
 
-    final comments = state.newPipeComments.comments ?? [];
+    final remoteComments = (state.newPipeComments.comments ?? [])
+        .where((c) => !_deletedCommentIds.contains(c.id))
+        .toList();
+    final postedIds = _postedComments.map((c) => c.id).toSet();
+    final comments = [
+      ..._postedComments,
+      ...remoteComments.where((c) => !postedIds.contains(c.id)),
+    ];
     final hasMore = !state.isMoreNewPipeCommentsFetchCompleted &&
         state.newPipeComments.nextPage != null;
 
@@ -167,11 +490,27 @@ class _NewPipeCommentSectionState extends State<NewPipeCommentSection> {
       itemBuilder: (context, index) {
         if (index < comments.length) {
           final comment = comments[index];
+          final cid = comment.id;
           return _ModernCommentCard(
             comment: comment,
             index: index,
             locals: widget.locals,
             videoId: widget.videoId,
+            isLiked: cid != null && _likedCommentIds.contains(cid),
+            likeDelta: cid != null ? (_likeDeltas[cid] ?? 0) : 0,
+            canDelete: cid != null && _postedCommentIds.contains(cid),
+            onLikeTap: cid != null && !cid.startsWith('local_')
+                ? () => _toggleCommentLike(comment)
+                : null,
+            onWriteReplyTap: cid != null && !cid.startsWith('local_')
+                ? () => _openComposer(
+                      parentCommentId: cid,
+                      replyToAuthor: comment.authorName,
+                    )
+                : null,
+            onDeleteTap: cid != null && _postedCommentIds.contains(cid)
+                ? () => _confirmDeleteComment(cid)
+                : null,
             onReplyTap: comment.replyCount != null &&
                     comment.replyCount! > 0 &&
                     comment.repliesPage != null
@@ -264,6 +603,12 @@ class _ModernCommentCard extends StatelessWidget {
     required this.index,
     required this.locals,
     required this.videoId,
+    this.isLiked = false,
+    this.likeDelta = 0,
+    this.canDelete = false,
+    this.onLikeTap,
+    this.onWriteReplyTap,
+    this.onDeleteTap,
     this.onReplyTap,
     this.onProfileTap,
     this.isReply = false,
@@ -273,6 +618,12 @@ class _ModernCommentCard extends StatelessWidget {
   final int index;
   final S locals;
   final String videoId;
+  final bool isLiked;
+  final int likeDelta;
+  final bool canDelete;
+  final VoidCallback? onLikeTap;
+  final VoidCallback? onWriteReplyTap;
+  final VoidCallback? onDeleteTap;
   final VoidCallback? onReplyTap;
   final VoidCallback? onProfileTap;
   final bool isReply;
@@ -286,7 +637,8 @@ class _ModernCommentCard extends StatelessWidget {
       color: scheme.onSurfaceVariant,
       fontSize: 12,
     );
-    final likeCount = comment.likeCount ?? 0;
+    final rawLikes = comment.likeCount ?? 0;
+    final likeCount = (rawLikes + likeDelta).clamp(0, 1 << 30);
     final replyCount = comment.replyCount ?? 0;
     // "2 days ago" the way YouTube renders it; timestamps from the
     // extractors are normalized here.
@@ -388,12 +740,60 @@ class _ModernCommentCard extends StatelessWidget {
                   const SizedBox(height: 6),
                   Row(
                     children: [
-                      Icon(CupertinoIcons.hand_thumbsup,
-                          size: 15, color: scheme.onSurfaceVariant),
-                      if (likeCount > 0) ...[
-                        const SizedBox(width: 5),
-                        Text(formatCount(likeCount.toString()),
-                            style: metaStyle),
+                      InkWell(
+                        onTap: onLikeTap,
+                        borderRadius: BorderRadius.circular(12),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 4,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                isLiked
+                                    ? CupertinoIcons.hand_thumbsup_fill
+                                    : CupertinoIcons.hand_thumbsup,
+                                size: 15,
+                                color: isLiked
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              if (likeCount > 0) ...[
+                                const SizedBox(width: 5),
+                                Text(
+                                  formatCount(likeCount.toString()),
+                                  style: isLiked
+                                      ? metaStyle?.copyWith(
+                                          color: scheme.primary,
+                                          fontWeight: FontWeight.w700,
+                                        )
+                                      : metaStyle,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (onWriteReplyTap != null && !isReply) ...[
+                        const SizedBox(width: 12),
+                        InkWell(
+                          onTap: onWriteReplyTap,
+                          borderRadius: BorderRadius.circular(12),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 4,
+                            ),
+                            child: Text(
+                              'Responder',
+                              style: metaStyle?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
                       if (comment.isHearted == true) ...[
                         const SizedBox(width: 16),
@@ -401,6 +801,21 @@ class _ModernCommentCard extends StatelessWidget {
                           message: locals.heartedByCreator,
                           child: const Icon(CupertinoIcons.heart_fill,
                               size: 14, color: Color(0xFFFF525E)),
+                        ),
+                      ],
+                      if (canDelete && onDeleteTap != null) ...[
+                        const Spacer(),
+                        InkWell(
+                          onTap: onDeleteTap,
+                          borderRadius: BorderRadius.circular(12),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(
+                              Icons.delete_outline,
+                              size: 16,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
                         ),
                       ],
                     ],
