@@ -11,6 +11,7 @@ import 'package:fluxtube/domain/search/search_service.dart';
 import 'package:fluxtube/domain/user_preferences/models/user_preferences.dart';
 import 'package:fluxtube/domain/user_preferences/user_preferences_service.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
+import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 import 'package:injectable/injectable.dart';
 
 @LazySingleton(as: HomeRecommendationService)
@@ -38,39 +39,8 @@ class HomeRecommendationImpl implements HomeRecommendationService {
       // so this must not be gated on the GrayJay *service* alone.
       if (isOnDeviceYouTubeService(serviceType) &&
           await GrayJayChannel.getAuthStatus()) {
-        try {
-          var homeItems = await GrayJayChannel.getHomeFeed();
-          if (homeItems.isEmpty) {
-            debugPrint('[KevTube] GrayJay getHomeFeed() returned 0 items, retrying once...');
-            homeItems = await GrayJayChannel.getHomeFeed();
-          }
-          if (homeItems.isNotEmpty) {
-            debugPrint('[KevTube] GrayJay getHomeFeed() OK (${homeItems.length} items)');
-            final mapped = homeItems
-                .map((v) => NewPipeSearchItem(
-                      url: v.url,
-                      name: v.name,
-                      thumbnailUrl: v.thumbnailUrl,
-                      type: v.type ?? 'STREAM',
-                      uploaderName: v.uploaderName,
-                      uploaderUrl: v.uploaderUrl,
-                      uploaderAvatarUrl: v.uploaderAvatarUrl,
-                      uploaderVerified: v.uploaderVerified,
-                      duration: v.duration,
-                      viewCount: v.viewCount,
-                      uploadDate: v.uploadDate,
-                      isLive: v.isLive,
-                      isShort: v.isShort,
-                      contentAvailability: v.contentAvailability,
-                    ))
-                .toList();
-            return Right(mapped);
-          }
-          debugPrint('[KevTube] GrayJay getHomeFeed() still empty after retry; using local feed');
-        } catch (e) {
-          debugPrint('[KevTube] GrayJay getHomeFeed() failed: $e');
-          log('[Recommendation] GrayJay getHomeFeed failed, falling back to local feed: $e');
-        }
+        final mapped = await _fetchOnDeviceHomeFeed(serviceType);
+        if (mapped != null) return Right(mapped);
       }
 
       // SmartTube V2 runs searches natively over OkHttp (parallel-safe);
@@ -157,6 +127,74 @@ class HomeRecommendationImpl implements HomeRecommendationService {
       log('Error in getPersonalizedFeed: $e');
       return const Left(MainFailure.clientFailure());
     }
+  }
+
+  /// Tries SmartTube native Home browse first (no QuickJS mutex), falling
+  /// back to GrayJay when SmartTube fails or returns empty.
+  Future<List<NewPipeSearchItem>?> _fetchOnDeviceHomeFeed(String serviceType) async {
+    if (serviceType == YouTubeServices.smarttube.name) {
+      try {
+        final stItems = await SmartTubeChannel.getHomeFeed();
+        if (stItems.isNotEmpty) {
+          debugPrint('[KevTube] SmartTube getHomeFeed() OK (${stItems.length} items)');
+          return stItems
+              .map((v) => NewPipeSearchItem(
+                    url: v.url,
+                    name: v.name,
+                    thumbnailUrl: v.thumbnailUrl,
+                    type: v.type ?? 'STREAM',
+                    uploaderName: v.uploaderName,
+                    uploaderUrl: v.uploaderUrl,
+                    uploaderAvatarUrl: v.uploaderAvatarUrl,
+                    uploaderVerified: v.uploaderVerified,
+                    duration: v.duration,
+                    viewCount: v.viewCount,
+                    uploadDate: v.uploadDate,
+                    isLive: v.isLive,
+                    isShort: v.isShort,
+                    contentAvailability: v.contentAvailability,
+                  ))
+              .toList();
+        }
+        debugPrint('[KevTube] SmartTube getHomeFeed() returned 0 items; falling back to GrayJay');
+      } catch (e) {
+        debugPrint('[KevTube] SmartTube getHomeFeed() failed; falling back to GrayJay: $e');
+      }
+    }
+
+    try {
+      var homeItems = await GrayJayChannel.getHomeFeed();
+      if (homeItems.isEmpty) {
+        debugPrint('[KevTube] GrayJay getHomeFeed() returned 0 items, retrying once...');
+        homeItems = await GrayJayChannel.getHomeFeed();
+      }
+      if (homeItems.isNotEmpty) {
+        debugPrint('[KevTube] GrayJay getHomeFeed() OK (${homeItems.length} items)');
+        return homeItems
+            .map((v) => NewPipeSearchItem(
+                  url: v.url,
+                  name: v.name,
+                  thumbnailUrl: v.thumbnailUrl,
+                  type: v.type ?? 'STREAM',
+                  uploaderName: v.uploaderName,
+                  uploaderUrl: v.uploaderUrl,
+                  uploaderAvatarUrl: v.uploaderAvatarUrl,
+                  uploaderVerified: v.uploaderVerified,
+                  duration: v.duration,
+                  viewCount: v.viewCount,
+                  uploadDate: v.uploadDate,
+                  isLive: v.isLive,
+                  isShort: v.isShort,
+                  contentAvailability: v.contentAvailability,
+                ))
+            .toList();
+      }
+      debugPrint('[KevTube] GrayJay getHomeFeed() still empty after retry; using local feed');
+    } catch (e) {
+      debugPrint('[KevTube] GrayJay getHomeFeed() failed: $e');
+      log('[Recommendation] GrayJay getHomeFeed failed, falling back to local feed: $e');
+    }
+    return null;
   }
 
   /// Search for a single query - used for parallel execution
@@ -254,39 +292,8 @@ class HomeRecommendationImpl implements HomeRecommendationService {
       // so this must not be gated on the GrayJay *service* alone.
       if (isOnDeviceYouTubeService(serviceType) &&
           await GrayJayChannel.getAuthStatus()) {
-        try {
-          var homeItems = await GrayJayChannel.getHomeFeed();
-          if (homeItems.isEmpty) {
-            debugPrint('[KevTube] GrayJay getHomeFeed() returned 0 items, retrying once...');
-            homeItems = await GrayJayChannel.getHomeFeed();
-          }
-          if (homeItems.isNotEmpty) {
-            debugPrint('[KevTube] GrayJay getHomeFeed() OK (${homeItems.length} items)');
-            final mapped = homeItems
-                .map((v) => NewPipeSearchItem(
-                      url: v.url,
-                      name: v.name,
-                      thumbnailUrl: v.thumbnailUrl,
-                      type: v.type ?? 'STREAM',
-                      uploaderName: v.uploaderName,
-                      uploaderUrl: v.uploaderUrl,
-                      uploaderAvatarUrl: v.uploaderAvatarUrl,
-                      uploaderVerified: v.uploaderVerified,
-                      duration: v.duration,
-                      viewCount: v.viewCount,
-                      uploadDate: v.uploadDate,
-                      isLive: v.isLive,
-                      isShort: v.isShort,
-                      contentAvailability: v.contentAvailability,
-                    ))
-                .toList();
-            return Right(mapped);
-          }
-          debugPrint('[KevTube] GrayJay getHomeFeed() still empty after retry; using local feed');
-        } catch (e) {
-          debugPrint('[KevTube] GrayJay getHomeFeed() failed: $e');
-          log('[Recommendation] GrayJay getHomeFeed failed, falling back to local feed: $e');
-        }
+        final mapped = await _fetchOnDeviceHomeFeed(serviceType);
+        if (mapped != null) return Right(mapped);
       }
 
       // Use default trending topics (fewer on-device due to single-threaded QuickJS mutex)

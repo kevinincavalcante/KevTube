@@ -9,6 +9,7 @@ import 'package:fluxtube/domain/watch/models/newpipe/newpipe_related.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/newpipe/newpipe_channel.dart';
+import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 import 'package:fluxtube/presentation/main_navigation/main_navigation.dart';
 import 'package:fluxtube/presentation/shorts/screen_shorts.dart';
 
@@ -113,11 +114,30 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
     }
     final sw = Stopwatch()..start();
     try {
-      final resp = await GrayJayChannel.getShorts();
+      NewPipeChannelResp resp;
+      String engineName = 'GrayJay';
+      try {
+        resp = await SmartTubeChannel.getShorts();
+        if (_filterValidShorts(resp.videos).isNotEmpty) {
+          engineName = 'SmartTube';
+        } else {
+          LogCollector().log(
+            'SmartTube getShorts() returned 0 items; falling back to GrayJay',
+            tag: 'SHORTS',
+          );
+          resp = await GrayJayChannel.getShorts();
+        }
+      } catch (e) {
+        LogCollector().log(
+          'SmartTube getShorts() failed; falling back to GrayJay: $e',
+          tag: 'SHORTS',
+        );
+        resp = await GrayJayChannel.getShorts();
+      }
       sw.stop();
       final items = _filterValidShorts(resp.videos);
       LogCollector().log(
-        'GrayJay getShorts() OK (${sw.elapsedMilliseconds}ms, '
+        '$engineName getShorts() OK (${sw.elapsedMilliseconds}ms, '
         'items=${items.length}, hasMore=${resp.nextPage != null})',
         tag: 'SHORTS',
       );
@@ -161,15 +181,19 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
     }
     _loadingMore = true;
     final sw = Stopwatch()..start();
+    final isSmartTube = token.startsWith('st:');
+    final engineName = isSmartTube ? 'SmartTube' : 'GrayJay';
     try {
-      final resp = await GrayJayChannel.getShorts(nextPage: token);
+      final resp = isSmartTube
+          ? await SmartTubeChannel.getShorts(nextPage: token)
+          : await GrayJayChannel.getShorts(nextPage: token);
       sw.stop();
       final incoming = _filterValidShorts(resp.videos);
       if (!mounted) return;
       final existingIds = _channelShorts.map((s) => s.id).toSet();
       final fresh = incoming.where((s) => !existingIds.contains(s.id)).toList();
       LogCollector().log(
-        'GrayJay getShorts(nextPage) OK (${sw.elapsedMilliseconds}ms, '
+        '$engineName getShorts(nextPage) OK (${sw.elapsedMilliseconds}ms, '
         'received=${incoming.length}, added=${fresh.length}, hasMore=${resp.nextPage != null})',
         tag: 'SHORTS',
       );
@@ -182,7 +206,7 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
     } catch (e) {
       sw.stop();
       LogCollector().log(
-        'GrayJay getShorts(nextPage) failed (${sw.elapsedMilliseconds}ms): $e',
+        '$engineName getShorts(nextPage) failed (${sw.elapsedMilliseconds}ms): $e',
         tag: 'SHORTS',
       );
     } finally {

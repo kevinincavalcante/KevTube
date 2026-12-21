@@ -7,6 +7,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.liskovsoft.youtubeapi.videoinfo.V2.ChatPage
 import com.liskovsoft.youtubeapi.videoinfo.V2.CommentPage
+import com.liskovsoft.youtubeapi.videoinfo.V2.HomeSection
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpClient
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpReply
 import com.liskovsoft.youtubeapi.videoinfo.V2.HttpRequest
@@ -32,6 +33,7 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.WebSession
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadChat
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadCommentReplies
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadComments
+import com.liskovsoft.youtubeapi.videoinfo.V2.loadHome
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadSearch
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadSearchSuggestions
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadWatch
@@ -163,6 +165,121 @@ class SmartTubeEngine(private val appContext: Context) {
             minter.token(TokenPurpose.PLAYER, PoBinding.VIDEO, "jNQXAC9IVRw")
         }.onFailure { Log.w(TAG, "warmUp minter prime failed: ${it.javaClass.simpleName}") }
         Log.d(TAG, "warmUp finished in ${System.currentTimeMillis() - sw0}ms")
+    }
+
+    // --- Home feed & Shorts ---------------------------------------------------
+
+    fun getHomeFeed(): String {
+        val started = System.currentTimeMillis()
+        val context = requestContext()
+        val result = loadHome(
+            section = HomeSection.HOME,
+            context = context,
+            http = httpBridge,
+        )
+        if (!result.ok) {
+            throw IOException(
+                "SMARTTUBE_HOME_${result.error?.code ?: "ERROR"}: ${result.error?.detail.orEmpty()}",
+            )
+        }
+        val page = result.value!!
+        val videos = JsonArray()
+        val seen = HashSet<String>()
+        fun addItem(item: MediaItem) {
+            val id = item.id.trim()
+            if (id.length != 11 || item.kind in setOf("channel", "playlist", "post")) return
+            if (!seen.add(id)) return
+            val isShort = item.kind == "short" || item.kind == "shorts"
+            videos.add(
+                JsonObject().apply {
+                    putStr(
+                        "url",
+                        if (isShort) "https://www.youtube.com/shorts/$id"
+                        else "https://www.youtube.com/watch?v=$id",
+                    )
+                    putStr("name", item.title)
+                    putStr("thumbnailUrl", item.thumbnail ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg")
+                    putStr("type", "STREAM")
+                    putStr("uploaderName", item.author)
+                    putStr("uploaderUrl", item.channelId?.let { "https://www.youtube.com/channel/$it" })
+                    putStr("uploaderAvatarUrl", item.authorThumbnail)
+                    putNum("duration", parseDurationText(item.duration) ?: -1)
+                    putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
+                    putStr("uploadDate", item.published)
+                    putBool("isLive", item.live)
+                    putBool("isShort", isShort)
+                    putStr("contentAvailability", "AVAILABLE")
+                },
+            )
+        }
+        for (item in page.items) addItem(item)
+        for (group in page.groups) {
+            for (item in group.items) addItem(item)
+        }
+        val nextToken = page.nextKey?.takeIf { it.isNotBlank() }?.let { "$SMARTTUBE_TOKEN_PREFIX$it" }
+        val root = JsonObject().apply {
+            add("videos", videos)
+            putStr("nextPage", nextToken)
+        }
+        Log.d(
+            TAG,
+            "getHomeFeed(signedIn=${context.signedIn}) -> ${videos.size()} items " +
+                "in ${System.currentTimeMillis() - started}ms",
+        )
+        return gson.toJson(root)
+    }
+
+    fun getShorts(continuation: String?): String {
+        val started = System.currentTimeMillis()
+        val rawContinuation = continuation?.removePrefix(SMARTTUBE_TOKEN_PREFIX)
+            ?.takeIf { it.isNotBlank() }
+        val context = requestContext()
+        val result = loadHome(
+            section = HomeSection.SHORTS,
+            context = context,
+            continuation = rawContinuation,
+            http = httpBridge,
+        )
+        if (!result.ok) {
+            throw IOException(
+                "SMARTTUBE_SHORTS_${result.error?.code ?: "ERROR"}: ${result.error?.detail.orEmpty()}",
+            )
+        }
+        val page = result.value!!
+        val videos = JsonArray()
+        val seen = HashSet<String>()
+        for (item in page.items) {
+            val id = item.id.trim()
+            if (id.length != 11 || !seen.add(id)) continue
+            videos.add(
+                JsonObject().apply {
+                    putStr("url", "https://www.youtube.com/shorts/$id")
+                    putStr("name", item.title)
+                    putStr("thumbnailUrl", item.thumbnail ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg")
+                    putStr("type", "STREAM")
+                    putStr("uploaderName", item.author)
+                    putStr("uploaderUrl", item.channelId?.let { "https://www.youtube.com/channel/$it" })
+                    putStr("uploaderAvatarUrl", item.authorThumbnail)
+                    putNum("duration", parseDurationText(item.duration) ?: -1)
+                    putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
+                    putStr("uploadDate", item.published)
+                    putBool("isLive", false)
+                    putBool("isShort", true)
+                    putStr("contentAvailability", "AVAILABLE")
+                },
+            )
+        }
+        val nextToken = page.nextKey?.takeIf { it.isNotBlank() }?.let { "$SMARTTUBE_TOKEN_PREFIX$it" }
+        val root = JsonObject().apply {
+            add("videos", videos)
+            putStr("nextPage", nextToken)
+        }
+        Log.d(
+            TAG,
+            "getShorts(page=${rawContinuation != null}) -> ${videos.size()} items " +
+                "in ${System.currentTimeMillis() - started}ms",
+        )
+        return gson.toJson(root)
     }
 
     // --- Search & suggestions -------------------------------------------------

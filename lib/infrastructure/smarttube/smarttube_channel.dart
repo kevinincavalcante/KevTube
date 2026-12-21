@@ -3,7 +3,9 @@ import 'dart:isolate';
 
 import 'package:flutter/services.dart';
 import 'package:fluxtube/core/services/log_collector.dart';
+import 'package:fluxtube/domain/channel/models/newpipe/newpipe_channel_resp.dart';
 import 'package:fluxtube/domain/search/models/newpipe/newpipe_search_resp.dart';
+import 'package:fluxtube/domain/trending/models/newpipe/newpipe_trending_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_comments_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_live_chat_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
@@ -101,6 +103,29 @@ class SmartTubeChannel {
       throw Exception('Null response from SmartTube getCommentReplies');
     }
     return _decodeJson(raw, NewPipeCommentsResp.fromJson);
+  }
+
+  /// Native InnerTube Home feed via SmartTube V2 (`loadHome(HOME)`).
+  static Future<List<NewPipeTrendingResp>> getHomeFeed() async {
+    final raw = await _channel.invokeMethod<String>('getHomeFeed');
+    if (raw == null) return [];
+    final json = jsonDecode(raw) as Map<String, dynamic>;
+    final videos = json['videos'] as List<dynamic>?;
+    if (videos == null) return [];
+    return videos
+        .map((v) => NewPipeTrendingResp.fromJson(v as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// Native InnerTube Shorts feed via SmartTube V2 (`loadHome(SHORTS)`).
+  /// Continuation tokens returned by this call carry the `st:` prefix.
+  static Future<NewPipeChannelResp> getShorts({String? nextPage}) async {
+    final raw = await _channel.invokeMethod<String>(
+      'getShorts',
+      {if (nextPage != null) 'nextPage': nextPage},
+    );
+    if (raw == null) throw Exception('Null response from SmartTube getShorts');
+    return _decodeJson(raw, NewPipeChannelResp.fromJson);
   }
 
   /// Fast native InnerTube search via SmartTube V2 (`loadSearchLight`).
