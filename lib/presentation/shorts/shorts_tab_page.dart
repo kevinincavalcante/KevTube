@@ -161,25 +161,25 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
       }
 
       // 3) Fallback: GrayJay.
-      resp ??= await GrayJayChannel.getShorts();
+      final resolved = resp ?? await GrayJayChannel.getShorts();
       sw.stop();
-      final items = _filterValidShorts(resp.videos);
+      final items = _filterValidShorts(resolved.videos);
       LogCollector().log(
         '$engineName getShorts() OK (${sw.elapsedMilliseconds}ms, '
-        'items=${items.length}, hasMore=${resp.nextPage != null})',
+        'items=${items.length}, hasMore=${resolved.nextPage != null})',
         tag: 'SHORTS',
       );
       if (!mounted) return;
       setState(() {
         _channelShorts = items;
-        _grayJayNextPage = resp.nextPage;
+        _grayJayNextPage = resolved.nextPage;
         _grayJayError = null;
         _loading = false;
         _channelAggregationDone = true;
       });
       // Immediately prefetch the next batch in the background so swiping past
       // the fast initial batch doesn't stall.
-      if (resp.nextPage != null && resp.nextPage!.isNotEmpty) {
+      if (resolved.nextPage != null && resolved.nextPage!.isNotEmpty) {
         _loadMoreGrayJay();
       }
     } catch (e) {
