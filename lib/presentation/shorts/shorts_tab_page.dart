@@ -114,26 +114,54 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
     }
     final sw = Stopwatch()..start();
     try {
-      NewPipeChannelResp resp;
+      NewPipeChannelResp? resp;
       String engineName = 'GrayJay';
-      try {
-        resp = await SmartTubeChannel.getShorts();
-        if (_filterValidShorts(resp.videos).isNotEmpty) {
-          engineName = 'SmartTube';
-        } else {
+
+      // 1) Primary: SmartTube TV OAuth2 Shorts (TV subscriptions/home +
+      //    infinite reel_watch_sequence with `tv:` continuation).
+      if (await SmartTubeChannel.getTvAuthStatus()) {
+        try {
+          final tvResp = await SmartTubeChannel.getTvShorts();
+          if (_filterValidShorts(tvResp.videos).isNotEmpty) {
+            resp = tvResp;
+            engineName = 'SmartTube TV OAuth2';
+          } else {
+            LogCollector().log(
+              'SmartTube TV OAuth2 getTvShorts() returned 0 items; falling back',
+              tag: 'SHORTS',
+            );
+          }
+        } catch (e) {
           LogCollector().log(
-            'SmartTube getShorts() returned 0 items; falling back to GrayJay',
+            'SmartTube TV OAuth2 getTvShorts() failed; falling back: $e',
             tag: 'SHORTS',
           );
-          resp = await GrayJayChannel.getShorts();
         }
-      } catch (e) {
-        LogCollector().log(
-          'SmartTube getShorts() failed; falling back to GrayJay: $e',
-          tag: 'SHORTS',
-        );
-        resp = await GrayJayChannel.getShorts();
       }
+
+      // 2) Secondary: SmartTube V2 (uses FUTO cookies if present).
+      if (resp == null) {
+        try {
+          final stResp = await SmartTubeChannel.getShorts();
+          if (_filterValidShorts(stResp.videos).isNotEmpty) {
+            resp = stResp;
+            engineName = 'SmartTube';
+          } else {
+            LogCollector().log(
+              'SmartTube getShorts() returned 0 items; falling back to GrayJay',
+              tag: 'SHORTS',
+            );
+          }
+        } catch (e) {
+          LogCollector().log(
+            'SmartTube getShorts() failed; falling back to GrayJay: $e',
+            tag: 'SHORTS',
+          );
+        }
+      }
+
+      // 3) Fallback: GrayJay.
+      resp ??= await GrayJayChannel.getShorts();
       sw.stop();
       final items = _filterValidShorts(resp.videos);
       LogCollector().log(
@@ -181,24 +209,30 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
     }
     _loadingMore = true;
     final sw = Stopwatch()..start();
+    final isTvOAuth = token.startsWith('tv:');
     final isSmartTube = token.startsWith('st:');
-    final engineName = isSmartTube ? 'SmartTube' : 'GrayJay';
+    final engineName = isTvOAuth
+        ? 'SmartTube TV OAuth2'
+        : (isSmartTube ? 'SmartTube' : 'GrayJay');
     try {
-      final resp = isSmartTube
-          ? await SmartTubeChannel.getShorts(nextPage: token)
-          : await GrayJayChannel.getShorts(nextPage: token);
+      final resp = isTvOAuth
+          ? await SmartTubeChannel.getTvShorts(nextPage: token)
+          : isSmartTube
+              ? await SmartTubeChannel.getShorts(nextPage: token)
+              : await GrayJayChannel.getShorts(nextPage: token);
       sw.stop();
       final incoming = _filterValidShorts(resp.videos);
       if (!mounted) return;
       final existingIds = _channelShorts.map((s) => s.id).toSet();
       final fresh = incoming.where((s) => !existingIds.contains(s.id)).toList();
+      final nextToken = resp.nextPage == token ? null : resp.nextPage;
       LogCollector().log(
         '$engineName getShorts(nextPage) OK (${sw.elapsedMilliseconds}ms, '
-        'received=${incoming.length}, added=${fresh.length}, hasMore=${resp.nextPage != null})',
+        'received=${incoming.length}, added=${fresh.length}, hasMore=${nextToken != null})',
         tag: 'SHORTS',
       );
       setState(() {
-        _grayJayNextPage = resp.nextPage;
+        _grayJayNextPage = nextToken;
         if (fresh.isNotEmpty) {
           _channelShorts = List<ShortItem>.from(_channelShorts)..addAll(fresh);
         }

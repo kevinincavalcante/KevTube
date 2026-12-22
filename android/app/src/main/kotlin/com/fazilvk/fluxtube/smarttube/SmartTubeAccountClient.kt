@@ -79,6 +79,214 @@ class SmartTubeAccountClient(
         return gson.toJson(out)
     }
 
+    // --- Shorts ---------------------------------------------------------------
+
+    /**
+     * Shorts feed backed by SmartTube TV OAuth2:
+     * - Page 1: combines Shorts from TV `FEsubscriptions` + `default` Home
+     *   (matching `smarttube-ref` `BrowseService2.getShortsTV()`), PLUS a
+     *   seedless `reel/reel_item_watch` -> `reel/reel_watch_sequence` batch
+     *   so even a brand-new account with 0 subscriptions gets a rich,
+     *   infinite Shorts feed instead of 1 random video with no next page.
+     * - Page 2+: walks `reel/reel_watch_sequence` using the `tv:`-prefixed
+     *   continuation token.
+     */
+    fun getShorts(continuation: String?): String {
+        val rawToken = continuation?.removePrefix(TV_TOKEN_PREFIX)?.takeIf { it.isNotBlank() }
+        val videos = JsonArray()
+        val seen = HashSet<String>()
+        var nextContinuation: String? = null
+
+        if (rawToken != null) {
+            nextContinuation = fetchReelSequence(rawToken, videos, seen)
+        } else {
+            // 1) Personalized Shorts from TV Subscriptions & TV Home (best-effort)
+            for (browseId in listOf("FEsubscriptions", "default")) {
+                runCatching {
+                    val body = tvBrowseContext().apply {
+                        addProperty("browseId", browseId)
+                    }
+                    val root = postInnerTube("browse", body, useWebClient = false)
+                    collectShortsOnly(root, videos, seen)
+                }.onFailure {
+                    Log.w(TAG, "TV Shorts browse($browseId) failed: ${it.message}")
+                }
+            }
+
+            // 2) Infinite Shorts sequence via reel_item_watch -> reel_watch_sequence
+            runCatching {
+                val seedBody = webContext().apply {
+                    addProperty("disablePlayerResponse", true)
+                    addProperty("inputType", "REEL_WATCH_INPUT_TYPE_SEEDLESS")
+                    addProperty("params", "CA8%3D")
+                }
+                val seedRoot = postInnerTube("reel/reel_item_watch", seedBody, useWebClient = true)
+                val firstEndpoint = seedRoot.getAsJsonObject("replacementEndpoint")
+                    ?.getAsJsonObject("reelWatchEndpoint")
+                parseReelEndpoint(firstEndpoint, seedRoot)?.let { parsed ->
+                    val id = parsed.str("_videoId")
+                    if (id != null && seen.add(id)) {
+                        parsed.remove("_videoId")
+                        videos.add(parsed)
+                    }
+                }
+                val seqToken = seedRoot.str("sequenceContinuation")
+                    ?: seedRoot.getAsJsonObject("sequenceContinuation")
+                        ?.str("continuation")
+                    ?: findContinuationToken(seedRoot)
+                if (!seqToken.isNullOrBlank()) {
+                    nextContinuation = fetchReelSequence(seqToken, videos, seen)
+                }
+            }.onFailure {
+                Log.w(TAG, "TV reel_item_watch seed failed: ${it.message}")
+            }
+        }
+
+        val nextToken = nextContinuation
+            ?.takeIf { it.isNotBlank() && it != rawToken }
+            ?.let { "$TV_TOKEN_PREFIX$it" }
+
+        val out = JsonObject().apply {
+            add("videos", videos)
+            if (nextToken != null) addProperty("nextPage", nextToken)
+        }
+        Log.d(
+            TAG,
+            "TV getShorts(cont=${rawToken != null}) -> ${videos.size()} items, next=${nextToken != null}",
+        )
+        return gson.toJson(out)
+    }
+
+    private fun fetchReelSequence(
+        sequenceParams: String,
+        out: JsonArray,
+        seen: MutableSet<String>,
+    ): String? {
+        val body = webContext().apply {
+            addProperty("sequenceParams", sequenceParams)
+        }
+        val root = postInnerTube("reel/reel_watch_sequence", body, useWebClient = true)
+        val entries = root.getAsJsonArray("entries")
+        if (entries != null) {
+            for (el in entries) {
+                val endpoint = el?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.getAsJsonObject("command")
+                    ?.getAsJsonObject("reelWatchEndpoint")
+                    ?: continue
+                parseReelEndpoint(endpoint, null)?.let { parsed ->
+                    val id = parsed.str("_videoId")
+                    if (id != null && seen.add(id)) {
+                        parsed.remove("_videoId")
+                        out.add(parsed)
+                    }
+                }
+            }
+        }
+        return root.str("continuation")
+            ?: findContinuationToken(root)
+    }
+
+    private fun parseReelEndpoint(endpoint: JsonObject?, fallbackRoot: JsonObject?): JsonObject? {
+        val videoId = endpoint?.str("videoId")?.takeIf { it.length == 11 } ?: return null
+        val overlay = endpoint.getAsJsonObject("overlay")
+            ?: fallbackRoot?.getAsJsonObject("overlay")
+        val header = overlay
+            ?.getAsJsonObject("reelPlayerOverlayRenderer")
+            ?.getAsJsonObject("reelPlayerHeaderSupportedRenderers")
+            ?.getAsJsonObject("reelPlayerHeaderRenderer")
+
+        val title = readText(header?.get("reelTitleText"))
+            ?: readText(
+                header?.getAsJsonObject("reelTitleOnClickCommand")
+                    ?.getAsJsonObject("showEngagementPanelEndpoint")
+                    ?.get("title"),
+            )
+            ?: "Short"
+        val author = readText(header?.get("channelTitleText"))
+        val channelId = header?.getAsJsonObject("channelNavigationEndpoint")
+            ?.getAsJsonObject("browseEndpoint")
+            ?.str("browseId")
+        val avatar = bestThumbnail(header?.getAsJsonObject("channelThumbnail"))
+        val uploadDate = readText(header?.get("timestampText"))
+        val thumb = bestThumbnail(endpoint.getAsJsonObject("thumbnail"))
+            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+
+        return JsonObject().apply {
+            addProperty("_videoId", videoId)
+            addProperty("url", "https://www.youtube.com/shorts/$videoId")
+            addProperty("name", title)
+            addProperty("thumbnailUrl", thumb)
+            addProperty("type", "STREAM")
+            if (!author.isNullOrBlank()) addProperty("uploaderName", author)
+            if (!channelId.isNullOrBlank()) {
+                addProperty("uploaderUrl", "https://www.youtube.com/channel/$channelId")
+            }
+            if (!avatar.isNullOrBlank()) addProperty("uploaderAvatarUrl", avatar)
+            if (!uploadDate.isNullOrBlank()) addProperty("uploadDate", uploadDate)
+            addProperty("duration", -1)
+            addProperty("viewCount", -1)
+            addProperty("isLive", false)
+            addProperty("isShort", true)
+            addProperty("contentAvailability", "AVAILABLE")
+        }
+    }
+
+    private fun collectShortsOnly(
+        element: JsonElement?,
+        out: JsonArray,
+        seen: MutableSet<String>,
+    ) {
+        if (element == null || element.isJsonNull) return
+        if (element.isJsonArray) {
+            for (item in element.asJsonArray) collectShortsOnly(item, out, seen)
+            return
+        }
+        if (!element.isJsonObject) return
+        val obj = element.asJsonObject
+
+        obj.getAsJsonObject("tileRenderer")?.let { tile ->
+            val style = tile.str("style")
+            val onSelect = tile.getAsJsonObject("onSelectCommand")
+            val isShort = style == "TILE_STYLE_YTLR_SHORTS" ||
+                onSelect?.getAsJsonObject("reelWatchEndpoint") != null
+            if (isShort) {
+                parseTileVideo(tile)?.let { parsed ->
+                    val id = parsed.str("_videoId")
+                    if (id != null && seen.add(id)) {
+                        parsed.remove("_videoId")
+                        parsed.addProperty("isShort", true)
+                        out.add(parsed)
+                    }
+                }
+            }
+        }
+        obj.getAsJsonObject("reelItemRenderer")?.let { reel ->
+            val videoId = reel.str("videoId")?.takeIf { it.length == 11 }
+            if (videoId != null && seen.add(videoId)) {
+                val title = readText(reel.get("headline")) ?: "Short"
+                val thumb = bestThumbnail(reel.getAsJsonObject("thumbnail"))
+                    ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+                val viewText = readText(reel.get("viewCountText"))
+                out.add(
+                    JsonObject().apply {
+                        addProperty("url", "https://www.youtube.com/shorts/$videoId")
+                        addProperty("name", title)
+                        addProperty("thumbnailUrl", thumb)
+                        addProperty("type", "STREAM")
+                        addProperty("duration", -1)
+                        addProperty("viewCount", viewText?.let(::parseApproxCount) ?: -1)
+                        addProperty("isLive", false)
+                        addProperty("isShort", true)
+                        addProperty("contentAvailability", "AVAILABLE")
+                    },
+                )
+            }
+        }
+        for ((_, value) in obj.entrySet()) {
+            collectShortsOnly(value, out, seen)
+        }
+    }
+
     // --- Playlists ------------------------------------------------------------
 
     /** Returns JSON array of playlist URLs (`https://www.youtube.com/playlist?list=...`). */

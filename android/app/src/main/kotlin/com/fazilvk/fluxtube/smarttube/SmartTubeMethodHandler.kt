@@ -46,6 +46,10 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
                 val continuation = call.argument<String>("continuation")
                 launchString(result) { accountClient.getHomeFeed(continuation) }
             }
+            "getTvShorts" -> {
+                val continuation = call.argument<String>("nextPage")
+                launchString(result) { accountClient.getShorts(continuation) }
+            }
             "getUserSubscriptions" -> launchString(result) { accountClient.getUserSubscriptions() }
             "getUserPlaylists" -> launchString(result) { accountClient.getUserPlaylists() }
             "getUserPlaylistSummaries" -> launchString(result) { accountClient.getUserPlaylistSummaries() }

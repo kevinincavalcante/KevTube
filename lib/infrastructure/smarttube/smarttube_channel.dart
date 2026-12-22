@@ -213,6 +213,20 @@ class SmartTubeChannel {
     return _decodeJson(raw, NewPipeChannelResp.fromJson);
   }
 
+  /// Authenticated Shorts feed via SmartTube TV OAuth2 (TV `FEsubscriptions`
+  /// + `default` Shorts + infinite `reel_watch_sequence`).
+  /// Continuation tokens returned by this call carry the `tv:` prefix.
+  static Future<NewPipeChannelResp> getTvShorts({String? nextPage}) async {
+    final raw = await _channel.invokeMethod<String>(
+      'getTvShorts',
+      {if (nextPage != null) 'nextPage': nextPage},
+    );
+    if (raw == null) {
+      throw Exception('Null response from SmartTube getTvShorts');
+    }
+    return _decodeJson(raw, NewPipeChannelResp.fromJson);
+  }
+
   /// Fast native InnerTube search via SmartTube V2 (`loadSearchLight`).
   /// Continuation tokens returned by this call carry the `st:` prefix.
   static Future<NewPipeSearchResp> search({
