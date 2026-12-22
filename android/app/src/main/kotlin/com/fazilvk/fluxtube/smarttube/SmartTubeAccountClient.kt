@@ -830,13 +830,21 @@ class SmartTubeAccountClient(
         }
 
         val lineTexts = extractTileLines(meta)
-        val uploader = lineTexts.firstOrNull()
-        val channelId = findChannelIdInMenu(tile)
-        val uploadDate = lineTexts.lastOrNull { it.contains("ago") || it.contains("há") || it.contains("atrás") }
-        val viewText = lineTexts.firstOrNull {
-            val lower = it.lowercase(Locale.US)
-            lower.contains("view") || lower.contains("visualiza")
+        // TV tiles put views AND age on ONE line ("6,6 mi de visualizações · há 4
+        // dias"). Handing that whole line to the date slot rendered it raw on the
+        // Home card — the views count appeared twice and the relative date was
+        // buried inside it. Split every line into atomic parts and classify each:
+        // the date slot gets only an age string, the author never falls back to a
+        // stats line.
+        val parts = lineTexts.flatMap { line ->
+            line.split(" · ", " • ", "•")
+                .map(String::trim)
+                .filter(String::isNotEmpty)
         }
+        val uploader = parts.firstOrNull { !looksLikeViewCount(it) && !looksLikeAgeText(it) }
+        val channelId = findChannelIdInMenu(tile) ?: findChannelIdDeep(tile)
+        val uploadDate = parts.firstOrNull(::looksLikeAgeText)
+        val viewText = parts.firstOrNull(::looksLikeViewCount)
 
         return JsonObject().apply {
             addProperty("_videoId", videoId)
@@ -884,13 +892,18 @@ class SmartTubeAccountClient(
         val durationSec = vr.str("lengthSeconds")?.toIntOrNull()
             ?: parseDurationText(readText(vr.get("lengthText")))
             ?: -1
-        val viewText = readText(vr.get("shortViewCountText")) ?: readText(vr.get("viewCountText"))
+        // A few clients swap the two stat fields (views text in publishedTimeText
+        // or the reverse); classify both before trusting either slot.
+        val rawViewText = readText(vr.get("shortViewCountText")) ?: readText(vr.get("viewCountText"))
+        val rawPublished = readText(vr.get("publishedTimeText"))
+        val viewText = rawViewText?.takeUnless(::looksLikeAgeText)
+            ?: rawPublished?.takeIf(::looksLikeViewCount)
         val isLive = viewText?.lowercase(Locale.US)?.contains("watching") == true ||
             viewText?.lowercase(Locale.US)?.contains("assistindo") == true ||
             vr.getAsJsonArray("badges")?.any {
                 it.toString().contains("LIVE")
             } == true
-        val uploadDate = readText(vr.get("publishedTimeText"))
+        val uploadDate = rawPublished?.takeUnless(::looksLikeViewCount)
 
         return JsonObject().apply {
             addProperty("_videoId", videoId)
@@ -1101,6 +1114,29 @@ class SmartTubeAccountClient(
             if (browseId != null && browseId.startsWith("UC")) return browseId
         }
         return null
+    }
+
+    /** Last resort: any UC browseId reachable inside the tile. */
+    private fun findChannelIdDeep(tile: JsonObject): String? {
+        val endpoints = ArrayList<JsonObject>()
+        collectObjects(tile, "browseEndpoint", endpoints)
+        return endpoints.firstNotNullOfOrNull { it.str("browseId")?.takeIf { id -> id.startsWith("UC") } }
+    }
+
+    /** "6,6 mi de visualizações", "1.2M views", "23 watching", "3 assistindo"... */
+    private fun looksLikeViewCount(text: String): Boolean {
+        val lower = text.lowercase(Locale.US)
+        return lower.contains("view") || lower.contains("visualiza") ||
+            lower.contains("watching") || lower.contains("assistindo")
+    }
+
+    /** "2 days ago", "há 4 dias", "Streamed 1 year ago", "hace 3 meses"... */
+    private fun looksLikeAgeText(text: String): Boolean {
+        val lower = text.lowercase(Locale.US)
+        return lower.contains("ago") || lower.contains("há ") || lower.contains("atrás") ||
+            lower.contains("streamed") || lower.contains("premiered") ||
+            lower.contains("hace ") || lower.contains("il y a ") || lower.contains("назад") ||
+            lower.contains("vor ") || lower.contains("전") || lower.contains("前")
     }
 
     // --- Generic JSON helpers -------------------------------------------------

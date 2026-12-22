@@ -154,7 +154,11 @@ class HomeHeroCard extends StatelessWidget {
   }
 
   String _buildMetaText(BuildContext context, S locals) {
-    final parts = <String>[channelName];
+    // An empty channel name must not leave a dangling "  •  " separator in
+    // front of the row; skip it instead of joining it.
+    final parts = <String>[
+      if (channelName.trim().isNotEmpty) channelName.trim(),
+    ];
     if (views != null && views! > 0) {
       final formatted = formatCount(views.toString());
       parts.add('$formatted ${locals.videoViews(views!)}');

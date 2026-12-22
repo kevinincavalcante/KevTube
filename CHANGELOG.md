@@ -2,6 +2,10 @@
 
 ### v0.10.3
 
+###### Home
+
+- Fixed the Home feed cards losing the channel name and the relative upload date while showing the view count twice ("6,6 mi visualizações • 6,6 mi de visualizações…"): TV Home tiles merge views and age into a single stats line ("6,6 mi de visualizações · há 4 dias"), and the tile parser handed that whole line to the date slot and could fall back to it as the channel name. The line is now split into atomic parts and classified — the date slot only accepts an age string ("há 4 dias"), the author never falls back to a stats line, and a view-count-looking value can no longer take the date slot on any feed item (Home, Shorts, related, channel). A channel-id fallback for tiles without a menu restores the channel row.
+
 ###### Watch
 
 - Fixed the view count missing on the video screen while signed in with the SmartTube TV OAuth2 login: the TV player response carries no `videoDetails.viewCount`, and the watch-page metadata merge (title, likes, upload date, related) never hydrated it either — so the row showed only the upload date. The count is now parsed from the watch page ("23M views" / "3,2 mil visualizações") whenever the player answer has none, and an overflowing count above 2.1 billion no longer wraps into a hidden value.

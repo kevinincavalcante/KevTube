@@ -217,7 +217,7 @@ class SmartTubeEngine(private val appContext: Context) {
                     putStr("uploaderAvatarUrl", item.authorThumbnail)
                     putNum("duration", parseDurationText(item.duration) ?: -1)
                     putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
-                    putStr("uploadDate", item.published)
+                    putDate("uploadDate", item.published)
                     putBool("isLive", item.live)
                     putBool("isShort", isShort)
                     putStr("contentAvailability", "AVAILABLE")
@@ -286,7 +286,7 @@ class SmartTubeEngine(private val appContext: Context) {
                     putStr("uploaderAvatarUrl", item.authorThumbnail)
                     putNum("duration", parseDurationText(item.duration) ?: -1)
                     putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
-                    putStr("uploadDate", item.published)
+                    putDate("uploadDate", item.published)
                     putBool("isLive", false)
                     putBool("isShort", true)
                     putStr("contentAvailability", "AVAILABLE")
@@ -428,7 +428,7 @@ class SmartTubeEngine(private val appContext: Context) {
                     putStr("uploaderAvatarUrl", item.authorThumbnail)
                     putNum("duration", parseDurationText(item.duration) ?: -1)
                     putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
-                    putStr("uploadDate", item.published)
+                    putDate("uploadDate", item.published)
                     putBool("isLive", item.live)
                     putBool("isShort", isShort)
                     putStr("contentAvailability", "AVAILABLE")
@@ -677,7 +677,7 @@ class SmartTubeEngine(private val appContext: Context) {
                     putStr("uploaderAvatarUrl", item.authorThumbnail)
                     putNum("duration", parseDurationText(item.duration) ?: -1)
                     putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
-                    putStr("uploadDate", item.published)
+                    putDate("uploadDate", item.published)
                     putBool("isLive", item.live)
                     putBool("isShort", item.kind == "shorts")
                     putStr("contentAvailability", "AVAILABLE")
@@ -1111,7 +1111,7 @@ class SmartTubeEngine(private val appContext: Context) {
                 putStr("uploaderAvatarUrl", item.authorThumbnail)
                 putNum("duration", parseDurationText(item.duration) ?: -1)
                 putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
-                putStr("uploadDate", item.published)
+                putDate("uploadDate", item.published)
                 putBool("isLive", item.live)
                 putBool("isShort", item.kind == "shorts")
                 putStr("contentAvailability", "AVAILABLE")
@@ -1662,6 +1662,22 @@ internal fun normalizePlayerUrl(raw: String?): String? {
 
 private fun JsonObject.putStr(name: String, value: String?) {
     if (value != null) addProperty(name, value)
+}
+
+/**
+ * Date-slot writer that refuses a stats line. Some responses merge views and
+ * age on one line ("6,6 mi de visualizações · há 4 dias"); if such a line ends
+ * up in the date slot the card shows the view count twice and buries the
+ * relative date. Rendering nothing beats rendering a duplicated view count.
+ */
+private fun JsonObject.putDate(name: String, value: String?) {
+    if (value != null && !looksLikeViewCount(value)) addProperty(name, value)
+}
+
+private fun looksLikeViewCount(text: String): Boolean {
+    val lower = text.lowercase(Locale.US)
+    return lower.contains("view") || lower.contains("visualiza") ||
+        lower.contains("watching") || lower.contains("assistindo")
 }
 
 private fun JsonObject.putNum(name: String, value: Number?) {
