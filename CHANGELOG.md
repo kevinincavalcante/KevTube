@@ -2,6 +2,10 @@
 
 ### v0.10.3
 
+###### Watch
+
+- Fixed the view count missing on the video screen while signed in with the SmartTube TV OAuth2 login: the TV player response carries no `videoDetails.viewCount`, and the watch-page metadata merge (title, likes, upload date, related) never hydrated it either — so the row showed only the upload date. The count is now parsed from the watch page ("23M views" / "3,2 mil visualizações") whenever the player answer has none, and an overflowing count above 2.1 billion no longer wraps into a hidden value.
+
 ###### Player
 
 - Fixed a regression that broke playback for days at a time: YouTube started serving the player-script URL (`PLAYER_JS_URL`) as a relative path (`/s/player/...`), which the SmartTube engine persisted verbatim. OkHttp rejected that scheme-less URL before any network request, so every script-dependent client (signed-in WEB_SAFARI, TV, TV_TIZEN, WEB, WEB_EMBED) failed instantly as `transport_failed` and only the anonymous VISIONOS/ANDROID_VR pool was left — exactly the pool YouTube bot-checks ("confirm you're not a bot") or serves media that the CDN then rejects with HTTP 403. The URL is now normalized to an absolute https form, and a legacy relative value already saved on the device is migrated on the first load.

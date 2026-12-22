@@ -651,6 +651,15 @@ class SmartTubeEngine(private val appContext: Context) {
             watch.author?.takeIf { it.isNotBlank() }?.let { root.addProperty("uploaderName", it) }
             watch.authorThumbnail?.takeIf { it.isNotBlank() }?.let { root.addProperty("uploaderAvatarUrl", it) }
             watch.likeCount?.let(::parseCount)?.let { root.addProperty("likeCount", it) }
+            // TV clients omit videoDetails.viewCount on the player response, so
+            // hydrate the count from the /next watch page ("23M views",
+            // "3,2 mil visualizações") whenever the player answer carries none.
+            watch.viewCount?.let(::parseCount)?.takeIf { it > 0 }?.let { count ->
+                val playerCount = runCatching {
+                    root.get("viewCount")?.takeIf { it.isJsonPrimitive }?.asInt
+                }.getOrNull()
+                if (playerCount == null || playerCount <= 0) root.addProperty("viewCount", count)
+            }
             watch.published?.takeIf { it.isNotBlank() }?.let {
                 root.addProperty("uploadDate", it)
                 root.addProperty("textualUploadDate", it)
@@ -1048,7 +1057,7 @@ class SmartTubeEngine(private val appContext: Context) {
         root.putStr("uploaderAvatarUrl", watch?.authorThumbnail)
         root.putStr("thumbnailUrl", details?.thumbnail ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
         root.putNum("duration", details?.durationSeconds?.toInt())
-        root.putNum("viewCount", details?.viewCount?.toInt() ?: watch?.viewCount?.let(::parseCount))
+        root.putNum("viewCount", details?.viewCount?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: watch?.viewCount?.let(::parseCount))
         root.putNum("likeCount", watch?.likeCount?.let(::parseCount))
         root.putStr("uploadDate", watch?.published ?: details?.published)
         root.putStr("textualUploadDate", watch?.published ?: details?.published)
