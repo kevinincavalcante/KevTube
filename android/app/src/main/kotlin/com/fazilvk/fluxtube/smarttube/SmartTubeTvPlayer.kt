@@ -214,7 +214,9 @@ class SmartTubeTvPlayer(
 
             val videoOnly = adaptive.filter { it.mimeType.orEmpty().startsWith("video/") }
             val audioOnly = adaptive.filter { it.mimeType.orEmpty().startsWith("audio/") }
-            val finalHls = hlsUrl?.let { if (potValue != null) appendQueryParam(it, "pot", potValue) else it }
+            // YouTube HLS manifests use path-segment params (`/key/value/...`),
+            // not query strings — appending `?pot=` breaks live playlist reloads.
+            val finalHls = hlsUrl
             val hasPlayable = muxed.isNotEmpty() || videoOnly.isNotEmpty() ||
                 !finalHls.isNullOrBlank() || !dashUrl.isNullOrBlank()
 
@@ -229,11 +231,16 @@ class SmartTubeTvPlayer(
             }
 
             // Probe representative media URLs using liTube's exact headers + POST [0x78, 0x00] fallback.
-            val videoProbe = videoOnly.firstOrNull()?.url
-                ?: muxed.firstOrNull()?.url
-                ?: finalHls
-                ?: dashUrl
-            val videoAdaptive = videoOnly.firstOrNull() != null
+            val detailsObj = root.getAsJsonObject("videoDetails")
+            val isLiveAnswer = detailsObj?.bool("isLive") == true ||
+                (detailsObj?.bool("isLiveContent") == true &&
+                    (!finalHls.isNullOrBlank() || !dashUrl.isNullOrBlank()))
+            val videoProbe = if (isLiveAnswer) {
+                finalHls ?: dashUrl ?: videoOnly.firstOrNull()?.url ?: muxed.firstOrNull()?.url
+            } else {
+                videoOnly.firstOrNull()?.url ?: muxed.firstOrNull()?.url ?: finalHls ?: dashUrl
+            }
+            val videoAdaptive = !isLiveAnswer && videoOnly.firstOrNull() != null
             val probeCode = videoProbe?.let { probeMediaCode(it, spec.userAgent, isAdaptive = videoAdaptive) }
             if (probeCode != null && probeCode !in 200..299 && probeCode != -1) {
                 trail.add("${spec.name}:probe#$probeCode")

@@ -624,7 +624,7 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
           }
           if (!_isPlaying) {
             _hideTimer?.cancel();
-            if (wasPlaying && !_config.isLive && _durationMs > 1000) {
+            if (wasPlaying && !_config.isLive && _durationMs > 5000) {
               final nearEnd = (_positionMs + 1500) >= _durationMs;
               if (nearEnd) {
                 _handlePlaybackEnded();

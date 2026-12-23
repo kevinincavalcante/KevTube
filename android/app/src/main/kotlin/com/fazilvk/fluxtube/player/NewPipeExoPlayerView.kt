@@ -218,6 +218,12 @@ class NewPipeExoPlayerView(
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(30_000)
         .setReadTimeoutMs(30_000)
+        .setDefaultRequestProperties(
+            mapOf(
+                "Origin" to "https://www.youtube.com",
+                "Referer" to "https://www.youtube.com/",
+            ),
+        )
     private val mediaSourceFactory = ProgressiveMediaSource.Factory(dataSourceFactory)
     private val liveHlsFactory = HlsMediaSource.Factory(liveDataSourceFactory)
         .setAllowChunklessPreparation(true)
@@ -440,7 +446,8 @@ class NewPipeExoPlayerView(
             "dash" -> {
                 val manifestUrl = params["manifestUrl"] as? String
                 if (manifestUrl.isNullOrBlank()) return
-                DashMediaSource.Factory(dataSourceFactory)
+                val factory = if (isLive) liveDataSourceFactory else dataSourceFactory
+                DashMediaSource.Factory(factory)
                     .createMediaSource(mediaItem(manifestUrl, params))
             }
             "hls" -> {
@@ -466,7 +473,14 @@ class NewPipeExoPlayerView(
             }
         }
 
-        player.setMediaSource(mediaSource, startPositionMs.coerceAtLeast(0))
+        // On live HLS/DASH streams, passing `0` (or a saved position) forces
+        // ExoPlayer to seek to the oldest expired DVR segment instead of the
+        // live edge, causing ~3s playback followed by loops or abrupt ends.
+        if (isLive) {
+            player.setMediaSource(mediaSource, C.TIME_UNSET)
+        } else {
+            player.setMediaSource(mediaSource, startPositionMs.coerceAtLeast(0))
+        }
         NewPipeSharedExoPlayer.sourceKey = sourceKey
         player.playWhenReady = playWhenReady
         player.prepare()
