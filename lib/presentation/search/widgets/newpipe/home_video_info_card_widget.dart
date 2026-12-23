@@ -171,17 +171,25 @@ class NewPipeSearchVideoInfoCardWidget extends StatelessWidget {
                 // * channel info row
                 subscribeRowVisible
                     ? GestureDetector(
-                        onTap: () => context.goNamed('channel', pathParameters: {
-                          'channelId': channelId
-                        }, queryParameters: {
-                          'avatarUrl': cardInfo?.uploaderAvatarUrl,
-                        }),
+                        // TV Home tiles can carry the channel name without an
+                        // id: show the row, but only navigate/subscribe when
+                        // there is a real channel id to act on.
+                        onTap: channelId.isEmpty || channelId == 'unknown'
+                            ? null
+                            : () => context.goNamed('channel', pathParameters: {
+                                  'channelId': channelId
+                                }, queryParameters: {
+                                  'avatarUrl': cardInfo?.uploaderAvatarUrl,
+                                }),
                         child: SubscribeRowWidget(
                           uploaderUrl: cardInfo?.uploaderAvatarUrl,
                           uploader: cardInfo?.uploaderName ?? locals.noUploaderName,
                           isVerified: cardInfo?.uploaderVerified,
                           subscribed: isSubscribed,
-                          onSubscribeTap: onSubscribeTap,
+                          onSubscribeTap:
+                              channelId.isEmpty || channelId == 'unknown'
+                                  ? null
+                                  : onSubscribeTap,
                         ),
                       )
                     : const SizedBox(),

@@ -250,6 +250,10 @@ class _SubscribeButton extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final locals = S.of(context);
 
+    // No subscribe action available (cards without a channel id): don't
+    // render a button that can never do anything.
+    if (onTap == null) return const SizedBox.shrink();
+
     return ScaleTap(
       enableHaptic: false,
       onTap: onTap ?? () {},

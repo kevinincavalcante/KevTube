@@ -260,8 +260,13 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
                 channelId: channelId.isEmpty ? 'unknown' : channelId,
                 cardInfo: video,
                 isSubscribed: isSubscribed,
-                subscribeRowVisible: channelId.isNotEmpty,
+                subscribeRowVisible:
+                    channelId.isNotEmpty ||
+                        (video.uploaderName ?? '').trim().isNotEmpty,
                 onSubscribeTap: () {
+                  // No channel id on the card (TV Home tiles without a menu):
+                  // nothing to subscribe to, the button is hidden anyway.
+                  if (channelId.isEmpty || channelId == 'unknown') return;
                   if (isSubscribed) {
                     context.read<SubscribeBloc>().add(
                           SubscribeEvent.deleteSubscribeInfo(id: channelId),

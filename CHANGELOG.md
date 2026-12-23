@@ -4,6 +4,7 @@
 
 ###### Home
 
+- Fixed the channel name still hidden on Home feed cards even when the feed provides it: the whole channel row was gated on the card carrying a channel id, which the TV Home tiles omit. The row now renders whenever a channel name exists — navigation and the subscribe button only appear when there is a real channel id to act on.
 - Fixed the Home feed cards losing the channel name and the relative upload date while showing the view count twice ("6,6 mi visualizações • 6,6 mi de visualizações…"): TV Home tiles merge views and age into a single stats line ("6,6 mi de visualizações · há 4 dias"), and the tile parser handed that whole line to the date slot and could fall back to it as the channel name. The line is now split into atomic parts and classified — the date slot only accepts an age string ("há 4 dias"), the author never falls back to a stats line, and a view-count-looking value can no longer take the date slot on any feed item (Home, Shorts, related, channel). A channel-id fallback for tiles without a menu restores the channel row.
 
 ###### Watch
