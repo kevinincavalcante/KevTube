@@ -85,11 +85,14 @@ object NewPipeSharedExoPlayer {
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setAllocator(DefaultAllocator(true, 64 * 1024))
+                    // Match `smarttube-ref` ExoPlayerInitializer defaults:
+                    // 500ms starved live streams on the first segment and caused
+                    // constant rebuffering / ~3s loops.
                     .setBufferDurationsMs(
-                        10_000,
+                        15_000,
                         60_000,
-                        500,
-                        2_500
+                        2_500,
+                        5_000
                     )
                     .setTargetBufferBytes(-1)
                     .setPrioritizeTimeOverSizeThresholds(true)
@@ -225,8 +228,9 @@ class NewPipeExoPlayerView(
             ),
         )
     private val mediaSourceFactory = ProgressiveMediaSource.Factory(dataSourceFactory)
+    // Match `smarttube-ref` ExoMediaSourceFactory: do not enable chunkless
+    // preparation on live HLS (causes timestamp resets / ~3s loops on Media3).
     private val liveHlsFactory = HlsMediaSource.Factory(liveDataSourceFactory)
-        .setAllowChunklessPreparation(true)
     private val player = NewPipeSharedExoPlayer.get(context)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val positionUpdateRunnable = object : Runnable {
@@ -239,6 +243,10 @@ class NewPipeExoPlayerView(
     }
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (isLive && playbackState == Player.STATE_ENDED) {
+                android.util.Log.w("NewPipeExoPlayer", "Live stream hit STATE_ENDED, requesting refresh")
+                channel.invokeMethod("onLiveUrlExpired", mapOf<String, Any?>())
+            }
             sendState()
             schedulePositionUpdates()
         }
@@ -492,6 +500,17 @@ class NewPipeExoPlayerView(
         val selectedSubtitleUrl = params["selectedSubtitleUrl"] as? String
         val selectedSubtitleLanguage = params["selectedSubtitleLanguage"] as? String
         val builder = MediaItem.Builder().setUri(Uri.parse(url))
+        if (isLive) {
+            // Keep a safe live offset and steady 1.0x speed so ExoPlayer does
+            // not constantly chase the live edge and starve the buffer.
+            builder.setLiveConfiguration(
+                MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(15_000L)
+                    .setMinPlaybackSpeed(1.0f)
+                    .setMaxPlaybackSpeed(1.0f)
+                    .build()
+            )
+        }
         if (!selectedSubtitleUrl.isNullOrBlank()) {
             builder.setSubtitleConfigurations(
                 listOf(

@@ -130,27 +130,27 @@ class NewPipePlaybackResolver {
     return null;
   }
 
-  /// Resolve live stream (HLS)
+  /// Resolve live stream — matching `smarttube-ref` (`VideoLoaderController`):
+  /// prefer DASH (`dashMpdUrl`) first because YouTube's TV_SAMSUNG live HLS
+  /// manifests frequently stall/loop on ExoPlayer, then fall back to HLS.
   PlaybackConfiguration _resolveLiveStream(NewPipeWatchResp watchResp) {
-    final hlsUrl = watchResp.hlsUrl;
-
-    if (hlsUrl != null && hlsUrl.isNotEmpty) {
-      return PlaybackConfiguration(
-        sourceType: MediaSourceType.hls,
-        qualityLabel: 'Live',
-        manifestUrl: hlsUrl,
-        subtitles: watchResp.subtitles ?? [],
-        isLive: true,
-      );
-    }
-
-    // Fallback to DASH for live if HLS not available
     final dashUrl = watchResp.dashMpdUrl;
     if (dashUrl != null && dashUrl.isNotEmpty) {
       return PlaybackConfiguration(
         sourceType: MediaSourceType.dash,
         qualityLabel: 'Live',
         manifestUrl: dashUrl,
+        subtitles: watchResp.subtitles ?? [],
+        isLive: true,
+      );
+    }
+
+    final hlsUrl = watchResp.hlsUrl;
+    if (hlsUrl != null && hlsUrl.isNotEmpty) {
+      return PlaybackConfiguration(
+        sourceType: MediaSourceType.hls,
+        qualityLabel: 'Live',
+        manifestUrl: hlsUrl,
         subtitles: watchResp.subtitles ?? [],
         isLive: true,
       );

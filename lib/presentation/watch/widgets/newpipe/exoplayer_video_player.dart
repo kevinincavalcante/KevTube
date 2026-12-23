@@ -24,6 +24,7 @@ import 'package:fluxtube/domain/watch/playback/newpipe_stream_helper.dart';
 import 'package:fluxtube/core/player/playback_queue.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/newpipe/newpipe_channel.dart';
+import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 import 'package:fluxtube/presentation/watch/widgets/player/player_settings_sheet.dart';
 import 'package:fluxtube/presentation/watch/widgets/player/chapter_bar.dart';
 import 'package:fluxtube/presentation/watch/widgets/queue_sheet.dart';
@@ -122,6 +123,8 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   String? _currentAudioTrackId;
   List<_CaptionCue> _captionCues = [];
   bool _isReloadingLiveUrl = false;
+  bool _triedAlternateLiveManifest = false;
+  int _liveReloadAttempts = 0;
   bool _isRecoveringFromHttpError = false;
   bool _triedProgressiveFallback = false;
   bool _triedNewPipeFallback = false;
@@ -168,6 +171,14 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
         ? (_globalPlayer.nativeFitMode ?? widget.videoFitMode)
         : widget.videoFitMode;
     _config = _resolveConfig(_currentQuality);
+    if (_config.isLive) {
+      LogCollector().log(
+        'LIVE config for ${widget.videoId}: source=${_config.sourceType.name} '
+        'dash=${widget.watchInfo.dashMpdUrl?.isNotEmpty ?? false} '
+        'hls=${widget.watchInfo.hlsUrl?.isNotEmpty ?? false}',
+        tag: 'PLAYER',
+      );
+    }
     _positionMs = hasPersistedSession
         ? _globalPlayer.nativePosition.inMilliseconds
         : widget.playbackPosition * 1000;
@@ -337,20 +348,96 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
     if (_isReloadingLiveUrl) return;
     _isReloadingLiveUrl = true;
     try {
-      final freshInfo = await NewPipeChannel.getStreamInfo(widget.videoId);
-      final freshHlsUrl = freshInfo.hlsUrl;
-      if (freshHlsUrl != null && freshHlsUrl.isNotEmpty) {
-        _config = _config.copyWith(manifestUrl: freshHlsUrl);
+      // 1) Instant fallback between DASH <-> HLS manifests on the first hiccup
+      //    (matches smarttube-ref allowing both live manifest formats).
+      if (!_triedAlternateLiveManifest) {
+        _triedAlternateLiveManifest = true;
+        final altType = _config.sourceType == MediaSourceType.dash
+            ? MediaSourceType.hls
+            : MediaSourceType.dash;
+        final altUrl = altType == MediaSourceType.hls
+            ? widget.watchInfo.hlsUrl
+            : widget.watchInfo.dashMpdUrl;
+        if (altUrl != null && altUrl.isNotEmpty) {
+          LogCollector().log(
+            'Live fallback for ${widget.videoId}: ${_config.sourceType.name} -> ${altType.name}',
+            tag: 'PLAYER',
+          );
+          _config = _config.copyWith(
+            sourceType: altType,
+            manifestUrl: altUrl,
+            isLive: true,
+          );
+          if (mounted) {
+            setState(() {
+              _errorMessage = null;
+              _isBuffering = true;
+            });
+            await _channel?.invokeMethod(
+              'load',
+              _sourceParams(keepPosition: false),
+            );
+          }
+          return;
+        }
+      }
+
+      if (_liveReloadAttempts >= 3) {
+        LogCollector().log(
+          'Live reload cap reached for ${widget.videoId}; stopping retries',
+          tag: 'PLAYER',
+        );
+        return;
+      }
+      _liveReloadAttempts++;
+
+      // 2) Fetch a fresh manifest from the active authenticated engine first
+      //    (previously hardcoded NewPipeChannel, which failed on SmartTube).
+      final isSmartTubeService =
+          context.read<SettingsBloc>().state.ytService == 'smarttube';
+      final useSmartTube =
+          isSmartTubeService || await SmartTubeChannel.getTvAuthStatus();
+      final freshInfo = useSmartTube
+          ? await SmartTubeChannel.getStreamInfo(widget.videoId)
+          : await NewPipeChannel.getStreamInfo(widget.videoId);
+      final freshDash = freshInfo.dashMpdUrl;
+      final freshHls = freshInfo.hlsUrl;
+      final preferDash = _config.sourceType == MediaSourceType.dash;
+      final nextType = preferDash
+          ? ((freshDash != null && freshDash.isNotEmpty)
+              ? MediaSourceType.dash
+              : MediaSourceType.hls)
+          : ((freshHls != null && freshHls.isNotEmpty)
+              ? MediaSourceType.hls
+              : MediaSourceType.dash);
+      final nextUrl =
+          nextType == MediaSourceType.dash ? freshDash : freshHls;
+      if (nextUrl != null && nextUrl.isNotEmpty) {
+        LogCollector().log(
+          'Live manifest refreshed for ${widget.videoId}: ${nextType.name} (attempt $_liveReloadAttempts)',
+          tag: 'PLAYER',
+        );
+        _config = _config.copyWith(
+          sourceType: nextType,
+          manifestUrl: nextUrl,
+          isLive: true,
+        );
         if (mounted) {
           setState(() {
             _errorMessage = null;
             _isBuffering = true;
           });
           await _channel?.invokeMethod(
-              'load', _sourceParams(keepPosition: false));
+            'load',
+            _sourceParams(keepPosition: false),
+          );
         }
       }
-    } catch (_) {
+    } catch (e) {
+      LogCollector().log(
+        'Live refresh failed for ${widget.videoId}: $e',
+        tag: 'PLAYER',
+      );
     } finally {
       _isReloadingLiveUrl = false;
     }
@@ -652,6 +739,8 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
             });
             if (isPlaylistStuck && _config.isLive) {
               _handleLiveUrlExpired();
+            } else if (_config.isLive && !_triedAlternateLiveManifest) {
+              unawaited(_handleLiveUrlExpired());
             } else if (errorCode == 'ERROR_CODE_IO_BAD_HTTP_STATUS' &&
                 !_config.isLive) {
               unawaited(_handleVodBadHttpStatus(httpStatus));
