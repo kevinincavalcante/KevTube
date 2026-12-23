@@ -46,11 +46,19 @@ class SmartTubeAccountClient(
     private val gson = Gson()
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val channelMetaCache = ConcurrentHashMap<String, ChannelMeta>()
+    private val videoMetaCache = ConcurrentHashMap<String, VideoChannelMeta>()
     private val enrichExecutor = Executors.newFixedThreadPool(6)
 
     private data class ChannelMeta(
         val avatarUrl: String?,
         val isVerified: Boolean,
+    )
+
+    private data class VideoChannelMeta(
+        val channelId: String?,
+        val avatarUrl: String?,
+        val isVerified: Boolean,
+        val channelName: String?,
     )
 
     // --- Home feed ------------------------------------------------------------
@@ -681,6 +689,29 @@ class SmartTubeAccountClient(
         return if (raw.isBlank()) JsonObject() else JsonParser.parseString(raw).asJsonObject
     }
 
+    private fun postAnonymousWebInnerTube(
+        endpoint: String,
+        bodyJson: JsonObject,
+    ): JsonObject {
+        val req = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/$endpoint?prettyPrint=false")
+            .header("Content-Type", "application/json")
+            .header("Origin", "https://www.youtube.com")
+            .header("Referer", "https://www.youtube.com/")
+            .header("User-Agent", WEB_UA)
+            .header("X-Youtube-Client-Name", "1")
+            .header("X-Youtube-Client-Version", WEB_CLIENT_VERSION)
+            .post(gson.toJson(bodyJson).toRequestBody(jsonMedia))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IOException("Anon WEB InnerTube $endpoint HTTP ${resp.code}")
+            }
+            return if (raw.isBlank()) JsonObject() else JsonParser.parseString(raw).asJsonObject
+        }
+    }
+
     private fun tvBrowseContext(): JsonObject {
         val locale = Locale.getDefault()
         val lang = locale.language.ifBlank { "pt" }
@@ -968,55 +999,192 @@ class SmartTubeAccountClient(
     }
 
     /**
-     * YouTube TV `tileRenderer` Home items frequently omit `channelThumbnail`
-     * and the verified badge. Resolve missing channel avatars & verified status
-     * in parallel (with a tight deadline and session-wide cache) so every Home
-     * card matches FluxTube's avatar + verified badge presentation.
+     * YouTube TV `tileRenderer` Home items frequently omit `channelId`,
+     * `channelThumbnail`, and the verified badge.
+     * - If a video lacks `uploaderUrl` (`channelId`), fetch its exact owner
+     *   metadata via `/youtubei/v1/next` (`videoOwnerRenderer`), matching the
+     *   watch screen's related/owner cards.
+     * - If a video already has `channelId` (`UC...`) but lacks `avatarUrl`,
+     *   fetch channel metadata via `/youtubei/v1/browse`.
+     * Results are cached in memory by both `videoId` and `channelId`.
      */
     private fun enrichVideosWithChannelMeta(videos: JsonArray) {
-        val missingIds = LinkedHashSet<String>()
+        val missingVideoIds = LinkedHashSet<String>()
+        val missingChannelIds = LinkedHashSet<String>()
+
+        // Apply any cached values first.
         for (el in videos) {
             val obj = el?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
-            val avatar = obj.str("uploaderAvatarUrl")
-            if (!avatar.isNullOrBlank()) continue
-            val uploaderUrl = obj.str("uploaderUrl") ?: continue
-            val cid = uploaderUrl.substringAfter("/channel/", "").substringBefore("/").trim()
-            if (cid.startsWith("UC") && !channelMetaCache.containsKey(cid)) {
-                missingIds.add(cid)
+            val videoId = extractVideoIdFromUrl(obj.str("url"))
+            var cid = extractChannelIdFromUrl(obj.str("uploaderUrl"))
+
+            if (cid.isBlank() && videoId != null) {
+                val cachedV = videoMetaCache[videoId]
+                if (cachedV != null) {
+                    cid = cachedV.channelId.orEmpty()
+                    if (cid.isNotBlank()) {
+                        obj.addProperty("uploaderUrl", "https://www.youtube.com/channel/$cid")
+                    }
+                    if (obj.str("uploaderAvatarUrl").isNullOrBlank() && !cachedV.avatarUrl.isNullOrBlank()) {
+                        obj.addProperty("uploaderAvatarUrl", cachedV.avatarUrl)
+                    }
+                    if (obj.str("uploaderName").isNullOrBlank() && !cachedV.channelName.isNullOrBlank()) {
+                        obj.addProperty("uploaderName", cachedV.channelName)
+                    }
+                    if (cachedV.isVerified) obj.addProperty("uploaderVerified", true)
+                }
+            }
+
+            if (cid.isBlank()) {
+                if (videoId != null && !videoMetaCache.containsKey(videoId)) {
+                    missingVideoIds.add(videoId)
+                }
+            } else if (obj.str("uploaderAvatarUrl").isNullOrBlank() &&
+                cid.startsWith("UC") &&
+                !channelMetaCache.containsKey(cid)
+            ) {
+                missingChannelIds.add(cid)
             }
         }
-        if (missingIds.isNotEmpty()) {
-            val targets = missingIds.take(16)
-            val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(3500)
-            val futures = ArrayList<Pair<String, Future<ChannelMeta?>>>(targets.size)
-            for (cid in targets) {
-                futures.add(
-                    cid to enrichExecutor.submit<ChannelMeta?> {
-                        runCatching { fetchChannelMeta(cid) }.getOrNull()
-                    },
-                )
-            }
-            for ((cid, future) in futures) {
-                val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime())
-                    .coerceAtLeast(100L)
-                val meta = runCatching { future.get(remainingMs, TimeUnit.MILLISECONDS) }.getOrNull()
-                if (meta != null) {
-                    channelMetaCache[cid] = meta
+
+        val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(5500)
+        val videoFutures = ArrayList<Pair<String, Future<VideoChannelMeta?>>>()
+        val channelFutures = ArrayList<Pair<String, Future<ChannelMeta?>>>()
+
+        for (vid in missingVideoIds.take(18)) {
+            videoFutures.add(
+                vid to enrichExecutor.submit<VideoChannelMeta?> {
+                    runCatching { fetchVideoChannelMeta(vid) }.getOrNull()
+                },
+            )
+        }
+        for (cid in missingChannelIds.take(12)) {
+            channelFutures.add(
+                cid to enrichExecutor.submit<ChannelMeta?> {
+                    runCatching { fetchChannelMeta(cid) }.getOrNull()
+                },
+            )
+        }
+
+        for ((vid, future) in videoFutures) {
+            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime())
+                .coerceAtLeast(100L)
+            val meta = runCatching { future.get(remainingMs, TimeUnit.MILLISECONDS) }.getOrNull()
+            if (meta != null) {
+                videoMetaCache[vid] = meta
+                if (!meta.channelId.isNullOrBlank() && (!meta.avatarUrl.isNullOrBlank() || meta.isVerified)) {
+                    channelMetaCache[meta.channelId] = ChannelMeta(meta.avatarUrl, meta.isVerified)
                 }
             }
         }
-        for (el in videos) {
-            val obj = el?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
-            val uploaderUrl = obj.str("uploaderUrl") ?: continue
-            val cid = uploaderUrl.substringAfter("/channel/", "").substringBefore("/").trim()
-            val meta = channelMetaCache[cid] ?: continue
-            if (obj.str("uploaderAvatarUrl").isNullOrBlank() && !meta.avatarUrl.isNullOrBlank()) {
-                obj.addProperty("uploaderAvatarUrl", meta.avatarUrl)
-            }
-            if (meta.isVerified) {
-                obj.addProperty("uploaderVerified", true)
+        for ((cid, future) in channelFutures) {
+            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime())
+                .coerceAtLeast(100L)
+            val meta = runCatching { future.get(remainingMs, TimeUnit.MILLISECONDS) }.getOrNull()
+            if (meta != null) {
+                channelMetaCache[cid] = meta
             }
         }
+
+        var withChannel = 0
+        var withAvatar = 0
+        var verifiedCount = 0
+        for (el in videos) {
+            val obj = el?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+            val videoId = extractVideoIdFromUrl(obj.str("url"))
+            var cid = extractChannelIdFromUrl(obj.str("uploaderUrl"))
+
+            if (cid.isBlank() && videoId != null) {
+                val vm = videoMetaCache[videoId]
+                if (vm != null) {
+                    if (!vm.channelId.isNullOrBlank()) {
+                        cid = vm.channelId
+                        obj.addProperty("uploaderUrl", "https://www.youtube.com/channel/$cid")
+                    }
+                    if (obj.str("uploaderAvatarUrl").isNullOrBlank() && !vm.avatarUrl.isNullOrBlank()) {
+                        obj.addProperty("uploaderAvatarUrl", vm.avatarUrl)
+                    }
+                    if (obj.str("uploaderName").isNullOrBlank() && !vm.channelName.isNullOrBlank()) {
+                        obj.addProperty("uploaderName", vm.channelName)
+                    }
+                    if (vm.isVerified) obj.addProperty("uploaderVerified", true)
+                }
+            }
+
+            if (cid.isNotBlank()) {
+                withChannel++
+                val cm = channelMetaCache[cid]
+                if (cm != null) {
+                    if (obj.str("uploaderAvatarUrl").isNullOrBlank() && !cm.avatarUrl.isNullOrBlank()) {
+                        obj.addProperty("uploaderAvatarUrl", cm.avatarUrl)
+                    }
+                    if (cm.isVerified) obj.addProperty("uploaderVerified", true)
+                }
+            }
+            if (!obj.str("uploaderAvatarUrl").isNullOrBlank()) withAvatar++
+            if (obj.get("uploaderVerified")?.takeIf { it.isJsonPrimitive }?.asBoolean == true) verifiedCount++
+        }
+        Log.d(
+            TAG,
+            "TV enrichHome(${videos.size()}) -> channel=$withChannel, avatar=$withAvatar, verified=$verifiedCount " +
+                "(fetchedVid=${videoFutures.size}, fetchedCid=${channelFutures.size})",
+        )
+    }
+
+    /**
+     * Resolves exact owner channelId, avatar URL, and verified badge for a
+     * video via `/youtubei/v1/next` (`videoOwnerRenderer`), matching the
+     * watch screen's related/owner metadata source.
+     */
+    private fun fetchVideoChannelMeta(videoId: String): VideoChannelMeta? {
+        val body = webContext().apply {
+            addProperty("videoId", videoId)
+        }
+        val root = runCatching {
+            postInnerTube("next", body, useWebClient = true)
+        }.getOrElse {
+            postAnonymousWebInnerTube("next", body)
+        }
+        val owner = findFirstObject(root, "videoOwnerRenderer") ?: return null
+        val channelId = owner.getAsJsonObject("navigationEndpoint")
+            ?.getAsJsonObject("browseEndpoint")
+            ?.str("browseId")
+            ?.takeIf { it.isNotBlank() }
+            ?: owner.getAsJsonObject("title")
+                ?.getAsJsonArray("runs")
+                ?.firstOrNull()?.asJsonObject
+                ?.getAsJsonObject("navigationEndpoint")
+                ?.getAsJsonObject("browseEndpoint")
+                ?.str("browseId")
+                ?.takeIf { it.isNotBlank() }
+        val channelName = readText(owner.get("title"))
+        val avatar = bestThumbnail(owner.getAsJsonObject("thumbnail"))
+        val verified = hasVerifiedBadge(owner.getAsJsonArray("badges"))
+        if (channelId.isNullOrBlank() && avatar.isNullOrBlank()) return null
+        return VideoChannelMeta(
+            channelId = channelId,
+            avatarUrl = avatar,
+            isVerified = verified,
+            channelName = channelName,
+        )
+    }
+
+    private fun extractVideoIdFromUrl(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val vIdx = url.indexOf("v=")
+        if (vIdx != -1) {
+            return url.substring(vIdx + 2).substringBefore("&").takeIf { it.length == 11 }
+        }
+        val sIdx = url.indexOf("/shorts/")
+        if (sIdx != -1) {
+            return url.substring(sIdx + 8).substringBefore("?").substringBefore("/").takeIf { it.length == 11 }
+        }
+        return null
+    }
+
+    private fun extractChannelIdFromUrl(url: String?): String {
+        if (url.isNullOrBlank()) return ""
+        return url.substringAfter("/channel/", "").substringBefore("/").trim()
     }
 
     private fun fetchChannelMeta(channelId: String): ChannelMeta? {
