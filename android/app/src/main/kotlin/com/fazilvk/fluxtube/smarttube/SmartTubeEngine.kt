@@ -1063,9 +1063,15 @@ class SmartTubeEngine(private val appContext: Context) {
         root.putStr("textualUploadDate", watch?.published ?: details?.published)
         // `liveContent` stays true on finished livestream replays (podcasts,
         // recorded lives) that serve normal VoD streams with no HLS/DASH.
-        root.putBool("isLive", details?.live == true)
-        root.putStr("hlsUrl", load.playback.hlsUrl ?: answer.hlsUrl)
-        root.putStr("dashMpdUrl", load.playback.dashUrl ?: answer.dashUrl)
+        // Treat it as live only when a live manifest (HLS/DASH) is present.
+        val hlsUrl = load.playback.hlsUrl ?: answer.hlsUrl
+        val dashUrl = load.playback.dashUrl ?: answer.dashUrl
+        val hasLiveManifest = !hlsUrl.isNullOrBlank() || !dashUrl.isNullOrBlank()
+        val isActuallyLive = details?.live == true ||
+            (details?.liveContent == true && hasLiveManifest)
+        root.putBool("isLive", isActuallyLive)
+        root.putStr("hlsUrl", hlsUrl)
+        root.putStr("dashMpdUrl", dashUrl)
 
         val videoStreams = JsonArray()
         val videoOnlyStreams = JsonArray()

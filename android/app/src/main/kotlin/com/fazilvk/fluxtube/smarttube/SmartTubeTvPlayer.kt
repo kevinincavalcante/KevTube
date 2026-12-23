@@ -712,10 +712,15 @@ class SmartTubeTvPlayer(
         out.addProperty("thumbnailUrl", "https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
         details?.str("lengthSeconds")?.toIntOrNull()?.let { out.addProperty("duration", it) }
         details?.str("viewCount")?.toIntOrNull()?.let { out.addProperty("viewCount", it) }
-        // `isLiveContent` is true on *finished* livestream replays (podcasts,
-        // premieres, VoDs) that have no HLS/DASH manifest and only regular
-        // muxed/adaptive streams. Only `isLive` means currently broadcasting.
-        out.addProperty("isLive", details?.bool("isLive") == true)
+        // `isLiveContent` stays true on finished livestream replays (podcasts,
+        // VoDs) that have NO HLS/DASH manifest. On TV_SAMSUNG, currently-live
+        // broadcasts sometimes omit `isLive` and send `isLiveContent=true`
+        // together with `hlsManifestUrl`/`dashManifestUrl`, so require a live
+        // manifest when falling back to `isLiveContent`.
+        val hasLiveManifest = !hlsUrl.isNullOrBlank() || !dashUrl.isNullOrBlank()
+        val isActuallyLive = details?.bool("isLive") == true ||
+            (details?.bool("isLiveContent") == true && hasLiveManifest)
+        out.addProperty("isLive", isActuallyLive)
         hlsUrl?.let { out.addProperty("hlsUrl", it) }
         dashUrl?.let { out.addProperty("dashMpdUrl", it) }
 
