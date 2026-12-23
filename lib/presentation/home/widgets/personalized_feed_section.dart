@@ -7,6 +7,7 @@ import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/enums.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
+import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/domain/search/models/newpipe/newpipe_search_resp.dart';
 import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
@@ -42,6 +43,15 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    _syncRemoteSubscriptions();
+  }
+
+  Future<void> _syncRemoteSubscriptions() async {
+    final before = FutoAccountSyncService.instance
+        .refreshSubscribedChannelIds(ytService: widget.settingsState.ytService);
+    final ids = await before;
+    if (!mounted || ids.isEmpty) return;
+    setState(() {});
   }
 
   @override
@@ -250,8 +260,10 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
               !identical(p.subscribedChannels, c.subscribedChannels),
           builder: (context, subscribeState) {
             final isSubscribed = channelId.isNotEmpty &&
-                subscribeState.subscribedChannels
-                    .any((channel) => channel.id == channelId);
+                (subscribeState.subscribedChannels
+                        .any((channel) => channel.id == channelId) ||
+                    FutoAccountSyncService.instance
+                        .isChannelSubscribedRemote(channelId));
 
             return GestureDetector(
               key: ValueKey('personalized_$videoId'),
@@ -285,6 +297,12 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
                           ),
                         );
                   }
+                  FutoAccountSyncService.instance.syncSubscribeChannel(
+                    channelId: channelId,
+                    subscribe: !isSubscribed,
+                    ytService: widget.settingsState.ytService,
+                  );
+                  setState(() {});
                 },
               ),
             );

@@ -52,6 +52,62 @@ class FutoAccountSyncService {
           ytService == YouTubeServices.smarttube.name);
 
   final Set<String> _sessionLikedIds = {};
+  final Set<String> _remoteSubscribedIds = {};
+  bool _remoteSubsLoaded = false;
+  bool _loadingRemoteSubs = false;
+
+  bool isChannelSubscribedRemote(String channelId) =>
+      _remoteSubscribedIds.contains(channelId);
+
+  /// Fast single-call refresh of all subscribed channel IDs from OAuth2/FUTO
+  /// without firing per-channel `getChannel` requests. Lets Home cards and
+  /// Watch screens immediately show `Subscribed ✓`.
+  Future<Set<String>> refreshSubscribedChannelIds({
+    required String ytService,
+    bool forceRefresh = false,
+  }) async {
+    if (!_isSupportedService(ytService)) return _remoteSubscribedIds;
+    if (_remoteSubsLoaded && !forceRefresh) return _remoteSubscribedIds;
+    if (_loadingRemoteSubs) return _remoteSubscribedIds;
+
+    _loadingRemoteSubs = true;
+    try {
+      List<String> urls = const [];
+      if (await _isTvLoggedIn()) {
+        try {
+          urls = await SmartTubeChannel.getUserSubscriptions();
+        } catch (e) {
+          LogCollector().log(
+            'TV OAuth2 refreshSubscribedChannelIds failed: $e',
+            tag: 'TV_SYNC',
+          );
+        }
+      }
+      if (urls.isEmpty && await _isFutoLoggedIn()) {
+        urls = await GrayJayChannel.getUserSubscriptions();
+      }
+      final ids = <String>{};
+      for (final raw in urls) {
+        final cid = _extractChannelId(raw);
+        if (cid.isNotEmpty) ids.add(cid);
+      }
+      if (ids.isNotEmpty) {
+        _remoteSubscribedIds
+          ..clear()
+          ..addAll(ids);
+        _remoteSubsLoaded = true;
+      }
+      LogCollector().log(
+        'Remote subscribed IDs refreshed: count=${_remoteSubscribedIds.length}',
+        tag: 'TV_SYNC',
+      );
+      return _remoteSubscribedIds;
+    } catch (_) {
+      return _remoteSubscribedIds;
+    } finally {
+      _loadingRemoteSubs = false;
+    }
+  }
 
   bool isVideoLikedInSession(String videoId) =>
       _sessionLikedIds.contains(videoId);
@@ -631,6 +687,11 @@ class FutoAccountSyncService {
     required bool subscribe,
     required String ytService,
   }) async {
+    if (subscribe) {
+      _remoteSubscribedIds.add(channelId);
+    } else {
+      _remoteSubscribedIds.remove(channelId);
+    }
     if (!_isSupportedService(ytService)) return;
     if (await _isTvLoggedIn()) {
       try {

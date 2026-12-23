@@ -13,6 +13,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /**
@@ -42,6 +45,13 @@ class SmartTubeAccountClient(
 ) {
     private val gson = Gson()
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private val channelMetaCache = ConcurrentHashMap<String, ChannelMeta>()
+    private val enrichExecutor = Executors.newFixedThreadPool(6)
+
+    private data class ChannelMeta(
+        val avatarUrl: String?,
+        val isVerified: Boolean,
+    )
 
     // --- Home feed ------------------------------------------------------------
 
@@ -63,6 +73,7 @@ class SmartTubeAccountClient(
         val videos = JsonArray()
         val seen = HashSet<String>()
         collectVideos(root, videos, seen, includeTileVideos = true)
+        enrichVideosWithChannelMeta(videos)
 
         val nextToken = findContinuationToken(root)
             ?.takeIf { it.isNotBlank() && it != rawToken }
@@ -845,6 +856,16 @@ class SmartTubeAccountClient(
         val channelId = findChannelIdInMenu(tile) ?: findChannelIdDeep(tile)
         val uploadDate = parts.firstOrNull(::looksLikeAgeText)
         val viewText = parts.firstOrNull(::looksLikeViewCount)
+        val inlineAvatar = bestThumbnail(tileHeader?.getAsJsonObject("channelThumbnail"))
+            ?: bestThumbnail(meta?.getAsJsonObject("channelThumbnail"))
+            ?: bestThumbnail(findFirstObject(tile, "channelThumbnail"))
+        val inlineVerified = hasVerifiedBadge(meta) || hasVerifiedBadge(tileHeader)
+        val cachedMeta = channelId?.let { channelMetaCache[it] }
+        val avatarUrl = inlineAvatar ?: cachedMeta?.avatarUrl
+        val isVerified = inlineVerified || (cachedMeta?.isVerified == true)
+        if (!channelId.isNullOrBlank() && !inlineAvatar.isNullOrBlank()) {
+            channelMetaCache[channelId] = ChannelMeta(inlineAvatar, isVerified)
+        }
 
         return JsonObject().apply {
             addProperty("_videoId", videoId)
@@ -860,6 +881,8 @@ class SmartTubeAccountClient(
             if (!channelId.isNullOrBlank()) {
                 addProperty("uploaderUrl", "https://www.youtube.com/channel/$channelId")
             }
+            if (!avatarUrl.isNullOrBlank()) addProperty("uploaderAvatarUrl", avatarUrl)
+            addProperty("uploaderVerified", isVerified)
             addProperty("duration", durationSec)
             addProperty("viewCount", viewText?.let(::parseApproxCount) ?: -1)
             if (!uploadDate.isNullOrBlank()) addProperty("uploadDate", uploadDate)
@@ -889,6 +912,24 @@ class SmartTubeAccountClient(
                 ?.getAsJsonObject("navigationEndpoint")
                 ?.getAsJsonObject("browseEndpoint")
                 ?.str("browseId")
+            ?: vr.getAsJsonObject("ownerText")
+                ?.getAsJsonArray("runs")
+                ?.firstOrNull()?.asJsonObject
+                ?.getAsJsonObject("navigationEndpoint")
+                ?.getAsJsonObject("browseEndpoint")
+                ?.str("browseId")
+        val inlineAvatar = bestThumbnail(
+            vr.getAsJsonObject("channelThumbnailSupportedRenderers")
+                ?.getAsJsonObject("channelThumbnailWithLinkRenderer")
+                ?.getAsJsonObject("thumbnail"),
+        ) ?: bestThumbnail(vr.getAsJsonObject("channelThumbnail"))
+        val inlineVerified = hasVerifiedBadge(vr.getAsJsonArray("ownerBadges"))
+        val cachedMeta = uploaderId?.let { channelMetaCache[it] }
+        val avatarUrl = inlineAvatar ?: cachedMeta?.avatarUrl
+        val isVerified = inlineVerified || (cachedMeta?.isVerified == true)
+        if (!uploaderId.isNullOrBlank() && !inlineAvatar.isNullOrBlank()) {
+            channelMetaCache[uploaderId] = ChannelMeta(inlineAvatar, isVerified)
+        }
         val durationSec = vr.str("lengthSeconds")?.toIntOrNull()
             ?: parseDurationText(readText(vr.get("lengthText")))
             ?: -1
@@ -915,6 +956,8 @@ class SmartTubeAccountClient(
             if (!uploaderId.isNullOrBlank()) {
                 addProperty("uploaderUrl", "https://www.youtube.com/channel/$uploaderId")
             }
+            if (!avatarUrl.isNullOrBlank()) addProperty("uploaderAvatarUrl", avatarUrl)
+            addProperty("uploaderVerified", isVerified)
             addProperty("duration", durationSec)
             addProperty("viewCount", viewText?.let(::parseApproxCount) ?: -1)
             if (!uploadDate.isNullOrBlank()) addProperty("uploadDate", uploadDate)
@@ -922,6 +965,83 @@ class SmartTubeAccountClient(
             addProperty("isShort", false)
             addProperty("contentAvailability", "AVAILABLE")
         }
+    }
+
+    /**
+     * YouTube TV `tileRenderer` Home items frequently omit `channelThumbnail`
+     * and the verified badge. Resolve missing channel avatars & verified status
+     * in parallel (with a tight deadline and session-wide cache) so every Home
+     * card matches FluxTube's avatar + verified badge presentation.
+     */
+    private fun enrichVideosWithChannelMeta(videos: JsonArray) {
+        val missingIds = LinkedHashSet<String>()
+        for (el in videos) {
+            val obj = el?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+            val avatar = obj.str("uploaderAvatarUrl")
+            if (!avatar.isNullOrBlank()) continue
+            val uploaderUrl = obj.str("uploaderUrl") ?: continue
+            val cid = uploaderUrl.substringAfter("/channel/", "").substringBefore("/").trim()
+            if (cid.startsWith("UC") && !channelMetaCache.containsKey(cid)) {
+                missingIds.add(cid)
+            }
+        }
+        if (missingIds.isNotEmpty()) {
+            val targets = missingIds.take(16)
+            val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(3500)
+            val futures = ArrayList<Pair<String, Future<ChannelMeta?>>>(targets.size)
+            for (cid in targets) {
+                futures.add(
+                    cid to enrichExecutor.submit<ChannelMeta?> {
+                        runCatching { fetchChannelMeta(cid) }.getOrNull()
+                    },
+                )
+            }
+            for ((cid, future) in futures) {
+                val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime())
+                    .coerceAtLeast(100L)
+                val meta = runCatching { future.get(remainingMs, TimeUnit.MILLISECONDS) }.getOrNull()
+                if (meta != null) {
+                    channelMetaCache[cid] = meta
+                }
+            }
+        }
+        for (el in videos) {
+            val obj = el?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+            val uploaderUrl = obj.str("uploaderUrl") ?: continue
+            val cid = uploaderUrl.substringAfter("/channel/", "").substringBefore("/").trim()
+            val meta = channelMetaCache[cid] ?: continue
+            if (obj.str("uploaderAvatarUrl").isNullOrBlank() && !meta.avatarUrl.isNullOrBlank()) {
+                obj.addProperty("uploaderAvatarUrl", meta.avatarUrl)
+            }
+            if (meta.isVerified) {
+                obj.addProperty("uploaderVerified", true)
+            }
+        }
+    }
+
+    private fun fetchChannelMeta(channelId: String): ChannelMeta? {
+        val body = webContext().apply {
+            addProperty("browseId", channelId)
+        }
+        val root = postInnerTube("browse", body, useWebClient = true)
+        val metadata = findFirstObject(root, "channelMetadataRenderer")
+        val avatar = bestThumbnail(metadata?.getAsJsonObject("avatar"))
+            ?: bestThumbnail(findFirstObject(root, "c4TabbedHeaderRenderer")?.getAsJsonObject("avatar"))
+            ?: bestThumbnail(findFirstObject(root, "decoratedAvatarViewModel")?.getAsJsonObject("avatar")?.getAsJsonObject("avatarViewModel")?.getAsJsonObject("image"))
+        val header = findFirstObject(root, "c4TabbedHeaderRenderer")
+            ?: findFirstObject(root, "pageHeaderViewModel")
+        val verified = hasVerifiedBadge(header) ||
+            hasVerifiedBadge(findFirstObject(root, "channelHeaderLinksViewModel"))
+        if (avatar.isNullOrBlank() && !verified) return null
+        return ChannelMeta(avatar, verified)
+    }
+
+    private fun hasVerifiedBadge(element: JsonElement?): Boolean {
+        if (element == null || element.isJsonNull) return false
+        val raw = element.toString()
+        return raw.contains("BADGE_STYLE_TYPE_VERIFIED") ||
+            raw.contains("CHECK_CIRCLE_THICK") ||
+            raw.contains("CHECK_CIRCLE_FILLED")
     }
 
     private fun collectPlaylists(

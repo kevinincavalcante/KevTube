@@ -164,6 +164,20 @@ class SubscribeRowWidget extends StatelessWidget {
                 logicalDiameter: (radius * 2).toInt(),
               ),
             ),
+          )
+        else
+          CircleAvatar(
+            radius: radius,
+            backgroundColor: colorScheme.surfaceContainerHighest,
+            child: Text(
+              (uploader != null && uploader!.trim().isNotEmpty)
+                  ? uploader!.trim().characters.first.toUpperCase()
+                  : '?',
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           ),
         spacing ?? AppSpacing.width12,
         Expanded(

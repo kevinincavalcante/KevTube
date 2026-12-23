@@ -43,7 +43,10 @@ class NewPipeChannelInfoSection extends StatelessWidget {
                       : null);
           if (channelId == null) return const SizedBox();
 
-          final bool isSubscribed = subscribeState.channelInfo?.id == channelId;
+          final bool isSubscribed = subscribeState.channelInfo?.id == channelId ||
+              subscribeState.subscribedChannels.any((c) => c.id == channelId) ||
+              FutoAccountSyncService.instance
+                  .isChannelSubscribedRemote(channelId);
           final channelName =
               watchInfo.uploaderName ?? fallback?.channelName;
           final avatarUrl =
