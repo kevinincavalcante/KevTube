@@ -472,10 +472,14 @@ class SmartTubeEngine(private val appContext: Context) {
         // TV -> TV_SAMSUNG -> TV_DOWNGRADED with Authorization: Bearer +
         // living-room TV PoToken, matching yuliskov/SmartTube. Falls back
         // to the V2 web/cookie session when signed out or if all TV clients fail.
+        var tvFallbackTrail = ""
         if (tvAuth.isLoggedIn()) {
             val tvOutcome = runCatching {
-                tvPlayer.resolve(videoId, deviceLanguageCode(), deviceRegionCode())
+                tvPlayer.resolve(videoId, deviceLanguageCode(), deviceRegionCode()) { t ->
+                    tvFallbackTrail = t
+                }
             }.onFailure { e ->
+                tvFallbackTrail = "tv_err:${e.javaClass.simpleName}"
                 Log.w(TAG, "SmartTube TV resolver threw: ${e.javaClass.simpleName}: ${e.message}")
             }.getOrNull()
             if (tvOutcome != null) {
@@ -495,6 +499,7 @@ class SmartTubeEngine(private val appContext: Context) {
                 )
                 return mergedJson
             }
+            Log.w(TAG, "TV_OAUTH fell through to V2 for $videoId: $tvFallbackTrail")
         }
 
         // session.load() trusts the first /player answer without ever
@@ -505,7 +510,9 @@ class SmartTubeEngine(private val appContext: Context) {
         val excluded = mutableSetOf<PlayerClient>()
         val noSabrPreference = PlaybackPreference(maxHeight = Int.MAX_VALUE, allowSabr = false)
         var load: PlaybackLoad? = null
-        attemptTrail.set(mutableListOf())
+        attemptTrail.set(mutableListOf<String>().apply {
+            if (tvFallbackTrail.isNotBlank()) add(tvFallbackTrail)
+        })
         try {
             while (true) {
                 val loadResult = session.load(
@@ -557,6 +564,23 @@ class SmartTubeEngine(private val appContext: Context) {
                         watchFuture.cancel(true)
                         throw IOException(
                             "SmartTube returned no playable streams for clients $excluded " +
+                                "attempts=${attemptTrail.get()?.joinToString(",").orEmpty()}",
+                        )
+                    }
+                    continue
+                }
+                val candidateIsLive = isLiveAnswer(candidate)
+                val hasLiveManifest = !hls.isNullOrBlank() || !dash.isNullOrBlank()
+                if (candidateIsLive && !hasLiveManifest) {
+                    val emptyClient = candidate.client
+                    val diag = "live_no_manifest($emptyClient:m=$muxedWithUrl,v=$videoOnlyWithUrl," +
+                        "a=$audioWithUrl,d=${answer.details?.durationSeconds ?: -1})"
+                    attemptTrail.get()?.add(diag)
+                    Log.w(TAG, "SmartTube $diag; excluding and retrying")
+                    if (emptyClient == null || !excluded.add(emptyClient) || excluded.size >= 6) {
+                        watchFuture.cancel(true)
+                        throw IOException(
+                            "SmartTube live stream has no HLS/DASH manifest for clients $excluded " +
                                 "attempts=${attemptTrail.get()?.joinToString(",").orEmpty()}",
                         )
                     }
@@ -629,9 +653,32 @@ class SmartTubeEngine(private val appContext: Context) {
             .build()
     }
 
+    private fun isLiveMediaUrl(url: String): Boolean =
+        url.contains("live=1") || url.contains("yt_live_broadcast")
+
+    private fun isLiveAnswer(load: PlaybackLoad): Boolean {
+        val answer = load.answer ?: return false
+        val details = answer.details
+        val hls = load.playback.hlsUrl ?: answer.hlsUrl
+        val dash = load.playback.dashUrl ?: answer.dashUrl
+        val hasLiveManifest = !hls.isNullOrBlank() || !dash.isNullOrBlank()
+        val hasLiveUrl = answer.muxedFormats.any { it.url?.let(::isLiveMediaUrl) == true } ||
+            answer.adaptiveFormats.any { it.url?.let(::isLiveMediaUrl) == true }
+        val durationSec = details?.durationSeconds?.toLong() ?: -1L
+        return details?.live == true ||
+            hasLiveUrl ||
+            (details?.liveContent == true && (hasLiveManifest || durationSec <= 0L))
+    }
+
     /** One representative media URL of the answer that buildResponseJson exports. */
     private fun probeUrl(load: PlaybackLoad): String? {
         val answer = load.answer ?: return null
+        if (isLiveAnswer(load)) {
+            return load.playback.hlsUrl?.takeIf { it.isNotBlank() }
+                ?: answer.hlsUrl?.takeIf { it.isNotBlank() }
+                ?: load.playback.dashUrl?.takeIf { it.isNotBlank() }
+                ?: answer.dashUrl?.takeIf { it.isNotBlank() }
+        }
         return answer.adaptiveFormats.firstOrNull {
             !it.url.isNullOrBlank() && it.mimeType.orEmpty().startsWith("video/")
         }?.url
@@ -1061,14 +1108,9 @@ class SmartTubeEngine(private val appContext: Context) {
         root.putNum("likeCount", watch?.likeCount?.let(::parseCount))
         root.putStr("uploadDate", watch?.published ?: details?.published)
         root.putStr("textualUploadDate", watch?.published ?: details?.published)
-        // `liveContent` stays true on finished livestream replays (podcasts,
-        // recorded lives) that serve normal VoD streams with no HLS/DASH.
-        // Treat it as live only when a live manifest (HLS/DASH) is present.
         val hlsUrl = load.playback.hlsUrl ?: answer.hlsUrl
         val dashUrl = load.playback.dashUrl ?: answer.dashUrl
-        val hasLiveManifest = !hlsUrl.isNullOrBlank() || !dashUrl.isNullOrBlank()
-        val isActuallyLive = details?.live == true ||
-            (details?.liveContent == true && hasLiveManifest)
+        val isActuallyLive = isLiveAnswer(load)
         root.putBool("isLive", isActuallyLive)
         root.putStr("hlsUrl", hlsUrl)
         root.putStr("dashMpdUrl", dashUrl)

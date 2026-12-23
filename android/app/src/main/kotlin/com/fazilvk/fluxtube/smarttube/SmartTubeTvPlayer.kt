@@ -96,10 +96,16 @@ class SmartTubeTvPlayer(
         val trail: String,
     )
 
-    fun resolve(videoId: String, language: String, region: String): ResolveOutcome? {
+    fun resolve(
+        videoId: String,
+        language: String,
+        region: String,
+        onTrail: (String) -> Unit = {},
+    ): ResolveOutcome? {
         val trail = mutableListOf<String>()
         var accessToken = tvAuth.getAccessToken(forceRefresh = false) ?: run {
             Log.w(TAG, "TV auth has no access token; skipping TV resolver")
+            onTrail("tv:no_token")
             return null
         }
 
@@ -232,18 +238,44 @@ class SmartTubeTvPlayer(
 
             // Probe representative media URLs using liTube's exact headers + POST [0x78, 0x00] fallback.
             val detailsObj = root.getAsJsonObject("videoDetails")
-            val isLiveAnswer = detailsObj?.bool("isLive") == true ||
-                (detailsObj?.bool("isLiveContent") == true &&
-                    (!finalHls.isNullOrBlank() || !dashUrl.isNullOrBlank()))
+            val microLiveNow = root.getAsJsonObject("microformat")
+                ?.getAsJsonObject("playerMicroformatRenderer")
+                ?.getAsJsonObject("liveBroadcastDetails")
+                ?.bool("isLiveNow") == true
+            val hasLiveManifest = !finalHls.isNullOrBlank() || !dashUrl.isNullOrBlank()
+            val hasLiveUrl = hasLiveMediaUrl(muxed) || hasLiveMediaUrl(adaptive)
+            val durationSec = detailsObj?.str("lengthSeconds")?.toIntOrNull() ?: -1
+            val isLiveFlag = detailsObj?.bool("isLive") == true || microLiveNow
+            val isLiveContentFlag = detailsObj?.bool("isLiveContent") == true
+            val isLiveAnswer = isLiveFlag ||
+                hasLiveUrl ||
+                (isLiveContentFlag && (hasLiveManifest || durationSec <= 0))
+            val liveDiag = if (isLiveAnswer || isLiveContentFlag || hasLiveManifest) {
+                "[l=${if (isLiveFlag) 1 else 0},lc=${if (isLiveContentFlag) 1 else 0}," +
+                    "hls=${if (!finalHls.isNullOrBlank()) 1 else 0},dash=${if (!dashUrl.isNullOrBlank()) 1 else 0}," +
+                    "lu=${if (hasLiveUrl) 1 else 0},d=$durationSec]"
+            } else {
+                ""
+            }
+
+            // Never return live byte-range formats without an HLS/DASH manifest:
+            // ExoPlayer would otherwise fall back to VoD MergingMediaSource with
+            // isLive=false and freeze on the first chunk.
+            if (isLiveAnswer && !hasLiveManifest) {
+                trail.add("${spec.name}:live_no_manifest$liveDiag")
+                Log.w(TAG, "TV client ${spec.name} returned live without HLS/DASH manifest $liveDiag; trying next client")
+                continue
+            }
+
             val videoProbe = if (isLiveAnswer) {
-                finalHls ?: dashUrl ?: videoOnly.firstOrNull()?.url ?: muxed.firstOrNull()?.url
+                finalHls ?: dashUrl
             } else {
                 videoOnly.firstOrNull()?.url ?: muxed.firstOrNull()?.url ?: finalHls ?: dashUrl
             }
             val videoAdaptive = !isLiveAnswer && videoOnly.firstOrNull() != null
             val probeCode = videoProbe?.let { probeMediaCode(it, spec.userAgent, isAdaptive = videoAdaptive) }
             if (probeCode != null && probeCode !in 200..299 && probeCode != -1) {
-                trail.add("${spec.name}:probe#$probeCode")
+                trail.add("${spec.name}:probe#$probeCode$liveDiag")
                 Log.w(TAG, "TV client ${spec.name} media probe failed with HTTP $probeCode")
                 continue
             }
@@ -251,13 +283,13 @@ class SmartTubeTvPlayer(
             if (audioProbe != null) {
                 val audioCode = probeMediaCode(audioProbe, spec.userAgent, isAdaptive = true)
                 if (audioCode !in 200..299 && audioCode != -1) {
-                    trail.add("${spec.name}:aprobe#$audioCode")
+                    trail.add("${spec.name}:aprobe#$audioCode$liveDiag")
                     Log.w(TAG, "TV client ${spec.name} audio probe failed with HTTP $audioCode")
                     continue
                 }
             }
 
-            trail.add("${spec.name}:OK${if (probeCode != null) "#$probeCode" else ""}")
+            trail.add("${spec.name}:OK${if (probeCode != null) "#$probeCode" else ""}$liveDiag")
             val json = buildJson(
                 videoId = videoId,
                 root = root,
@@ -268,6 +300,7 @@ class SmartTubeTvPlayer(
                 hlsUrl = finalHls,
                 dashUrl = dashUrl,
                 attempts = trail.joinToString(","),
+                isLiveOverride = isLiveAnswer,
             )
             return ResolveOutcome(
                 clientName = spec.name,
@@ -277,7 +310,9 @@ class SmartTubeTvPlayer(
             )
         }
 
-        Log.w(TAG, "All TV clients failed for $videoId: ${trail.joinToString(",")}")
+        val fullTrail = trail.joinToString(",")
+        onTrail(fullTrail)
+        Log.w(TAG, "All TV clients failed for $videoId: $fullTrail")
         return null
     }
 
@@ -694,6 +729,12 @@ class SmartTubeTvPlayer(
         return -1
     }
 
+    private fun hasLiveMediaUrl(formats: List<RawFormat>): Boolean =
+        formats.any { fmt ->
+            val u = fmt.url ?: return@any false
+            u.contains("live=1") || u.contains("yt_live_broadcast")
+        }
+
     private fun buildJson(
         videoId: String,
         root: JsonObject,
@@ -704,6 +745,7 @@ class SmartTubeTvPlayer(
         hlsUrl: String?,
         dashUrl: String?,
         attempts: String,
+        isLiveOverride: Boolean,
     ): String {
         val details = root.getAsJsonObject("videoDetails")
         val out = JsonObject()
@@ -719,15 +761,7 @@ class SmartTubeTvPlayer(
         out.addProperty("thumbnailUrl", "https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
         details?.str("lengthSeconds")?.toIntOrNull()?.let { out.addProperty("duration", it) }
         details?.str("viewCount")?.toIntOrNull()?.let { out.addProperty("viewCount", it) }
-        // `isLiveContent` stays true on finished livestream replays (podcasts,
-        // VoDs) that have NO HLS/DASH manifest. On TV_SAMSUNG, currently-live
-        // broadcasts sometimes omit `isLive` and send `isLiveContent=true`
-        // together with `hlsManifestUrl`/`dashManifestUrl`, so require a live
-        // manifest when falling back to `isLiveContent`.
-        val hasLiveManifest = !hlsUrl.isNullOrBlank() || !dashUrl.isNullOrBlank()
-        val isActuallyLive = details?.bool("isLive") == true ||
-            (details?.bool("isLiveContent") == true && hasLiveManifest)
-        out.addProperty("isLive", isActuallyLive)
+        out.addProperty("isLive", isLiveOverride)
         hlsUrl?.let { out.addProperty("hlsUrl", it) }
         dashUrl?.let { out.addProperty("dashMpdUrl", it) }
 

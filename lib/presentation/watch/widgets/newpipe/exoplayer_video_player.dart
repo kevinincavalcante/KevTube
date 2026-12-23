@@ -171,11 +171,13 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
         ? (_globalPlayer.nativeFitMode ?? widget.videoFitMode)
         : widget.videoFitMode;
     _config = _resolveConfig(_currentQuality);
-    if (_config.isLive) {
+    final hasDash = widget.watchInfo.dashMpdUrl?.isNotEmpty ?? false;
+    final hasHls = widget.watchInfo.hlsUrl?.isNotEmpty ?? false;
+    if (_config.isLive || widget.watchInfo.isLive == true || hasDash || hasHls) {
       LogCollector().log(
-        'LIVE config for ${widget.videoId}: source=${_config.sourceType.name} '
-        'dash=${widget.watchInfo.dashMpdUrl?.isNotEmpty ?? false} '
-        'hls=${widget.watchInfo.hlsUrl?.isNotEmpty ?? false}',
+        'Stream config for ${widget.videoId}: src=${_config.sourceType.name} '
+        'cfgLive=${_config.isLive} infoLive=${widget.watchInfo.isLive ?? false} '
+        'dash=$hasDash hls=$hasHls',
         tag: 'PLAYER',
       );
     }
