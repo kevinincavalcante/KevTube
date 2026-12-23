@@ -16,9 +16,15 @@ class NewPipePlaybackResolver {
     // Priority: Live streams -> optionally adaptive -> selected quality ->
     // adaptive fallback -> progressive fallback.
 
-    // 1. Check for live stream - use HLS/DASH
+    // 1. Check for live stream - use HLS/DASH.
+    //    Some finished livestream replays (podcasts/VoDs) arrive flagged
+    //    isLive=true with no HLS/DASH manifest; if so, fall through to the
+    //    regular muxed/adaptive VoD streams instead of failing playback.
     if (watchResp.isLive == true) {
-      return _resolveLiveStream(watchResp);
+      final liveConfig = _resolveLiveStream(watchResp);
+      if (liveConfig.isValid) {
+        return liveConfig;
+      }
     }
 
     // 2. Battery-friendly mode: prefer one adaptive media source over merging

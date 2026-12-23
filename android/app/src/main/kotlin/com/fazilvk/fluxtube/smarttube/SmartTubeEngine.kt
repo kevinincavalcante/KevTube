@@ -1061,7 +1061,9 @@ class SmartTubeEngine(private val appContext: Context) {
         root.putNum("likeCount", watch?.likeCount?.let(::parseCount))
         root.putStr("uploadDate", watch?.published ?: details?.published)
         root.putStr("textualUploadDate", watch?.published ?: details?.published)
-        root.putBool("isLive", details?.live == true || details?.liveContent == true)
+        // `liveContent` stays true on finished livestream replays (podcasts,
+        // recorded lives) that serve normal VoD streams with no HLS/DASH.
+        root.putBool("isLive", details?.live == true)
         root.putStr("hlsUrl", load.playback.hlsUrl ?: answer.hlsUrl)
         root.putStr("dashMpdUrl", load.playback.dashUrl ?: answer.dashUrl)
 

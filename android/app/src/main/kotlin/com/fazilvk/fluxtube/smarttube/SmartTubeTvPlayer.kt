@@ -712,7 +712,10 @@ class SmartTubeTvPlayer(
         out.addProperty("thumbnailUrl", "https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
         details?.str("lengthSeconds")?.toIntOrNull()?.let { out.addProperty("duration", it) }
         details?.str("viewCount")?.toIntOrNull()?.let { out.addProperty("viewCount", it) }
-        out.addProperty("isLive", details?.bool("isLive") == true || details?.bool("isLiveContent") == true)
+        // `isLiveContent` is true on *finished* livestream replays (podcasts,
+        // premieres, VoDs) that have no HLS/DASH manifest and only regular
+        // muxed/adaptive streams. Only `isLive` means currently broadcasting.
+        out.addProperty("isLive", details?.bool("isLive") == true)
         hlsUrl?.let { out.addProperty("hlsUrl", it) }
         dashUrl?.let { out.addProperty("dashMpdUrl", it) }
 
