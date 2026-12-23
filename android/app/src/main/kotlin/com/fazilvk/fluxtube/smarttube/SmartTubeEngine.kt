@@ -483,6 +483,26 @@ class SmartTubeEngine(private val appContext: Context) {
                 Log.w(TAG, "SmartTube TV resolver threw: ${e.javaClass.simpleName}: ${e.message}")
             }.getOrNull()
             if (tvOutcome != null) {
+                val tvIsLive = runCatching {
+                    com.google.gson.JsonParser.parseString(tvOutcome.responseJson)
+                        .asJsonObject.get("isLive")?.asBoolean == true
+                }.getOrDefault(false)
+                // Live streams play reliably on the anonymous V2 pool (matching
+                // smarttube-ref's unauthenticated HLS lookup), whereas signed-in
+                // TV_SAMSUNG live responses frequently stall or omit manifests.
+                // If anonymous V2 fails (e.g. members-only/age-restricted live),
+                // keep the authenticated tvOutcome below.
+                if (tvIsLive) {
+                    val anonJson = tryResolveAnonymousLive(
+                        videoId = videoId,
+                        watchFuture = watchFuture,
+                        noSabrPreference = PlaybackPreference(maxHeight = Int.MAX_VALUE, allowSabr = false),
+                        priorTrail = tvOutcome.trail,
+                        started = started,
+                        fast = fast,
+                    )
+                    if (anonJson != null) return anonJson
+                }
                 val watch = awaitWatch(watchFuture)
                 com.fazilvk.fluxtube.player.StreamClientRegistry.set(
                     videoId,
@@ -499,6 +519,17 @@ class SmartTubeEngine(private val appContext: Context) {
                 )
                 return mergedJson
             }
+            if (tvFallbackTrail.contains("live_no_manifest")) {
+                val anonJson = tryResolveAnonymousLive(
+                    videoId = videoId,
+                    watchFuture = watchFuture,
+                    noSabrPreference = PlaybackPreference(maxHeight = Int.MAX_VALUE, allowSabr = false),
+                    priorTrail = tvFallbackTrail,
+                    started = started,
+                    fast = fast,
+                )
+                if (anonJson != null) return anonJson
+            }
             Log.w(TAG, "TV_OAUTH fell through to V2 for $videoId: $tvFallbackTrail")
         }
 
@@ -510,6 +541,7 @@ class SmartTubeEngine(private val appContext: Context) {
         val excluded = mutableSetOf<PlayerClient>()
         val noSabrPreference = PlaybackPreference(maxHeight = Int.MAX_VALUE, allowSabr = false)
         var load: PlaybackLoad? = null
+        var triedAnonLive = tvFallbackTrail.contains("live_no_manifest")
         attemptTrail.set(mutableListOf<String>().apply {
             if (tvFallbackTrail.isNotBlank()) add(tvFallbackTrail)
         })
@@ -570,6 +602,18 @@ class SmartTubeEngine(private val appContext: Context) {
                     continue
                 }
                 val candidateIsLive = isLiveAnswer(candidate)
+                if (context.signedIn && candidateIsLive && !triedAnonLive) {
+                    triedAnonLive = true
+                    val anonJson = tryResolveAnonymousLive(
+                        videoId = videoId,
+                        watchFuture = watchFuture,
+                        noSabrPreference = noSabrPreference,
+                        priorTrail = attemptTrail.get()?.joinToString(",").orEmpty(),
+                        started = started,
+                        fast = fast,
+                    )
+                    if (anonJson != null) return anonJson
+                }
                 val hasLiveManifest = !hls.isNullOrBlank() || !dash.isNullOrBlank()
                 if (candidateIsLive && !hasLiveManifest) {
                     val emptyClient = candidate.client
@@ -630,6 +674,85 @@ class SmartTubeEngine(private val appContext: Context) {
         } finally {
             attemptTrail.remove()
         }
+    }
+
+    private fun anonymousContext(): RequestContext = RequestContext(
+        visitor = identity().visitorData,
+        language = deviceLanguageCode(),
+        region = deviceRegionCode(),
+        webSession = null,
+    )
+
+    /**
+     * Resolves a live stream via the anonymous V2 pool (the same path used
+     * when signed out, matching smarttube-ref's unauthenticated HLS lookup).
+     * Returns null on any failure or if no HLS/DASH manifest is found so the
+     * caller can fall back to the authenticated response (e.g. members-only
+     * or age-restricted live streams).
+     */
+    private fun tryResolveAnonymousLive(
+        videoId: String,
+        watchFuture: CompletableFuture<WatchPage?>,
+        noSabrPreference: PlaybackPreference,
+        priorTrail: String,
+        started: Long,
+        fast: Boolean,
+    ): String? {
+        val anonCtx = runCatching { anonymousContext() }.getOrNull() ?: return null
+        val excluded = mutableSetOf<PlayerClient>()
+        val trail = mutableListOf<String>().apply {
+            if (priorTrail.isNotBlank()) add(priorTrail)
+            add("anon_live:start")
+        }
+        repeat(5) {
+            val loadResult = runCatching {
+                session.load(videoId, anonCtx, preference = noSabrPreference, excluded = excluded)
+            }.getOrNull() ?: return null
+            if (!loadResult.ok) {
+                Log.w(TAG, "anon live load failed for $videoId: ${loadResult.error?.code}")
+                return null
+            }
+            val candidate = loadResult.value ?: return null
+            val answer = candidate.answer ?: return null
+            val hls = candidate.playback.hlsUrl ?: answer.hlsUrl
+            val dash = candidate.playback.dashUrl ?: answer.dashUrl
+            val hasManifest = !hls.isNullOrBlank() || !dash.isNullOrBlank()
+            if (!hasManifest) {
+                val c = candidate.client ?: return null
+                trail.add("anon_live:no_manifest(${c.name})")
+                if (!excluded.add(c)) return null
+                return@repeat
+            }
+            val ua = userAgentForClient(candidate.client)
+            val probe = hls?.takeIf { it.isNotBlank() } ?: dash?.takeIf { it.isNotBlank() }
+            if (probe != null && !probeMedia(probe, ua)) {
+                val c = candidate.client ?: return null
+                trail.add("anon_live:probe_fail(${c.name})")
+                if (!excluded.add(c)) return null
+                return@repeat
+            }
+            val watch = awaitWatch(watchFuture)
+            val clientName = "ANON_LIVE_${candidate.client?.name ?: "unknown"}"
+            com.fazilvk.fluxtube.player.StreamClientRegistry.set(videoId, clientName, ua, null)
+            trail.add("anon_live:OK(${candidate.client?.name},hls=${!hls.isNullOrBlank()},dash=${!dash.isNullOrBlank()})")
+            val json = buildResponseJson(
+                videoId = videoId,
+                load = candidate,
+                watch = watch,
+                clientUa = ua,
+                signedIn = false,
+                attempts = trail.joinToString(","),
+                forceLive = true,
+                clientOverride = clientName,
+            )
+            Log.d(
+                TAG,
+                "getStreamInfo($videoId, fast=$fast) $clientName OK in " +
+                    "${System.currentTimeMillis() - started}ms related=${watch?.related?.size ?: 0}",
+            )
+            return json
+        }
+        return null
     }
 
     /** Never let a slow watch page hold up the first frame. */
@@ -1087,12 +1210,14 @@ class SmartTubeEngine(private val appContext: Context) {
         clientUa: String,
         signedIn: Boolean,
         attempts: String,
+        forceLive: Boolean = false,
+        clientOverride: String? = null,
     ): String {
         val answer = load.answer!!
         val details = answer.details
         val channelId = details?.channelId ?: watch?.channelId
         val root = JsonObject()
-        root.putStr("client", load.client?.name)
+        root.putStr("client", clientOverride ?: load.client?.name)
         root.putStr("userAgent", clientUa)
         root.putBool("signedIn", signedIn)
         root.putStr("attempts", attempts)
@@ -1110,7 +1235,7 @@ class SmartTubeEngine(private val appContext: Context) {
         root.putStr("textualUploadDate", watch?.published ?: details?.published)
         val hlsUrl = load.playback.hlsUrl ?: answer.hlsUrl
         val dashUrl = load.playback.dashUrl ?: answer.dashUrl
-        val isActuallyLive = isLiveAnswer(load)
+        val isActuallyLive = forceLive || isLiveAnswer(load)
         root.putBool("isLive", isActuallyLive)
         root.putStr("hlsUrl", hlsUrl)
         root.putStr("dashMpdUrl", dashUrl)
