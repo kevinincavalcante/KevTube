@@ -165,7 +165,12 @@ class KevTuneMusicClient(
             addProperty("browseId", browseId)
             if (!params.isNullOrBlank()) addProperty("params", params)
         }
-        val response = post("browse", body)
+        val response = runCatching { post("browse", body) }.getOrElse { err ->
+            if (!webSigned && isTvSignedIn() && browseId.startsWith("VL")) {
+                fetchTvPlaylistAsShelves(browseId.removePrefix("VL"))?.let { return gson.toJson(it) }
+            }
+            throw err
+        }
         val extraRows = if (browseId.startsWith("VL")) {
             fetchRestOfPlaylist(response)
         } else {
@@ -191,6 +196,15 @@ class KevTuneMusicClient(
 
         walkShelves(response.get("contents"), shelves, extraRows)
 
+        // Fallback for private TV playlists when WEB_REMIX anonymous returns no tracks.
+        val hasTracks = shelves.any {
+            val s = it.asObj()
+            s != null && !s.bool("header") && (s.getAsJsonArray("items")?.size() ?: 0) > 0
+        }
+        if (!hasTracks && !webSigned && isTvSignedIn() && browseId.startsWith("VL")) {
+            fetchTvPlaylistAsShelves(browseId.removePrefix("VL"))?.let { return gson.toJson(it) }
+        }
+
         if (headItem != null && browseId.startsWith("MPRE")) {
             enrichAlbumSongs(headItem, browseId, shelves)
         }
@@ -201,6 +215,68 @@ class KevTuneMusicClient(
             pageCache[cacheKey] = now to shelves
         }
         return gson.toJson(JsonObject().apply { add("shelves", shelves) })
+    }
+
+    private fun fetchTvPlaylistAsShelves(playlistId: String): JsonObject? {
+        return runCatching {
+            val cleanId = playlistId.removePrefix("VL").trim()
+            val raw = tvAccountClient.getAuthenticatedPlaylist(cleanId)
+            val root = JsonParser.parseString(raw).asJsonObject
+            val vids = root.getAsJsonArray("videos") ?: return null
+            val shelves = JsonArray()
+            val title = root.str("name") ?: cleanId
+            val uploader = root.str("uploaderName")
+            val thumb = root.str("thumbnailUrl")
+
+            shelves.add(
+                JsonObject().apply {
+                    addProperty("header", true)
+                    add(
+                        "items",
+                        JsonArray().apply {
+                            add(
+                                JsonObject().apply {
+                                    addProperty("kind", KIND_CARD)
+                                    addProperty("title", title)
+                                    uploader?.let { addProperty("subtitle", it) }
+                                    thumb?.let { addProperty("art", it) }
+                                    addProperty("saveId", cleanId)
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+
+            val trackItems = JsonArray()
+            for (el in vids) {
+                val v = el.asObj() ?: continue
+                val vid = extractVideoId(v.str("url").orEmpty()) ?: continue
+                trackItems.add(
+                    JsonObject().apply {
+                        addProperty("kind", KIND_SONG)
+                        addProperty("videoId", vid)
+                        addProperty("playlistId", cleanId)
+                        addProperty("title", v.str("name") ?: "Track")
+                        v.str("uploaderName")?.let {
+                            addProperty("subtitle", it)
+                            addProperty("artist", it)
+                        }
+                        v.str("thumbnailUrl")?.let { addProperty("art", it) }
+                    },
+                )
+            }
+            if (trackItems.size() > 0) {
+                shelves.add(
+                    JsonObject().apply {
+                        add("items", trackItems)
+                    },
+                )
+            }
+            JsonObject().apply { add("shelves", shelves) }
+        }.onFailure {
+            Log.w(TAG, "TV playlist fallback($playlistId) failed: ${it.message}")
+        }.getOrNull()
     }
 
     /**
