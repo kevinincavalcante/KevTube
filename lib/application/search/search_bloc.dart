@@ -136,6 +136,66 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
     });
   }
 
+  /// Local history for the profile, most recent first (MeetTube-style tags).
+  Future<List<String>> _localHistory(String profileName) async {
+    final result = await searchHistoryService.getSearchHistory(
+      profileName: profileName,
+      limit: 50,
+    );
+    return result.fold(
+      (_) => const <String>[],
+      (entries) => entries
+          .map((entry) => entry.query)
+          .where((query) => query.trim().isNotEmpty)
+          .toList(),
+    );
+  }
+
+  /// MeetTube's phone search-history merge (SearchServiceGates.mergeWithHistory):
+  /// past searches matching the typed query lead, capped when the server also
+  /// answered (all of them when it did not - including offline, where history
+  /// is the only help there is); server suggestions follow, deduplicated.
+  List<String> _mergeWithHistory(
+    List<String> history,
+    List<String>? server,
+    String query,
+  ) {
+    const historyAboveSuggestions = 3;
+    final needle = query.trim().toLowerCase();
+    final matches = needle.isEmpty
+        ? history
+        : history.where((entry) {
+            final text = entry.toLowerCase();
+            return text.startsWith(needle) || text.contains(' $needle');
+          }).toList();
+
+    final merged = <String>[
+      ...(server != null && server.isNotEmpty
+          ? matches.take(historyAboveSuggestions)
+          : matches),
+    ];
+    for (final suggestion in server ?? const <String>[]) {
+      if (!merged.any((entry) => entry.toLowerCase() == suggestion.toLowerCase())) {
+        merged.add(suggestion);
+      }
+    }
+    return merged;
+  }
+
+  /// Success path: server suggestions with matching history on top.
+  Future<SearchState> _suggestionsWithHistory(
+    GetSearchSuggestion event,
+    List<String> server,
+  ) async {
+    final history = await _localHistory(event.profileName);
+    final merged = _mergeWithHistory(history, server, event.query);
+    return state.copyWith(
+      suggestions: merged,
+      isSuggestionDisplay: true,
+      fetchSuggestionStatus: ApiStatus.loaded,
+    );
+  }
+
   Future<void> _fetchPipedSearchResult(GetSearchResult event, Emitter<SearchState> emit) async {
     //loading
     emit(state.copyWith(
@@ -211,16 +271,19 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
     final _result = await searchService.getSearchSuggestion(query: event.query);
 
     //assign data
-    final _state = _result.fold(
-      (MainFailure failure) => state.copyWith(
-        suggestions: [],
-        fetchSuggestionStatus: ApiStatus.error,
-      ),
-      (List resp) => state.copyWith(
-        suggestions: resp,
-        isSuggestionDisplay: true,
-        fetchSuggestionStatus: ApiStatus.loaded,
-      ),
+    final _state = await _result.fold(
+      (MainFailure failure) async {
+        // Offline help: past searches are the only suggestions there are.
+        final history = await _localHistory(event.profileName);
+        final merged = _mergeWithHistory(history, null, event.query);
+        return state.copyWith(
+          suggestions: merged,
+          isSuggestionDisplay: true,
+          fetchSuggestionStatus: ApiStatus.loaded,
+        );
+      },
+      (List resp) async =>
+          await _suggestionsWithHistory(event, resp.cast<String>()),
     );
 
     //update to ui
@@ -240,17 +303,27 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
     final _result =
         await searchService.getInvidiousSearchSuggestion(query: event.query);
 
+    final history = await _localHistory(event.profileName);
+
     //assign data
-    final _state = _result.fold(
-      (MainFailure failure) => state.copyWith(
-        invidiousSuggestionResult: [],
-        fetchInvidiousSuggestionStatus: ApiStatus.error,
-      ),
-      (List resp) => state.copyWith(
-        invidiousSuggestionResult: resp,
-        isSuggestionDisplay: true,
-        fetchInvidiousSuggestionStatus: ApiStatus.loaded,
-      ),
+    final _state = await _result.fold(
+      (MainFailure failure) async {
+        // Offline help: past searches are the only suggestions there are.
+        final merged = _mergeWithHistory(history, null, event.query);
+        return state.copyWith(
+          invidiousSuggestionResult: merged,
+          isSuggestionDisplay: true,
+          fetchInvidiousSuggestionStatus: ApiStatus.loaded,
+        );
+      },
+      (List resp) async {
+        return state.copyWith(
+          invidiousSuggestionResult:
+              _mergeWithHistory(history, resp.cast<String>(), event.query),
+          isSuggestionDisplay: true,
+          fetchInvidiousSuggestionStatus: ApiStatus.loaded,
+        );
+      },
     );
 
     //update to ui
@@ -378,17 +451,27 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
     //get search details
     final _result = await searchService.getNewPipeSearchSuggestion(query: event.query);
 
+    final history = await _localHistory(event.profileName);
+
     //assign data
-    final _state = _result.fold(
-      (MainFailure failure) => state.copyWith(
-        newPipeSuggestionResult: [],
-        fetchNewPipeSuggestionStatus: ApiStatus.error,
-      ),
-      (List resp) => state.copyWith(
-        newPipeSuggestionResult: resp,
-        isSuggestionDisplay: true,
-        fetchNewPipeSuggestionStatus: ApiStatus.loaded,
-      ),
+    final _state = await _result.fold(
+      (MainFailure failure) async {
+        // Offline help: past searches are the only suggestions there are.
+        final merged = _mergeWithHistory(history, null, event.query);
+        return state.copyWith(
+          newPipeSuggestionResult: merged,
+          isSuggestionDisplay: true,
+          fetchNewPipeSuggestionStatus: ApiStatus.loaded,
+        );
+      },
+      (List resp) async {
+        return state.copyWith(
+          newPipeSuggestionResult:
+              _mergeWithHistory(history, resp.cast<String>(), event.query),
+          isSuggestionDisplay: true,
+          fetchNewPipeSuggestionStatus: ApiStatus.loaded,
+        );
+      },
     );
 
     //update to ui

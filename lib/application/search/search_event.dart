@@ -18,6 +18,7 @@ class SearchEvent with _$SearchEvent {
   const factory SearchEvent.getSearchSuggestion({
     required String query,
     required String serviceType,
+    @Default('default') String profileName,
   }) = GetSearchSuggestion;
 
   // Search History Events

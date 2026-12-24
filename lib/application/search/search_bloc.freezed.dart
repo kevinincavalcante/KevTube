@@ -23,7 +23,7 @@ mixin _$SearchEvent {
     required TResult Function(
             String query, String? filter, String? nextPage, String serviceType)
         getMoreSearchResult,
-    required TResult Function(String query, String serviceType)
+    required TResult Function(String query, String serviceType, String profileName)
         getSearchSuggestion,
     required TResult Function(String profileName, int limit) getSearchHistory,
     required TResult Function(String query, String profileName) saveSearchQuery,
@@ -39,7 +39,7 @@ mixin _$SearchEvent {
     TResult? Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult? Function(String query, String serviceType)? getSearchSuggestion,
+    TResult? Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult? Function(String profileName, int limit)? getSearchHistory,
     TResult? Function(String query, String profileName)? saveSearchQuery,
     TResult? Function(String query, String profileName)? deleteSearchQuery,
@@ -53,7 +53,7 @@ mixin _$SearchEvent {
     TResult Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult Function(String query, String serviceType)? getSearchSuggestion,
+    TResult Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult Function(String profileName, int limit)? getSearchHistory,
     TResult Function(String query, String profileName)? saveSearchQuery,
     TResult Function(String query, String profileName)? deleteSearchQuery,
@@ -210,7 +210,7 @@ class _$GetSearchResultImpl implements GetSearchResult {
     required TResult Function(
             String query, String? filter, String? nextPage, String serviceType)
         getMoreSearchResult,
-    required TResult Function(String query, String serviceType)
+    required TResult Function(String query, String serviceType, String profileName)
         getSearchSuggestion,
     required TResult Function(String profileName, int limit) getSearchHistory,
     required TResult Function(String query, String profileName) saveSearchQuery,
@@ -229,7 +229,7 @@ class _$GetSearchResultImpl implements GetSearchResult {
     TResult? Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult? Function(String query, String serviceType)? getSearchSuggestion,
+    TResult? Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult? Function(String profileName, int limit)? getSearchHistory,
     TResult? Function(String query, String profileName)? saveSearchQuery,
     TResult? Function(String query, String profileName)? deleteSearchQuery,
@@ -246,7 +246,7 @@ class _$GetSearchResultImpl implements GetSearchResult {
     TResult Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult Function(String query, String serviceType)? getSearchSuggestion,
+    TResult Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult Function(String profileName, int limit)? getSearchHistory,
     TResult Function(String query, String profileName)? saveSearchQuery,
     TResult Function(String query, String profileName)? deleteSearchQuery,
@@ -429,7 +429,7 @@ class _$GetMoreSearchResultImpl implements GetMoreSearchResult {
     required TResult Function(
             String query, String? filter, String? nextPage, String serviceType)
         getMoreSearchResult,
-    required TResult Function(String query, String serviceType)
+    required TResult Function(String query, String serviceType, String profileName)
         getSearchSuggestion,
     required TResult Function(String profileName, int limit) getSearchHistory,
     required TResult Function(String query, String profileName) saveSearchQuery,
@@ -448,7 +448,7 @@ class _$GetMoreSearchResultImpl implements GetMoreSearchResult {
     TResult? Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult? Function(String query, String serviceType)? getSearchSuggestion,
+    TResult? Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult? Function(String profileName, int limit)? getSearchHistory,
     TResult? Function(String query, String profileName)? saveSearchQuery,
     TResult? Function(String query, String profileName)? deleteSearchQuery,
@@ -465,7 +465,7 @@ class _$GetMoreSearchResultImpl implements GetMoreSearchResult {
     TResult Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult Function(String query, String serviceType)? getSearchSuggestion,
+    TResult Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult Function(String profileName, int limit)? getSearchHistory,
     TResult Function(String query, String profileName)? saveSearchQuery,
     TResult Function(String query, String profileName)? deleteSearchQuery,
@@ -550,7 +550,7 @@ abstract class _$$GetSearchSuggestionImplCopyWith<$Res> {
           $Res Function(_$GetSearchSuggestionImpl) then) =
       __$$GetSearchSuggestionImplCopyWithImpl<$Res>;
   @useResult
-  $Res call({String query, String serviceType});
+  $Res call({String query, String serviceType, String profileName});
 }
 
 /// @nodoc
@@ -568,6 +568,7 @@ class __$$GetSearchSuggestionImplCopyWithImpl<$Res>
   $Res call({
     Object? query = null,
     Object? serviceType = null,
+    Object? profileName = null,
   }) {
     return _then(_$GetSearchSuggestionImpl(
       query: null == query
@@ -578,6 +579,10 @@ class __$$GetSearchSuggestionImplCopyWithImpl<$Res>
           ? _value.serviceType
           : serviceType // ignore: cast_nullable_to_non_nullable
               as String,
+      profileName: null == profileName
+          ? _value.profileName
+          : profileName // ignore: cast_nullable_to_non_nullable
+              as String,
     ));
   }
 }
@@ -586,16 +591,18 @@ class __$$GetSearchSuggestionImplCopyWithImpl<$Res>
 
 class _$GetSearchSuggestionImpl implements GetSearchSuggestion {
   const _$GetSearchSuggestionImpl(
-      {required this.query, required this.serviceType});
+      {required this.query, required this.serviceType, this.profileName = 'default'});
 
   @override
   final String query;
   @override
   final String serviceType;
+  @override
+  final String profileName;
 
   @override
   String toString() {
-    return 'SearchEvent.getSearchSuggestion(query: $query, serviceType: $serviceType)';
+    return 'SearchEvent.getSearchSuggestion(query: $query, serviceType: $serviceType, profileName: $profileName)';
   }
 
   @override
@@ -605,11 +612,13 @@ class _$GetSearchSuggestionImpl implements GetSearchSuggestion {
             other is _$GetSearchSuggestionImpl &&
             (identical(other.query, query) || other.query == query) &&
             (identical(other.serviceType, serviceType) ||
-                other.serviceType == serviceType));
+                other.serviceType == serviceType) &&
+            (identical(other.profileName, profileName) ||
+                other.profileName == profileName));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, query, serviceType);
+  int get hashCode => Object.hash(runtimeType, query, serviceType, profileName);
 
   /// Create a copy of SearchEvent
   /// with the given fields replaced by the non-null parameter values.
@@ -628,7 +637,7 @@ class _$GetSearchSuggestionImpl implements GetSearchSuggestion {
     required TResult Function(
             String query, String? filter, String? nextPage, String serviceType)
         getMoreSearchResult,
-    required TResult Function(String query, String serviceType)
+    required TResult Function(String query, String serviceType, String profileName)
         getSearchSuggestion,
     required TResult Function(String profileName, int limit) getSearchHistory,
     required TResult Function(String query, String profileName) saveSearchQuery,
@@ -636,7 +645,7 @@ class _$GetSearchSuggestionImpl implements GetSearchSuggestion {
         deleteSearchQuery,
     required TResult Function(String profileName) clearSearchHistory,
   }) {
-    return getSearchSuggestion(query, serviceType);
+    return getSearchSuggestion(query, serviceType, profileName);
   }
 
   @override
@@ -647,13 +656,13 @@ class _$GetSearchSuggestionImpl implements GetSearchSuggestion {
     TResult? Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult? Function(String query, String serviceType)? getSearchSuggestion,
+    TResult? Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult? Function(String profileName, int limit)? getSearchHistory,
     TResult? Function(String query, String profileName)? saveSearchQuery,
     TResult? Function(String query, String profileName)? deleteSearchQuery,
     TResult? Function(String profileName)? clearSearchHistory,
   }) {
-    return getSearchSuggestion?.call(query, serviceType);
+    return getSearchSuggestion?.call(query, serviceType, profileName);
   }
 
   @override
@@ -664,7 +673,7 @@ class _$GetSearchSuggestionImpl implements GetSearchSuggestion {
     TResult Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult Function(String query, String serviceType)? getSearchSuggestion,
+    TResult Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult Function(String profileName, int limit)? getSearchHistory,
     TResult Function(String query, String profileName)? saveSearchQuery,
     TResult Function(String query, String profileName)? deleteSearchQuery,
@@ -672,7 +681,7 @@ class _$GetSearchSuggestionImpl implements GetSearchSuggestion {
     required TResult orElse(),
   }) {
     if (getSearchSuggestion != null) {
-      return getSearchSuggestion(query, serviceType);
+      return getSearchSuggestion(query, serviceType, profileName);
     }
     return orElse();
   }
@@ -824,7 +833,7 @@ class _$GetSearchHistoryImpl implements GetSearchHistory {
     required TResult Function(
             String query, String? filter, String? nextPage, String serviceType)
         getMoreSearchResult,
-    required TResult Function(String query, String serviceType)
+    required TResult Function(String query, String serviceType, String profileName)
         getSearchSuggestion,
     required TResult Function(String profileName, int limit) getSearchHistory,
     required TResult Function(String query, String profileName) saveSearchQuery,
@@ -843,7 +852,7 @@ class _$GetSearchHistoryImpl implements GetSearchHistory {
     TResult? Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult? Function(String query, String serviceType)? getSearchSuggestion,
+    TResult? Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult? Function(String profileName, int limit)? getSearchHistory,
     TResult? Function(String query, String profileName)? saveSearchQuery,
     TResult? Function(String query, String profileName)? deleteSearchQuery,
@@ -860,7 +869,7 @@ class _$GetSearchHistoryImpl implements GetSearchHistory {
     TResult Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult Function(String query, String serviceType)? getSearchSuggestion,
+    TResult Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult Function(String profileName, int limit)? getSearchHistory,
     TResult Function(String query, String profileName)? saveSearchQuery,
     TResult Function(String query, String profileName)? deleteSearchQuery,
@@ -1019,7 +1028,7 @@ class _$SaveSearchQueryImpl implements SaveSearchQuery {
     required TResult Function(
             String query, String? filter, String? nextPage, String serviceType)
         getMoreSearchResult,
-    required TResult Function(String query, String serviceType)
+    required TResult Function(String query, String serviceType, String profileName)
         getSearchSuggestion,
     required TResult Function(String profileName, int limit) getSearchHistory,
     required TResult Function(String query, String profileName) saveSearchQuery,
@@ -1038,7 +1047,7 @@ class _$SaveSearchQueryImpl implements SaveSearchQuery {
     TResult? Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult? Function(String query, String serviceType)? getSearchSuggestion,
+    TResult? Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult? Function(String profileName, int limit)? getSearchHistory,
     TResult? Function(String query, String profileName)? saveSearchQuery,
     TResult? Function(String query, String profileName)? deleteSearchQuery,
@@ -1055,7 +1064,7 @@ class _$SaveSearchQueryImpl implements SaveSearchQuery {
     TResult Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult Function(String query, String serviceType)? getSearchSuggestion,
+    TResult Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult Function(String profileName, int limit)? getSearchHistory,
     TResult Function(String query, String profileName)? saveSearchQuery,
     TResult Function(String query, String profileName)? deleteSearchQuery,
@@ -1215,7 +1224,7 @@ class _$DeleteSearchQueryImpl implements DeleteSearchQuery {
     required TResult Function(
             String query, String? filter, String? nextPage, String serviceType)
         getMoreSearchResult,
-    required TResult Function(String query, String serviceType)
+    required TResult Function(String query, String serviceType, String profileName)
         getSearchSuggestion,
     required TResult Function(String profileName, int limit) getSearchHistory,
     required TResult Function(String query, String profileName) saveSearchQuery,
@@ -1234,7 +1243,7 @@ class _$DeleteSearchQueryImpl implements DeleteSearchQuery {
     TResult? Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult? Function(String query, String serviceType)? getSearchSuggestion,
+    TResult? Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult? Function(String profileName, int limit)? getSearchHistory,
     TResult? Function(String query, String profileName)? saveSearchQuery,
     TResult? Function(String query, String profileName)? deleteSearchQuery,
@@ -1251,7 +1260,7 @@ class _$DeleteSearchQueryImpl implements DeleteSearchQuery {
     TResult Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult Function(String query, String serviceType)? getSearchSuggestion,
+    TResult Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult Function(String profileName, int limit)? getSearchHistory,
     TResult Function(String query, String profileName)? saveSearchQuery,
     TResult Function(String query, String profileName)? deleteSearchQuery,
@@ -1402,7 +1411,7 @@ class _$ClearSearchHistoryImpl implements ClearSearchHistory {
     required TResult Function(
             String query, String? filter, String? nextPage, String serviceType)
         getMoreSearchResult,
-    required TResult Function(String query, String serviceType)
+    required TResult Function(String query, String serviceType, String profileName)
         getSearchSuggestion,
     required TResult Function(String profileName, int limit) getSearchHistory,
     required TResult Function(String query, String profileName) saveSearchQuery,
@@ -1421,7 +1430,7 @@ class _$ClearSearchHistoryImpl implements ClearSearchHistory {
     TResult? Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult? Function(String query, String serviceType)? getSearchSuggestion,
+    TResult? Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult? Function(String profileName, int limit)? getSearchHistory,
     TResult? Function(String query, String profileName)? saveSearchQuery,
     TResult? Function(String query, String profileName)? deleteSearchQuery,
@@ -1438,7 +1447,7 @@ class _$ClearSearchHistoryImpl implements ClearSearchHistory {
     TResult Function(
             String query, String? filter, String? nextPage, String serviceType)?
         getMoreSearchResult,
-    TResult Function(String query, String serviceType)? getSearchSuggestion,
+    TResult Function(String query, String serviceType, String profileName)? getSearchSuggestion,
     TResult Function(String profileName, int limit)? getSearchHistory,
     TResult Function(String query, String profileName)? saveSearchQuery,
     TResult Function(String query, String profileName)? deleteSearchQuery,

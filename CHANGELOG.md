@@ -2,6 +2,10 @@
 
 ### v0.10.3
 
+###### Search
+
+- Search suggestions now lead with the profile's past searches, MeetTube-style: typing a query shows the matching recent searches first (up to 3 when the server also answered, all of them when it did not), followed by the server suggestions without duplicates. When the suggest request fails outright — offline or blocked — the matching history is the only list shown instead of an empty field. Applies to every service (GrayJay/SmartTube/Invidious/Piped).
+
 ###### Home
 
 - Fixed the channel name still hidden on Home feed cards even when the feed provides it: the whole channel row was gated on the card carrying a channel id, which the TV Home tiles omit. The row now renders whenever a channel name exists — navigation and the subscribe button only appear when there is a real channel id to act on.

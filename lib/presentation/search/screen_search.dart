@@ -117,6 +117,7 @@ class _ScreenSearchState extends State<ScreenSearch> {
         SearchEvent.getSearchSuggestion(
           query: value,
           serviceType: serviceType,
+          profileName: settingsState.currentProfile,
         ),
       ),
     );
