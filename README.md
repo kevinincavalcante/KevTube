@@ -1,13 +1,33 @@
-# KevTube
+# KevTube & KevTune
 
-Fork do [FluxTube](https://github.com/mu-fazil-vk/FluxTube) mantendo a interface moderna (*Kinetic Obsidian*) e o player nativo (**Media3 / ExoPlayer**), com **múltiplos motores do YouTube selecionáveis** no Android:
+Fork do [FluxTube](https://github.com/mu-fazil-vk/FluxTube) mantendo a interface moderna (*Kinetic Obsidian*) e o player nativo (**Media3 / ExoPlayer**), agora com **vídeo e música no mesmo app** — basta tocar na logo **KEVTUBE** no topo para alternar instantaneamente para o modo música **KEVTUNE** (inspirado no [MeeTube](https://github.com/yashoncode/meetube)) — além de **múltiplos motores do YouTube selecionáveis** no Android:
 
 - **SmartTube (`MediaServiceCore` V2)** *(padrão)*: reprodução rápida, busca, sugestões de pesquisa, comentários e chat ao vivo em tempo real.
 - **GrayJay (FUTO)**: plugin oficial ([futo-org/grayjay-plugin-youtube](https://github.com/futo-org/grayjay-plugin-youtube)) rodando embarcado em **QuickJS** (`quickjs-kt`), usado para o login opcional na conta Google/FUTO e feeds personalizados (**Home** e **Shorts**).
 - **NewPipe Extractor**: alternativa on-device, usada também para páginas de canais (contagens e abas no idioma do aparelho) e playlists públicas.
 - **Invidious**: fonte remota opcional.
 
-## Recursos principais
+## Modo música integrado: KEVTUNE
+
+Toque na logo **KEVTUBE** no topo da Home para entrar no **KEVTUNE** (e na logo **KEVTUNE** para voltar aos vídeos). Você também pode definir o modo padrão ao abrir o app em *Configurações → Comum → Abrir app em* (**`KEVTUBE`**, **`KEVTUNE`** ou **`Último usado`**).
+
+- **Autenticação híbrida (`WEB_REMIX` + fallback OAuth2 TV)**:
+  - **Login Web (cookies + `SAPISIDHASH`)**: quando conectado via WebView (`GrayJayAuthStore`), sincroniza Home personalizada, mixes, biblioteca, curtidas e histórico diretamente com `music.youtube.com`.
+  - **Fallback OAuth2 TV**: mesmo sem login Web, mantém catálogo, busca, explorar, álbuns, artistas, rádio e letras via `WEB_REMIX` anônimo (`visitorData`) e puxa playlists, histórico e likes da conta TV (`SmartTubeAccountClient`).
+  - **Modo anônimo**: navegação, busca, álbuns, artistas, rádio e letras funcionam sem login.
+- **Interface inspirada no MeeTube (*Liquid Glass* + AMOLED)**:
+  - Fundo preto puro, cápsula única de filtros na Home, *lead cards* em destaque (`236×310`), cards de humor/categorias em **pilha 3D** e barra inferior *glass* com ícones e rótulos (**Início**, **Explorar**, **Biblioteca**, **Buscar**).
+  - **Player em tela cheia**: capa *full-bleed* se fundindo ao fundo desfocado, controles minimalistas brancos, tempo decorrido/restante (`-3:12`), velocidade de reprodução, pill com **codec/bitrate/sample rate reais** (ex.: `OPUS · 157 kbps · 48 kHz · Stereo`), mini player flutuante em cápsula e botões circulares *glass*.
+- **Letras sincronizadas ao vivo (LRCLIB + fallback YouTube Music)**:
+  - Destaque em tempo real no verso cantado, *auto-scroll* suave (que pausa ao rolar manualmente), **toque em qualquer linha para pular** para aquele momento e prévia animada de 1 linha abaixo do título.
+  - Saída rápida do modo Letras/Fila pelo botão **`← Voltar para capa`**, tocando no título/artista ou pelo botão Voltar do Android.
+- **Playlists de música organizadas**:
+  - Adicione qualquer faixa em uma playlist existente ou crie uma nova direto pelo menu `⋮` da música ou pelo `⋯` do player.
+  - Remova faixas de dentro da própria playlist e exclua playlists do usuário na Biblioteca ou na barra superior da playlist.
+  - Oculta automaticamente listas exclusivas de vídeo (*Assistir mais tarde / `WL`* e *Vídeos com gostei / `LL`*) dentro do KEVTUNE.
+- **Player de áudio dedicado (`KevTuneAudioPlayer.kt`)**: Media3 `ExoPlayer` só de áudio em segundo plano, reaproveitando cache e `YouTubeChunkedHttpDataSource` do app, foco de áudio, controles na notificação/tela de bloqueio e pausa automática quando um vídeo é iniciado (e vice-versa).
+
+## Recursos principais (vídeo)
 
 - **Reprodução rápida com SmartTube (`MediaServiceCore` V2)**: múltiplos clientes Innertube, solver de cipher **EJS** e minter de PoToken **BgUtils/BotGuard** em WebViews ocultas. O primeiro vídeo após abrir o app começa em poucos segundos.
 - **Busca e autocomplete instantâneos**: com SmartTube selecionado, pesquisa (`loadSearch`) e sugestões (`suggestqueries.google.com`) vão direto via OkHttp, sem precisar acordar o runtime QuickJS no cold start.
@@ -34,6 +54,9 @@ Fork do [FluxTube](https://github.com/mu-fazil-vk/FluxTube) mantendo a interface
 | Comentários e chat ao vivo | SmartTube V2 (fallback GrayJay) |
 | Canais e playlists públicas | NewPipe Extractor (locale do aparelho) |
 | Playlists privadas (`WL`), Salvar, Inscrever | InnerTube autenticado (`GrayJayAccountClient` + `SAPISIDHASH`) |
+| **KEVTUNE** — Catálogo, Home, Explorar, Busca, Rádio | YouTube Music InnerTube (`WEB_REMIX` em `KevTuneMusicClient.kt`) |
+| **KEVTUNE** — Letras sincronizadas | [LRCLIB](https://lrclib.net) (LRC com timestamps) + fallback YouTube Music |
+| **KEVTUNE** — Reprodução de áudio em segundo plano | Media3 ExoPlayer dedicado (`KevTuneAudioPlayer.kt`) via `SmartTubeEngine` |
 
 ## Estrutura principal
 
@@ -41,6 +64,8 @@ Fork do [FluxTube](https://github.com/mu-fazil-vk/FluxTube) mantendo a interface
 - `android/app/src/main/kotlin/com/fazilvk/fluxtube/grayjay/` — `GrayJayEngine.kt`, `GrayJayMethodHandler.kt`, `GrayJayAuthStore.kt`, `GrayJayLoginActivity.kt`, `GrayJayAccountClient.kt` (InnerTube autenticado com `SAPISIDHASH`).
 - `android/app/src/main/kotlin/com/fazilvk/fluxtube/smarttube/` — `SmartTubeEngine.kt` (stream, busca, sugestões, comentários e live chat), `SmartTubeCipherSolver.kt` (EJS), `SmartTubePoTokenMinter.kt` (BgUtils/BotGuard), `HiddenWebRuntime.kt`, `SmartTubeMethodHandler.kt`.
 - `android/app/src/main/assets/smarttube/` — `yt.solver.lib.min.js`, `yt.solver.core.js` (EJS) e `bgutils.js` (MIT).
+- `android/app/src/main/kotlin/com/fazilvk/fluxtube/kevtune/` — `KevTuneMusicClient.kt` (InnerTube `WEB_REMIX` híbrido, LRCLIB e exclusão de playlists), `KevTuneAudioPlayer.kt` (ExoPlayer só de áudio) e `KevTuneMethodHandler.kt`.
+- `lib/core/app_mode.dart`, `lib/core/player/kevtune_player_controller.dart`, `lib/domain/kevtune/`, `lib/infrastructure/kevtune/` e `lib/presentation/kevtune/` — modo KEVTUNE, fila, rádio automático, letras sincronizadas e telas *glass*.
 - `lib/core/services/futo_account_sync_service.dart` — sincronização de inscrições, histórico, playlists, *Assistir mais tarde* e inscrições na conta FUTO.
 - `lib/infrastructure/smarttube/smarttube_channel.dart`, `lib/infrastructure/grayjay/grayjay_channel.dart`, `lib/infrastructure/newpipe/newpipe_channel.dart` — pontes Dart e roteamento.
 
