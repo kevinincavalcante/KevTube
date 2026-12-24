@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/services/onboarding_interests_service.dart';
+import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -56,6 +57,30 @@ class _InterestPickerSheetState extends State<InterestPickerSheet> {
   void dispose() {
     _pollTimer?.cancel();
     super.dispose();
+  }
+
+  Future<void> _startUnifiedLogin() async {
+    setState(() {
+      _startingLogin = true;
+      _loginError = null;
+      _loginStatus = null;
+    });
+    try {
+      final ok = await GrayJayChannel.startLogin();
+      if (!mounted) return;
+      if (ok) {
+        await OnboardingInterestsService.instance.markSkipped();
+        if (mounted) Navigator.of(context).pop(true);
+        return;
+      }
+      setState(() => _startingLogin = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _startingLogin = false;
+        _loginError = e.toString();
+      });
+    }
   }
 
   Future<void> _startOAuthLogin() async {
@@ -222,8 +247,8 @@ class _InterestPickerSheetState extends State<InterestPickerSheet> {
           const SizedBox(height: 6),
           Text(
             pt
-                ? 'Com o login OAuth2 você já começa com seu feed personalizado, playlists, inscrições, curtidas e reprodução protegida contra bloqueios.'
-                : 'OAuth2 unlocks your personalized feed, playlists, subscriptions, likes, and protected playback.',
+                ? 'Um único login conecta o KEVTUBE (vídeos, inscrições, playlists e chat) e o KEVTUNE (música, mixes e biblioteca do YouTube Music).'
+                : 'One single sign-in connects both KEVTUBE (videos, subscriptions, playlists and chat) and KEVTUNE (YouTube Music library and mixes).',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: colorScheme.onSurfaceVariant,
             ),
@@ -254,10 +279,10 @@ class _InterestPickerSheetState extends State<InterestPickerSheet> {
                   ),
                   const SizedBox(height: 8),
                   _BenefitRow(
-                    icon: Icons.shield_outlined,
+                    icon: Icons.music_note_rounded,
                     text: pt
-                        ? 'Rápido, seguro e sem precisar digitar senha no app'
-                        : 'Fast, safe, no password typed inside the app',
+                        ? 'Um único login libera vídeos e música (KevTube + KevTune)'
+                        : 'One login unlocks both video and music (KevTube + KevTune)',
                   ),
                 ] else ...[
                   Text(
@@ -354,9 +379,9 @@ class _InterestPickerSheetState extends State<InterestPickerSheet> {
             ),
           ),
           const SizedBox(height: 18),
-          if (code == null)
+          if (code == null) ...[
             FilledButton.icon(
-              onPressed: _startingLogin ? null : _startOAuthLogin,
+              onPressed: _startingLogin ? null : _startUnifiedLogin,
               icon: _startingLogin
                   ? const SizedBox(
                       width: 16,
@@ -368,10 +393,22 @@ class _InterestPickerSheetState extends State<InterestPickerSheet> {
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
               label: Text(
-                pt ? 'Conectar com OAuth2' : 'Sign in with OAuth2',
+                pt
+                    ? 'Entrar com Google (Login único)'
+                    : 'Sign in with Google (One-step)',
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
+            const SizedBox(height: 4),
+            TextButton(
+              onPressed: _startingLogin ? null : _startOAuthLogin,
+              child: Text(
+                pt
+                    ? 'Prefiro usar apenas código no navegador (OAuth2 TV)'
+                    : 'Use browser code only (TV OAuth2)',
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           TextButton(
             onPressed: () {

@@ -24,6 +24,9 @@ class GrayJayAuthStore(context: Context) {
     private val ephemeralJars = ConcurrentHashMap<String, ConcurrentHashMap<String, ConcurrentHashMap<String, String>>>()
 
     @Volatile
+    private var loadedVersion: Long = 0L
+
+    @Volatile
     private var loggedIn: Boolean = prefs.getBoolean(KEY_LOGGED_IN, false)
 
     @Volatile
@@ -34,9 +37,30 @@ class GrayJayAuthStore(context: Context) {
 
     init {
         loadPersistedCookies()
+        loadedVersion = prefs.getLong(KEY_UPDATED_AT, 0L)
     }
 
-    fun isLoggedIn(): Boolean = loggedIn && (authCookies.isNotEmpty() || !authHeader.isNullOrBlank())
+    /**
+     * Reloads session state when another [GrayJayAuthStore] instance (for
+     * example [GrayJayLoginActivity]) has saved or cleared cookies since our
+     * last read — so KEVTUNE recognizes a fresh login immediately without an
+     * app restart.
+     */
+    @Synchronized
+    private fun reloadIfChanged() {
+        val currentVersion = prefs.getLong(KEY_UPDATED_AT, 0L)
+        if (currentVersion == loadedVersion) return
+        loggedIn = prefs.getBoolean(KEY_LOGGED_IN, false)
+        authHeader = prefs.getString(KEY_AUTH_HEADER, null)
+        authCookies.clear()
+        if (loggedIn) loadPersistedCookies()
+        loadedVersion = currentVersion
+    }
+
+    fun isLoggedIn(): Boolean {
+        reloadIfChanged()
+        return loggedIn && (authCookies.isNotEmpty() || !authHeader.isNullOrBlank())
+    }
 
     /**
      * All persisted login cookies flattened into one `Cookie` header value
@@ -46,7 +70,8 @@ class GrayJayAuthStore(context: Context) {
      * must never log the result.
      */
     fun flattenedAuthCookies(): String? {
-        if (!isLoggedIn()) return null
+        reloadIfChanged()
+        if (!loggedIn || (authCookies.isEmpty() && authHeader.isNullOrBlank())) return null
         val merged = LinkedHashMap<String, String>()
         // google.com first so youtube.com-specific values override below.
         for ((domain, kvs) in authCookies) {
@@ -94,10 +119,13 @@ class GrayJayAuthStore(context: Context) {
         }
         loggedIn = authCookies.isNotEmpty() || !authHeader.isNullOrBlank()
 
+        val version = System.currentTimeMillis()
+        loadedVersion = version
         prefs.edit()
             .putBoolean(KEY_LOGGED_IN, loggedIn)
             .putString(KEY_AUTH_HEADER, authHeader)
             .putString(KEY_COOKIES_JSON, gson.toJson(cookiesByDomain))
+            .putLong(KEY_UPDATED_AT, version)
             .apply()
     }
 
@@ -107,7 +135,12 @@ class GrayJayAuthStore(context: Context) {
         authHeader = null
         authCookies.clear()
         ephemeralJars.clear()
-        prefs.edit().clear().apply()
+        val version = System.currentTimeMillis()
+        loadedVersion = version
+        prefs.edit()
+            .clear()
+            .putLong(KEY_UPDATED_AT, version)
+            .apply()
     }
 
     fun attachCookiesAndAuth(
@@ -248,6 +281,7 @@ class GrayJayAuthStore(context: Context) {
         private const val KEY_LOGGED_IN = "is_logged_in"
         private const val KEY_AUTH_HEADER = "auth_header"
         private const val KEY_COOKIES_JSON = "cookies_json"
+        private const val KEY_UPDATED_AT = "updated_at_ms"
     }
 }
 
