@@ -8,6 +8,7 @@
 
 ###### Search
 
+- Signed-in suggestion reads now carry the FUTO web-session cookies (the same suggestqueries call the YouTube web dropdown makes), so the account's recent searches from any device surface at the top of KevTube's suggestions when the SmartTube service is active. Signed out (or when the cookie read or parse fails), the anonymous suggest call answers exactly as before.
 - Search suggestions now lead with the profile's past searches, MeetTube-style: typing a query shows the matching recent searches first (up to 3 when the server also answered, all of them when it did not), followed by the server suggestions without duplicates. When the suggest request fails outright — offline or blocked — the matching history is the only list shown instead of an empty field. Applies to every service (GrayJay/SmartTube/Invidious/Piped).
 
 ###### Home

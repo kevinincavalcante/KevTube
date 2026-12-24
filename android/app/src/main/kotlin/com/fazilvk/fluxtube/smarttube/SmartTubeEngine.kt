@@ -5,6 +5,7 @@ import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.liskovsoft.youtubeapi.videoinfo.V2.ChatPage
 import com.liskovsoft.youtubeapi.videoinfo.V2.Comment
 import com.liskovsoft.youtubeapi.videoinfo.V2.CommentPage
@@ -365,11 +366,47 @@ class SmartTubeEngine(private val appContext: Context) {
     }
 
     fun getSearchSuggestions(query: String): String {
+        val language = deviceLanguageCode()
+        val region = deviceRegionCode()
+        // Anonymous suggest traffic answers with generic suggestions only. With
+        // the signed-in web session cookies (FUTO login) attached, the same
+        // suggestqueries call the YouTube web dropdown makes returns the
+        // ACCOUNT's recent searches leading the list. Fall back to the
+        // anonymous read when signed out, on transport failure, or when the
+        // answer does not parse - suggestions must never hard-fail here.
+        val cookies = futoCookies()
+        if (!cookies.isNullOrBlank()) {
+            val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+            val url = "https://suggestqueries-clients6.youtube.com/complete/search" +
+                "?client=youtube&gs_ri=youtube&ds=yt&hl=$language&gl=$region&q=$encoded"
+            try {
+                val resp = smartContext().get(
+                    url,
+                    mapOf(
+                        "Cookie" to listOf(cookies),
+                        "User-Agent" to listOf(DESKTOP_UA),
+                    ),
+                )
+                if (resp.code == 200 && resp.body.isNotBlank()) {
+                    val parsed = parseSuggestJsonp(resp.body)
+                    if (!parsed.isNullOrEmpty()) {
+                        Log.d(
+                            TAG,
+                            "signed-in suggestions(${parsed.size}) for '${query.take(12)}…'",
+                        )
+                        return gson.toJson(parsed)
+                    }
+                }
+                Log.w(TAG, "signed-in suggestions unusable (HTTP ${resp.code}); anonymous fallback")
+            } catch (e: Exception) {
+                Log.w(TAG, "signed-in suggestions failed: ${e.javaClass.simpleName}")
+            }
+        }
         // No identity() bootstrap needed for autocomplete: keep cold-start
         // suggestions instant via a direct suggestqueries.google.com GET.
         val context = RequestContext(
-            language = deviceLanguageCode(),
-            region = deviceRegionCode(),
+            language = language,
+            region = region,
         )
         val result = loadSearchSuggestions(
             text = query,
@@ -382,6 +419,38 @@ class SmartTubeEngine(private val appContext: Context) {
             )
         }
         return gson.toJson(result.value.orEmpty())
+    }
+
+    /**
+     * Parses the suggest endpoint's JSONP envelope (`window.google.ac.h([...])`
+     * or bare JSON): entry 0 is the query, entry 1 the suggestion strings (some
+     * wrapped in small arrays). Kept inline instead of the core's
+     * `searchSuggestions` so the signed-in path does not depend on which
+     * MediaServiceCore artifact ships it.
+     */
+    private fun parseSuggestJsonp(body: String): List<String>? {
+        val text = body.trim().removeSuffix(";")
+        val json = if (text.startsWith("window.google.ac.h(") && text.endsWith(")")) {
+            text.substring("window.google.ac.h(".length, text.length - 1)
+        } else {
+            text
+        }
+        return try {
+            val root = JsonParser.parseString(json).asJsonArray
+            val suggestions = root.takeIf { it.size() > 1 }?.get(1)?.asJsonArray
+                ?: return emptyList()
+            suggestions.mapNotNull { element ->
+                when {
+                    element.isJsonPrimitive -> element.asString
+                    element.isJsonArray && element.asJsonArray.size() > 0 &&
+                        element.asJsonArray[0].isJsonPrimitive -> element.asJsonArray[0].asString
+                    else -> null
+                }
+            }.distinct()
+        } catch (e: Exception) {
+            Log.w(TAG, "suggest parse failed: ${e.javaClass.simpleName}")
+            null
+        }
     }
 
     private fun searchItemJson(item: MediaItem): JsonObject? {
