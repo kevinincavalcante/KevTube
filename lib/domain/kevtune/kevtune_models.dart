@@ -257,19 +257,46 @@ class KevTuneSuggestions {
       );
 }
 
+class KevTuneLyricLine {
+  const KevTuneLyricLine({
+    required this.timeMs,
+    required this.text,
+  });
+
+  final int timeMs;
+  final String text;
+
+  factory KevTuneLyricLine.fromJson(Map<String, dynamic> json) =>
+      KevTuneLyricLine(
+        timeMs: (json['timeMs'] as num?)?.toInt() ?? 0,
+        text: (json['text'] as String?) ?? '',
+      );
+}
+
 class KevTuneLyrics {
   const KevTuneLyrics({
     required this.available,
+    this.synced = false,
+    this.syncedLines = const [],
     this.text,
     this.source,
   });
 
   final bool available;
+  final bool synced;
+  final List<KevTuneLyricLine> syncedLines;
   final String? text;
   final String? source;
 
+  bool get isSynced => synced && syncedLines.isNotEmpty;
+
   factory KevTuneLyrics.fromJson(Map<String, dynamic> json) => KevTuneLyrics(
         available: json['available'] == true,
+        synced: json['synced'] == true,
+        syncedLines: (json['syncedLines'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(KevTuneLyricLine.fromJson)
+            .toList(),
         text: json['text'] as String?,
         source: json['source'] as String?,
       );

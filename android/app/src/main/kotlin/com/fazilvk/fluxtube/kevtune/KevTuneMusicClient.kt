@@ -435,15 +435,35 @@ class KevTuneMusicClient(
         return gson.toJson(JsonObject().apply { add("items", items) })
     }
 
-    // --- Lyrics ---------------------------------------------------------------
+    // --- Lyrics (LRCLIB synced LRC first, YT Music plain fallback) ------------
 
-    fun getLyrics(videoId: String): String {
+    fun getLyrics(
+        videoId: String,
+        title: String? = null,
+        artist: String? = null,
+        durationSec: Int = 0,
+    ): String {
         val nextBody = JsonObject().apply {
             addProperty("videoId", videoId)
             addProperty("isAudioOnly", true)
         }
-        val nextResp = post("next", nextBody)
-        val lyricsBrowseId = findLyricsBrowseId(nextResp, 0)
+        val nextResp = runCatching { post("next", nextBody) }.getOrNull()
+
+        // Prefer explicit title/artist from caller, fall back to /next metadata.
+        val resolvedTitle = title?.takeIf { it.isNotBlank() }
+            ?: nextResp?.let { extractCurrentTrackTitle(it, videoId) }
+        val resolvedArtist = artist?.takeIf { it.isNotBlank() }
+            ?: nextResp?.let { extractCurrentTrackArtist(it, videoId) }
+
+        // 1) Try LRCLIB for timestamped synced lyrics (like MeeTube's Lyrics.java).
+        if (!resolvedTitle.isNullOrBlank()) {
+            runCatching {
+                fetchLrclibSyncedLyrics(resolvedTitle, resolvedArtist, durationSec)
+            }.getOrNull()?.let { return gson.toJson(it) }
+        }
+
+        // 2) Fallback: YouTube Music's own plain lyrics (MPLYt... browseId).
+        val lyricsBrowseId = nextResp?.let { findLyricsBrowseId(it, 0) }
             ?: return gson.toJson(JsonObject().apply { addProperty("available", false) })
 
         val browseResp = post(
@@ -459,10 +479,182 @@ class KevTuneMusicClient(
         return gson.toJson(
             JsonObject().apply {
                 addProperty("available", true)
+                addProperty("synced", false)
                 addProperty("text", text)
                 if (!footer.isNullOrBlank()) addProperty("source", footer)
             },
         )
+    }
+
+    private fun fetchLrclibSyncedLyrics(
+        rawTitle: String,
+        rawArtist: String?,
+        durationSec: Int,
+    ): JsonObject? {
+        val cleanTitle = cleanLyricsNoise(rawTitle).trim()
+        if (cleanTitle.isBlank()) return null
+        val primaryArtist = rawArtist
+            ?.replace(Regex("\\s*-\\s*Topic$", RegexOption.IGNORE_CASE), "")
+            ?.split(Regex("\\s*(?:,|&|/|\\band\\b|\\bfeat\\.?|\\bft\\.?|\\bx\\b|•)\\s*", RegexOption.IGNORE_CASE))
+            ?.firstOrNull()
+            ?.trim()
+            .orEmpty()
+
+        val encodedTrack = URLEncoder.encode(cleanTitle, "UTF-8")
+        val url = buildString {
+            append("https://lrclib.net/api/search?track_name=")
+            append(encodedTrack)
+            if (primaryArtist.isNotBlank()) {
+                append("&artist_name=")
+                append(URLEncoder.encode(primaryArtist, "UTF-8"))
+            }
+        }
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "KevTube/KevTune (https://github.com/kevinincavalcante/KevTube)")
+            .get()
+            .build()
+
+        val candidates = http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val body = resp.body?.string().orEmpty()
+            if (body.isBlank()) return null
+            runCatching { JsonParser.parseString(body).asJsonArray }.getOrNull() ?: return null
+        }
+
+        // Pick best synced match (duration within 8s preferred; otherwise first synced).
+        var bestSynced: JsonObject? = null
+        var bestDiff = Int.MAX_VALUE
+        var fallbackPlain: JsonObject? = null
+
+        for (el in candidates) {
+            val obj = el.asObj() ?: continue
+            val synced = obj.str("syncedLyrics")
+            val plain = obj.str("plainLyrics")
+            val candDur = obj.get("duration")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt ?: 0
+            val diff = if (durationSec > 0 && candDur > 0) kotlin.math.abs(candDur - durationSec) else 999
+
+            if (!synced.isNullOrBlank()) {
+                val parsed = parseLrcLines(synced)
+                if (parsed.size() >= 4) {
+                    if (durationSec > 0 && candDur > 0 && diff <= 8 && diff < bestDiff) {
+                        bestDiff = diff
+                        bestSynced = obj
+                    } else if (bestSynced == null && (durationSec <= 0 || candDur <= 0 || diff <= 15)) {
+                        bestSynced = obj
+                    }
+                }
+            } else if (fallbackPlain == null && !plain.isNullOrBlank() && plain.lines().size >= 4) {
+                fallbackPlain = obj
+            }
+        }
+
+        bestSynced?.let { chosen ->
+            val lrc = chosen.str("syncedLyrics").orEmpty()
+            val lines = parseLrcLines(lrc)
+            if (lines.size() >= 4) {
+                val plainJoin = buildString {
+                    for (i in 0 until lines.size()) {
+                        val txt = lines[i].asObj()?.str("text").orEmpty()
+                        if (i > 0) append('\n')
+                        append(txt)
+                    }
+                }
+                return JsonObject().apply {
+                    addProperty("available", true)
+                    addProperty("synced", true)
+                    add("syncedLines", lines)
+                    addProperty("text", plainJoin)
+                    addProperty("source", "Sincronizada • LRCLIB")
+                }
+            }
+        }
+
+        fallbackPlain?.let { chosen ->
+            val plain = chosen.str("plainLyrics").orEmpty()
+            return JsonObject().apply {
+                addProperty("available", true)
+                addProperty("synced", false)
+                addProperty("text", plain)
+                addProperty("source", "LRCLIB")
+            }
+        }
+        return null
+    }
+
+    private fun parseLrcLines(lrc: String): JsonArray {
+        val stampRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
+        val entries = mutableListOf<Pair<Long, String>>()
+        for (rawLine in lrc.lines()) {
+            val matches = stampRegex.findAll(rawLine).toList()
+            if (matches.isEmpty()) continue
+            val text = rawLine.substring(matches.last().range.last + 1)
+                .replace(Regex("""<\d{1,3}:\d{2}[.:]\d{1,3}>"""), "")
+                .trim()
+            if (text.isBlank()) continue
+            for (m in matches) {
+                val min = m.groupValues[1].toLongOrNull() ?: 0L
+                val sec = m.groupValues[2].toLongOrNull() ?: 0L
+                val fracRaw = m.groupValues[3]
+                val fracMs = when (fracRaw.length) {
+                    1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
+                    2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
+                    3 -> fracRaw.toLongOrNull() ?: 0L
+                    else -> 0L
+                }
+                val timeMs = (min * 60_000L) + (sec * 1_000L) + fracMs
+                entries.add(timeMs to text)
+            }
+        }
+        entries.sortBy { it.first }
+        val arr = JsonArray()
+        for ((timeMs, text) in entries) {
+            arr.add(
+                JsonObject().apply {
+                    addProperty("timeMs", timeMs)
+                    addProperty("text", text)
+                },
+            )
+        }
+        return arr
+    }
+
+    private fun cleanLyricsNoise(raw: String): String {
+        return raw
+            .replace(Regex("""[({\[]\s*(?:from|feat|ft|featuring|with|official|lyric|lyrical|video|audio|full|clipe|ao vivo)\b[^)}\]]*[)}\]]""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s(?:feat|ft|featuring)\.?\s.*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*-\s*(?:remaster(?:ed)?|radio edit|single version|ao vivo).*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+    }
+
+    private fun extractCurrentTrackTitle(nextResp: JsonObject, videoId: String): String? {
+        val panels = mutableListOf<JsonObject>()
+        collectQueuePanels(nextResp, panels, 0)
+        val match = panels.firstOrNull { it.str("videoId") == videoId } ?: panels.firstOrNull()
+        return readText(match?.get("title"))
+    }
+
+    private fun extractCurrentTrackArtist(nextResp: JsonObject, videoId: String): String? {
+        val panels = mutableListOf<JsonObject>()
+        collectQueuePanels(nextResp, panels, 0)
+        val match = panels.firstOrNull { it.str("videoId") == videoId } ?: panels.firstOrNull()
+        val byline = match?.get("longBylineText")
+        return extractArtists(byline) ?: readText(byline)?.substringBefore("•")?.trim()
+    }
+
+    fun deletePlaylist(playlistId: String): Boolean {
+        val cleanId = playlistId.removePrefix("VL").trim()
+        if (cleanId.length < 5 || cleanId == "WL" || cleanId == "LL") return false
+        if (isWebSignedIn()) {
+            post("playlist/delete", JsonObject().apply { addProperty("playlistId", cleanId) })
+            pageCache.entries.removeIf { it.key.startsWith("VL$cleanId|") }
+            return true
+        }
+        if (isTvSignedIn()) {
+            return tvAccountClient.deletePlaylist(cleanId)
+        }
+        throw IOException("Sign in to delete playlists")
     }
 
     private fun findLyricsBrowseId(node: JsonElement?, depth: Int): String? {

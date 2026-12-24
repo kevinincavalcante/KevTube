@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/player/kevtune_player_controller.dart';
+import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_widgets.dart';
 
 /// Full-screen KEVTUNE player closely inspired by MeeTune's `meetune_player.jpg`:
@@ -94,6 +95,20 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
                 ],
               ),
               AppSpacing.height12,
+              if (player.currentTrack != null)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.playlist_add_rounded, color: Colors.white),
+                  title: const Text(
+                    'Adicionar à playlist',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                  onTap: () {
+                    final current = player.currentTrack!;
+                    Navigator.pop(ctx);
+                    addKevTuneTrackToPlaylist(context, current);
+                  },
+                ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.stop_circle_outlined, color: Colors.white70),
@@ -292,7 +307,7 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
                       ],
                     ),
                     const SizedBox(height: 16),
-                    // Clickable 1-line lyrics preview row (matching MeeTune)
+                    // Clickable 1-line live lyrics preview row (matching MeeTune)
                     if (_panel == 0)
                       GestureDetector(
                         behavior: HitTestBehavior.opaque,
@@ -307,16 +322,36 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
                           child: Row(
                             children: [
                               Expanded(
-                                child: Text(
-                                  lyricPreview ?? 'Ver letra da música',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: Colors.white.withValues(
-                                      alpha: lyricPreview != null ? 0.58 : 0.42,
+                                child: AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 240),
+                                  transitionBuilder: (child, anim) =>
+                                      FadeTransition(
+                                    opacity: anim,
+                                    child: SlideTransition(
+                                      position: Tween<Offset>(
+                                        begin: const Offset(0, 0.25),
+                                        end: Offset.zero,
+                                      ).animate(anim),
+                                      child: child,
                                     ),
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  child: Align(
+                                    key: ValueKey(lyricPreview ?? 'empty'),
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      lyricPreview ?? 'Ver letra da música',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: Colors.white.withValues(
+                                          alpha: lyricPreview != null
+                                              ? 0.88
+                                              : 0.45,
+                                        ),
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -574,6 +609,14 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
         ),
       );
     }
+    if (lyrics.isSynced) {
+      return _SyncedLyricsView(
+        key: ValueKey('synced_${videoId ?? ""}'),
+        lyrics: lyrics,
+        player: player,
+        videoId: videoId,
+      );
+    }
     return SingleChildScrollView(
       key: const ValueKey('panel_lyrics_text'),
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
@@ -648,6 +691,144 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
               : null,
         );
       },
+    );
+  }
+}
+
+class _SyncedLyricsView extends StatefulWidget {
+  const _SyncedLyricsView({
+    super.key,
+    required this.lyrics,
+    required this.player,
+    required this.videoId,
+  });
+
+  final KevTuneLyrics lyrics;
+  final KevTunePlayerController player;
+  final String? videoId;
+
+  @override
+  State<_SyncedLyricsView> createState() => _SyncedLyricsViewState();
+}
+
+class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
+  final ScrollController _scrollController = ScrollController();
+  final Map<int, GlobalKey> _lineKeys = {};
+  int _lastActive = -1;
+  DateTime _userScrolledAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  GlobalKey _keyFor(int index) =>
+      _lineKeys.putIfAbsent(index, () => GlobalKey());
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToActive(int index) {
+    if (index < 0) return;
+    if (DateTime.now().difference(_userScrolledAt).inSeconds < 3) return;
+    final ctx = _lineKeys[index]?.currentContext;
+    if (ctx == null) return;
+    Scrollable.ensureVisible(
+      ctx,
+      alignment: 0.36,
+      duration: const Duration(milliseconds: 420),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active =
+        widget.player.activeLyricIndex(widget.videoId, widget.player.position);
+    if (active != _lastActive) {
+      _lastActive = active;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scrollToActive(active);
+      });
+    }
+
+    final lines = widget.lyrics.syncedLines;
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (n is ScrollStartNotification && n.dragDetails != null) {
+          _userScrolledAt = DateTime.now();
+        }
+        return false;
+      },
+      child: ShaderMask(
+        shaderCallback: (rect) => const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: [0.0, 0.1, 0.88, 1.0],
+          colors: [
+            Colors.transparent,
+            Colors.white,
+            Colors.white,
+            Colors.transparent,
+          ],
+        ).createShader(rect),
+        blendMode: BlendMode.dstIn,
+        child: ListView.builder(
+          controller: _scrollController,
+          padding: const EdgeInsets.symmetric(vertical: 72),
+          itemCount: lines.length + 1,
+          itemBuilder: (context, index) {
+            if (index == lines.length) {
+              return Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.xl),
+                child: Text(
+                  widget.lyrics.source ?? 'Sincronizada • LRCLIB',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.4),
+                    fontSize: 12,
+                  ),
+                ),
+              );
+            }
+            final line = lines[index];
+            final isActive = index == active;
+            final isPast = active >= 0 && index < active;
+
+            return GestureDetector(
+              key: _keyFor(index),
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                _userScrolledAt = DateTime.fromMillisecondsSinceEpoch(0);
+                widget.player.seekTo(Duration(milliseconds: line.timeMs));
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: AnimatedDefaultTextStyle(
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                  style: TextStyle(
+                    color: isActive
+                        ? Colors.white
+                        : isPast
+                            ? Colors.white.withValues(alpha: 0.34)
+                            : Colors.white.withValues(alpha: 0.56),
+                    fontSize: isActive ? 24 : 19,
+                    fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
+                    height: 1.32,
+                    shadows: isActive
+                        ? [
+                            Shadow(
+                              color: Colors.white.withValues(alpha: 0.35),
+                              blurRadius: 16,
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: Text(line.text),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 }

@@ -153,7 +153,12 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
               ),
             )
           else
-            for (final shelf in _shelves) KevTuneShelfView(shelf: shelf),
+            for (final shelf in _shelves)
+              KevTuneShelfView(
+                shelf: shelf,
+                allowPlaylistDelete: true,
+                onLibraryChanged: _load,
+              ),
         ],
       ),
     );

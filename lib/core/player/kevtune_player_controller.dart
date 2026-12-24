@@ -59,9 +59,36 @@ class KevTunePlayerController extends ChangeNotifier {
   int get audioBitrateKbps => _audioBitrateKbps;
   int get audioSampleRateHz => _audioSampleRateHz;
 
-  /// First non-empty line of lyrics for the MeeTune-style preview under title.
+  /// Index of the currently sung line in [KevTuneLyrics.syncedLines], or -1.
+  int activeLyricIndex(String? videoId, Duration pos) {
+    final lyrics = lyricsFor(videoId);
+    if (lyrics == null || !lyrics.isSynced) return -1;
+    final ms = pos.inMilliseconds;
+    final lines = lyrics.syncedLines;
+    var active = -1;
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].timeMs <= ms + 150) {
+        active = i;
+      } else {
+        break;
+      }
+    }
+    return active;
+  }
+
+  /// Currently sung lyric line when synced, or first non-empty line otherwise,
+  /// for the MeeTune-style live preview under the player title.
   String? firstLyricLine(String? videoId) {
-    final text = lyricsFor(videoId)?.text;
+    final lyrics = lyricsFor(videoId);
+    if (lyrics == null || !lyrics.available) return null;
+    if (lyrics.isSynced) {
+      final idx = activeLyricIndex(videoId, _position);
+      if (idx >= 0 && idx < lyrics.syncedLines.length) {
+        return lyrics.syncedLines[idx].text;
+      }
+      return lyrics.syncedLines.first.text;
+    }
+    final text = lyrics.text;
     if (text == null || text.isEmpty) return null;
     for (final raw in text.split('\n')) {
       final line = raw.trim();
@@ -136,7 +163,12 @@ class KevTunePlayerController extends ChangeNotifier {
     await KevTuneChannel.play(vid);
     unawaited(_ensureAndSyncMediaSession(item));
     unawaited(_refreshLikeStatus(vid));
-    unawaited(loadLyrics(vid));
+    unawaited(loadLyrics(
+      vid,
+      title: item.title,
+      artist: item.artist ?? item.subtitle,
+      durationSec: _parseDurationSec(item.duration),
+    ));
 
     if (autoRadio && (_queue.length <= 2 || _currentIndex >= _queue.length - 1)) {
       unawaited(_loadRadioFor(vid, item.playlistId));
@@ -166,13 +198,28 @@ class KevTunePlayerController extends ChangeNotifier {
     }
   }
 
-  Future<void> loadLyrics(String videoId) async {
+  Future<void> loadLyrics(
+    String videoId, {
+    String? title,
+    String? artist,
+    int durationSec = 0,
+  }) async {
     if (_lyricsCache.containsKey(videoId) || !_fetchingLyrics.add(videoId)) {
       return;
     }
     notifyListeners();
     try {
-      final res = await KevTuneChannel.getLyrics(videoId);
+      final track = currentTrack?.videoId == videoId ? currentTrack : null;
+      final res = await KevTuneChannel.getLyrics(
+        videoId,
+        title: title ?? track?.title,
+        artist: artist ?? track?.artist ?? track?.subtitle,
+        durationSec: durationSec > 0
+            ? durationSec
+            : (_duration.inSeconds > 0
+                ? _duration.inSeconds
+                : _parseDurationSec(track?.duration)),
+      );
       _lyricsCache[videoId] = res;
     } catch (_) {
       _lyricsCache[videoId] = const KevTuneLyrics(available: false);
@@ -180,6 +227,17 @@ class KevTunePlayerController extends ChangeNotifier {
       _fetchingLyrics.remove(videoId);
       notifyListeners();
     }
+  }
+
+  int _parseDurationSec(String? raw) {
+    if (raw == null || raw.isEmpty) return 0;
+    final parts = raw.trim().split(':').map(int.tryParse).toList();
+    if (parts.any((p) => p == null)) return 0;
+    if (parts.length == 2) return (parts[0]! * 60) + parts[1]!;
+    if (parts.length == 3) {
+      return (parts[0]! * 3600) + (parts[1]! * 60) + parts[2]!;
+    }
+    return 0;
   }
 
   Future<void> _refreshLikeStatus(String videoId) async {

@@ -3,12 +3,17 @@ import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:fluxtube/application/settings/settings_bloc.dart';
 import 'package:fluxtube/core/app_mode.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/player/kevtune_player_controller.dart';
+import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
+import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_detail_page.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_full_player.dart';
+import 'package:fluxtube/presentation/watch/widgets/redesigned/save_options_sheet.dart';
 
 /// Shared accent palette for the KEVTUNE music experience.
 abstract final class KevTuneColors {
@@ -157,14 +162,167 @@ class KevTuneArt extends StatelessWidget {
   }
 }
 
+/// True when [browseId] points to a user-owned removable YouTube playlist
+/// (excludes albums, artists, Watch Later, and Liked Music).
+bool isDeletableKevTunePlaylist(String? browseId) {
+  if (browseId == null || !browseId.startsWith('VL')) return false;
+  final clean = browseId.substring(2).trim();
+  if (clean.length < 5) return false;
+  return clean != 'WL' && clean != 'LL' && clean != 'LM';
+}
+
+/// Opens KevTube's existing [SaveOptionsSheet] so the user can choose which
+/// playlist to add [item] to (or create a brand-new playlist).
+Future<void> addKevTuneTrackToPlaylist(
+  BuildContext context,
+  KevTuneItem item,
+) async {
+  final vid = item.videoId;
+  if (vid == null || vid.isEmpty) return;
+
+  final loggedIn = await FutoAccountSyncService.instance.isLoggedIn();
+  if (!context.mounted) return;
+  if (!loggedIn) {
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Entre com sua conta YouTube para usar playlists.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    return;
+  }
+
+  final ytService = context.read<SettingsBloc>().state.ytService;
+  final target = await SaveOptionsSheet.show(
+    context,
+    videoId: vid,
+    videoTitle: item.title,
+    ytService: ytService,
+  );
+  if (target == null || !context.mounted) return;
+
+  String? toast;
+  switch (target.kind) {
+    case SaveTargetKind.watchLater:
+      final ok = await FutoAccountSyncService.instance.syncSaveToPlaylist(
+        videoId: vid,
+        playlistId: 'WL',
+        add: true,
+        ytService: ytService,
+      );
+      toast = ok ? 'Adicionada em Assistir mais tarde' : 'Falha ao salvar';
+    case SaveTargetKind.accountPlaylist:
+      if (target.playlistId != null) {
+        final ok = await FutoAccountSyncService.instance.syncSaveToPlaylist(
+          videoId: vid,
+          playlistId: target.playlistId!,
+          add: true,
+          ytService: ytService,
+        );
+        toast = ok
+            ? 'Adicionada em "${target.playlistTitle ?? "playlist"}"'
+            : 'Falha ao adicionar à playlist';
+      }
+    case SaveTargetKind.createdPlaylist:
+      toast = 'Playlist "${target.playlistTitle ?? ""}" criada com a música!';
+    case SaveTargetKind.deviceOnly:
+      toast = 'Escolha uma playlist da conta para salvar músicas no KEVTUNE.';
+  }
+
+  if (toast != null && context.mounted) {
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(toast),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+}
+
+/// Asks for confirmation and deletes a user-owned playlist using KevTube's
+/// [FutoAccountSyncService.deleteUserPlaylist] (falling back to
+/// [KevTuneChannel.deletePlaylist] when only Web cookies are active).
+Future<bool> confirmAndDeleteKevTunePlaylist(
+  BuildContext context, {
+  required String browseId,
+  required String title,
+}) async {
+  final cleanId = browseId.replaceFirst(RegExp(r'^VL'), '').trim();
+  if (!isDeletableKevTunePlaylist('VL$cleanId')) return false;
+
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: const Color(0xFF1A1A22),
+      shape: const RoundedRectangleBorder(borderRadius: AppRadius.borderLg),
+      title: const Text(
+        'Excluir playlist?',
+        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+      ),
+      content: Text(
+        'Tem certeza que deseja excluir "$title"? Essa ação remove a playlist da sua conta.',
+        style: const TextStyle(color: Colors.white70),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: Colors.redAccent,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Excluir'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return false;
+
+  final ytService = context.read<SettingsBloc>().state.ytService;
+  var ok = await FutoAccountSyncService.instance.deleteUserPlaylist(
+    playlistId: cleanId,
+    ytService: ytService,
+  );
+  if (!ok) {
+    try {
+      ok = await KevTuneChannel.deletePlaylist(cleanId);
+    } catch (_) {
+      ok = false;
+    }
+  }
+  if (context.mounted) {
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? 'Playlist "$title" excluída.'
+                : 'Não foi possível excluir esta playlist.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+  return ok;
+}
+
 /// Opens a song in the audio player or pushes a detail page for an album,
 /// artist, playlist, or mood category.
-void openKevTuneItem(
+Future<void> openKevTuneItem(
   BuildContext context,
   KevTuneItem item, {
   List<KevTuneItem>? queueContext,
   bool openPlayerOnSong = false,
-}) {
+  VoidCallback? onLibraryChanged,
+}) async {
   if (item.isPlayable) {
     KevTunePlayerController().playItem(item, queueContext: queueContext);
     if (openPlayerOnSong) {
@@ -173,7 +331,7 @@ void openKevTuneItem(
     return;
   }
   if (item.browseId != null && item.browseId!.isNotEmpty) {
-    Navigator.of(context).push(
+    final deleted = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => KevTuneDetailPage(
           browseId: item.browseId!,
@@ -183,6 +341,7 @@ void openKevTuneItem(
         ),
       ),
     );
+    if (deleted == true) onLibraryChanged?.call();
   }
 }
 
@@ -190,6 +349,7 @@ void showKevTuneSongMenu(
   BuildContext context,
   KevTuneItem item, {
   List<KevTuneItem>? queueContext,
+  VoidCallback? onRemoveFromPlaylist,
 }) {
   showModalBottomSheet<void>(
     context: context,
@@ -248,7 +408,27 @@ void showKevTuneSongMenu(
                     );
                   },
                 ),
+                ListTile(
+                  leading: const Icon(Icons.playlist_add_rounded, color: Colors.white),
+                  title: const Text('Adicionar à playlist', style: TextStyle(color: Colors.white)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    addKevTuneTrackToPlaylist(context, item);
+                  },
+                ),
               ],
+              if (onRemoveFromPlaylist != null)
+                ListTile(
+                  leading: const Icon(Icons.playlist_remove_rounded, color: Colors.redAccent),
+                  title: const Text(
+                    'Remover desta playlist',
+                    style: TextStyle(color: Colors.redAccent),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onRemoveFromPlaylist();
+                  },
+                ),
               if (item.albumId != null && item.albumId!.isNotEmpty)
                 ListTile(
                   leading: const Icon(Icons.album_rounded, color: Colors.white),
@@ -301,12 +481,14 @@ class KevTuneSongTile extends StatelessWidget {
     this.queueContext,
     this.showTrackNumber = false,
     this.onTap,
+    this.onRemoveFromPlaylist,
   });
 
   final KevTuneItem item;
   final List<KevTuneItem>? queueContext;
   final bool showTrackNumber;
   final VoidCallback? onTap;
+  final VoidCallback? onRemoveFromPlaylist;
 
   @override
   Widget build(BuildContext context) {
@@ -450,6 +632,7 @@ class KevTuneSongTile extends StatelessWidget {
                     context,
                     item,
                     queueContext: queueContext,
+                    onRemoveFromPlaylist: onRemoveFromPlaylist,
                   ),
                   icon: Icon(
                     Icons.more_vert_rounded,
@@ -471,11 +654,15 @@ class KevTuneShelfView extends StatelessWidget {
     required this.shelf,
     this.isFirstLead = false,
     this.forceVerticalList = false,
+    this.allowPlaylistDelete = false,
+    this.onLibraryChanged,
   });
 
   final KevTuneShelf shelf;
   final bool isFirstLead;
   final bool forceVerticalList;
+  final bool allowPlaylistDelete;
+  final VoidCallback? onLibraryChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -762,7 +949,23 @@ class KevTuneShelfView extends StatelessWidget {
         itemBuilder: (context, index) {
           final item = shelf.items[index];
           return GestureDetector(
-            onTap: () => openKevTuneItem(context, item, queueContext: shelf.items),
+            onTap: () => openKevTuneItem(
+              context,
+              item,
+              queueContext: shelf.items,
+              onLibraryChanged: onLibraryChanged,
+            ),
+            onLongPress: (allowPlaylistDelete &&
+                    isDeletableKevTunePlaylist(item.browseId))
+                ? () async {
+                    final ok = await confirmAndDeleteKevTunePlaylist(
+                      context,
+                      browseId: item.browseId!,
+                      title: item.title,
+                    );
+                    if (ok) onLibraryChanged?.call();
+                  }
+                : null,
             child: SizedBox(
               width: 152,
               child: Column(
@@ -770,12 +973,46 @@ class KevTuneShelfView extends StatelessWidget {
                     ? CrossAxisAlignment.center
                     : CrossAxisAlignment.start,
                 children: [
-                  KevTuneArt(
-                    url: item.art,
-                    width: 152,
-                    height: 152,
-                    round: item.round,
-                    borderRadius: AppRadius.borderLg,
+                  Stack(
+                    children: [
+                      KevTuneArt(
+                        url: item.art,
+                        width: 152,
+                        height: 152,
+                        round: item.round,
+                        borderRadius: AppRadius.borderLg,
+                      ),
+                      if (allowPlaylistDelete &&
+                          isDeletableKevTunePlaylist(item.browseId))
+                        Positioned(
+                          top: 6,
+                          right: 6,
+                          child: Material(
+                            color: Colors.black.withValues(alpha: 0.62),
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: () async {
+                                final ok =
+                                    await confirmAndDeleteKevTunePlaylist(
+                                  context,
+                                  browseId: item.browseId!,
+                                  title: item.title,
+                                );
+                                if (ok) onLibraryChanged?.call();
+                              },
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 16,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   Text(

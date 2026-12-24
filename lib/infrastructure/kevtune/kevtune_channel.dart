@@ -151,12 +151,27 @@ class KevTuneChannel {
         .toList();
   }
 
-  static Future<KevTuneLyrics> getLyrics(String videoId) async {
+  static Future<KevTuneLyrics> getLyrics(
+    String videoId, {
+    String? title,
+    String? artist,
+    int durationSec = 0,
+  }) async {
     final raw = await _channel.invokeMethod<String>('getLyrics', {
       'videoId': videoId,
+      if (title != null && title.isNotEmpty) 'title': title,
+      if (artist != null && artist.isNotEmpty) 'artist': artist,
+      if (durationSec > 0) 'durationSec': durationSec,
     });
     if (raw == null) return const KevTuneLyrics(available: false);
     return KevTuneLyrics.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+  }
+
+  static Future<bool> deletePlaylist(String playlistId) async {
+    return await _channel.invokeMethod<bool>('deletePlaylist', {
+          'playlistId': playlistId,
+        }) ??
+        false;
   }
 
   static Future<bool> isLiked(String videoId) async {

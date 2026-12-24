@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:fluxtube/application/settings/settings_bloc.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/player/kevtune_player_controller.dart';
+import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_widgets.dart';
@@ -87,12 +90,71 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
     }
   }
 
+  Future<void> _removeTrackFromPlaylist(KevTuneItem item) async {
+    final vid = item.videoId;
+    if (vid == null || vid.isEmpty) return;
+    final cleanId = widget.browseId.replaceFirst(RegExp(r'^VL'), '').trim();
+    final ytService = context.read<SettingsBloc>().state.ytService;
+    final ok = await FutoAccountSyncService.instance.syncSaveToPlaylist(
+      videoId: vid,
+      playlistId: cleanId,
+      add: false,
+      ytService: ytService,
+    );
+    if (!mounted) return;
+    if (ok) {
+      setState(() {
+        _shelves = _shelves
+            .map(
+              (s) => s.header
+                  ? s
+                  : KevTuneShelf(
+                      title: s.title,
+                      strapline: s.strapline,
+                      moreBrowseId: s.moreBrowseId,
+                      moreParams: s.moreParams,
+                      header: s.header,
+                      top: s.top,
+                      items: s.items
+                          .where((i) => i.videoId != vid)
+                          .toList(),
+                    ),
+            )
+            .toList();
+      });
+    }
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? 'Música removida da playlist.'
+                : 'Não foi possível remover da playlist.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  Future<void> _deleteCurrentPlaylist(String title) async {
+    final ok = await confirmAndDeleteKevTunePlaylist(
+      context,
+      browseId: widget.browseId,
+      title: title,
+    );
+    if (ok && mounted) {
+      Navigator.of(context).pop(true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final head = _shelves.where((s) => s.header).firstOrNull?.items.firstOrNull;
     final tracks = _allTracks();
     final isAlbum = widget.browseId.startsWith('MPRE');
+    final isUserPlaylist = isDeletableKevTunePlaylist(widget.browseId);
     final displayTitle = head?.title ?? widget.titleHint ?? '';
     final displayArt = head?.art ?? widget.artHint;
 
@@ -106,6 +168,14 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
+        actions: [
+          if (isUserPlaylist)
+            IconButton(
+              tooltip: 'Excluir playlist',
+              onPressed: () => _deleteCurrentPlaylist(displayTitle),
+              icon: const Icon(Icons.delete_outline_rounded),
+            ),
+        ],
       ),
       body: Stack(
         children: [
@@ -247,6 +317,9 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
                               item: item,
                               queueContext: tracks,
                               showTrackNumber: isAlbum,
+                              onRemoveFromPlaylist: isUserPlaylist
+                                  ? () => _removeTrackFromPlaylist(item)
+                                  : null,
                             ),
                         ],
                       )

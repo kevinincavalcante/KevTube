@@ -73,7 +73,15 @@ class KevTuneMethodHandler(
             "getLyrics" -> {
                 val videoId = call.argument<String>("videoId")
                     ?: return result.error("MISSING_ARG", "videoId is required", null)
-                launchString(result) { client.getLyrics(videoId) }
+                val title = call.argument<String>("title")
+                val artist = call.argument<String>("artist")
+                val durationSec = (call.argument<Number>("durationSec") ?: 0).toInt()
+                launchString(result) { client.getLyrics(videoId, title, artist, durationSec) }
+            }
+            "deletePlaylist" -> {
+                val playlistId = call.argument<String>("playlistId")
+                    ?: return result.error("MISSING_ARG", "playlistId is required", null)
+                launchBool(result) { client.deletePlaylist(playlistId) }
             }
             "isLiked" -> {
                 val videoId = call.argument<String>("videoId")
