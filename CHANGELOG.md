@@ -2,6 +2,10 @@
 
 ### v0.10.3
 
+###### KevTune
+
+- KevTune search now records queries in the profile's search history and applies the same MeetTube-style merge as the main search: matching past searches lead the typed suggestions (all of them when the suggest request fails), the history entries are drawn with a clock icon, and an empty field lists the recent searches instead of the placeholder.
+
 ###### Search
 
 - Search suggestions now lead with the profile's past searches, MeetTube-style: typing a query shows the matching recent searches first (up to 3 when the server also answered, all of them when it did not), followed by the server suggestions without duplicates. When the suggest request fails outright — offline or blocked — the matching history is the only list shown instead of an empty field. Applies to every service (GrayJay/SmartTube/Invidious/Piped).

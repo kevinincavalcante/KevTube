@@ -1,8 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:fluxtube/application/settings/settings_bloc.dart';
 import 'package:fluxtube/core/constants.dart';
+import 'package:fluxtube/core/di/injectable.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
+import 'package:fluxtube/domain/search/search_history_service.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_widgets.dart';
 
@@ -31,8 +35,80 @@ class _KevTuneSearchPageState extends State<KevTuneSearchPage> {
   List<String> _wordSuggestions = const [];
   List<KevTuneItem> _itemSuggestions = const [];
   List<KevTuneShelf> _results = const [];
+  // Profile search history (MeetTube-style tags): matching entries lead the
+  // typed suggestions and the whole list answers an empty field.
+  List<String> _history = const [];
+  bool _savingHistoryEnabled = true;
   bool _loading = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _savingHistoryEnabled =
+        context.read<SettingsBloc>().state.isSearchHistoryEnabled;
+    _reloadHistory();
+  }
+
+  String get _profileName =>
+      context.read<SettingsBloc>().state.currentProfile;
+
+  Future<void> _reloadHistory() async {
+    final settings = getIt<SearchHistoryService>().getSearchHistory(
+      profileName: _profileName,
+      limit: 50,
+    );
+    final entries = await settings;
+    if (!mounted) return;
+    setState(() {
+      _history = entries.fold(
+        (_) => const <String>[],
+        (list) => list
+            .map((entry) => entry.query)
+            .where((query) => query.trim().isNotEmpty)
+            .toList(),
+      );
+    });
+  }
+
+  Future<void> _saveToHistory(String query) async {
+    if (!_savingHistoryEnabled) return;
+    await getIt<SearchHistoryService>().addSearchQuery(
+      query: query,
+      profileName: _profileName,
+    );
+    _reloadHistory();
+  }
+
+  /// MeetTube's phone merge: past searches matching [query] lead, capped when
+  /// the server also answered; server suggestions follow, deduplicated.
+  List<String> _mergeWithHistory(
+    List<String> history,
+    List<String>? server,
+    String query,
+  ) {
+    const historyAboveSuggestions = 3;
+    final needle = query.trim().toLowerCase();
+    final matches = needle.isEmpty
+        ? history
+        : history.where((entry) {
+            final text = entry.toLowerCase();
+            return text.startsWith(needle) || text.contains(' $needle');
+          }).toList();
+
+    final merged = <String>[
+      ...(server != null && server.isNotEmpty
+          ? matches.take(historyAboveSuggestions)
+          : matches),
+    ];
+    for (final suggestion in server ?? const <String>[]) {
+      if (!merged
+          .any((entry) => entry.toLowerCase() == suggestion.toLowerCase())) {
+        merged.add(suggestion);
+      }
+    }
+    return merged;
+  }
 
   @override
   void dispose() {
@@ -54,14 +130,20 @@ class _KevTuneSearchPageState extends State<KevTuneSearchPage> {
       return;
     }
     _debounce = Timer(const Duration(milliseconds: 280), () async {
+      List<String> server = const [];
+      List<KevTuneItem> items = const [];
       try {
         final sug = await KevTuneChannel.getSuggestions(value.trim());
-        if (!mounted || _controller.text.trim() != value.trim()) return;
-        setState(() {
-          _wordSuggestions = sug.words;
-          _itemSuggestions = sug.items;
-        });
-      } catch (_) {}
+        server = sug.words;
+        items = sug.items;
+      } catch (_) {
+        // Offline or blocked: matching past searches are the only help there is.
+      }
+      if (!mounted || _controller.text.trim() != value.trim()) return;
+      setState(() {
+        _wordSuggestions = _mergeWithHistory(_history, server, value);
+        _itemSuggestions = items;
+      });
     });
   }
 
@@ -79,6 +161,7 @@ class _KevTuneSearchPageState extends State<KevTuneSearchPage> {
       _loading = true;
       _error = null;
     });
+    _saveToHistory(clean);
     try {
       final shelves = await KevTuneChannel.search(clean, filter: targetFilter);
       if (!mounted) return;
@@ -206,12 +289,25 @@ class _KevTuneSearchPageState extends State<KevTuneSearchPage> {
           const SizedBox(height: AppSpacing.sm),
           for (final word in _wordSuggestions)
             ListTile(
-              leading: const Icon(Icons.search_rounded, size: 20),
+              leading: Icon(
+                _history.contains(word)
+                    ? Icons.history_rounded
+                    : Icons.search_rounded,
+                size: 20,
+              ),
               title: Text(word),
               onTap: () => _runSearch(word),
             ),
           for (final item in _itemSuggestions)
             KevTuneSongTile(item: item),
+        ] else if (_history.isNotEmpty && _submittedQuery.isEmpty) ...[
+          const SizedBox(height: AppSpacing.sm),
+          for (final word in _history)
+            ListTile(
+              leading: const Icon(Icons.history_rounded, size: 20),
+              title: Text(word),
+              onTap: () => _runSearch(word),
+            ),
         ] else
           Padding(
             padding: const EdgeInsets.symmetric(
