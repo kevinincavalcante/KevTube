@@ -1,9 +1,11 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:fluxtube/core/app_mode.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/player/kevtune_player_controller.dart';
+import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_explore_page.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_home_page.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_library_page.dart';
@@ -60,13 +62,21 @@ class _KevTuneShellState extends State<KevTuneShell> {
 
     return PopScope(
       canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
+      onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
         if (_tabIndex != 0) {
           setState(() => _tabIndex = 0);
-        } else {
-          setAppMode(AppMode.video);
+          return;
         }
+        // The startup mode is "cravado": when KevTune is the defined default,
+        // back on its home tab closes the app - with the same stop-the-player
+        // safety the KevTube shell has - instead of dropping into KevTube.
+        if (startupAppModeNotifier.value == StartupAppMode.music) {
+          await KevTuneChannel.stop();
+          SystemNavigator.pop();
+          return;
+        }
+        setAppMode(AppMode.video);
       },
       child: Scaffold(
         extendBody: true,
