@@ -736,10 +736,12 @@ class _$GetSearchSuggestionImpl implements GetSearchSuggestion {
 abstract class GetSearchSuggestion implements SearchEvent {
   const factory GetSearchSuggestion(
       {required final String query,
-      required final String serviceType}) = _$GetSearchSuggestionImpl;
+      required final String serviceType,
+      final String profileName}) = _$GetSearchSuggestionImpl;
 
   String get query;
   String get serviceType;
+  String get profileName;
 
   /// Create a copy of SearchEvent
   /// with the given fields replaced by the non-null parameter values.
