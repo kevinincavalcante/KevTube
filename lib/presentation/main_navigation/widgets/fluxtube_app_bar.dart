@@ -1,8 +1,10 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/search/search_bloc.dart';
+import 'package:fluxtube/core/app_mode.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/di/injectable.dart';
 import 'package:fluxtube/presentation/search/screen_search.dart';
@@ -33,27 +35,53 @@ class FluxTubeAppBar extends StatelessWidget implements PreferredSizeWidget {
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
           child: Row(
             children: [
-              ClipRRect(
-                borderRadius: AppRadius.borderSm,
-                child: Image.asset(
-                  'assets/icon/icon.png',
-                  width: 28,
-                  height: 28,
-                ),
-              ),
-              AppSpacing.width8,
-              Expanded(
-                child: Text(
-                  'KEVTUBE',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        color: colorScheme.onSurface,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.5,
+              Tooltip(
+                message: 'Mudar para KEVTUNE (música)',
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: AppRadius.borderFull,
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      toggleAppMode();
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 4,
                       ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ClipRRect(
+                            borderRadius: AppRadius.borderSm,
+                            child: Image.asset(
+                              'assets/icon/icon.png',
+                              width: 28,
+                              height: 28,
+                            ),
+                          ),
+                          AppSpacing.width8,
+                          Text(
+                            'KEVTUBE',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleLarge
+                                ?.copyWith(
+                                  color: colorScheme.onSurface,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.5,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
+              const Spacer(),
               AppSpacing.width8,
               _GlassBadge(
                 size: 36,

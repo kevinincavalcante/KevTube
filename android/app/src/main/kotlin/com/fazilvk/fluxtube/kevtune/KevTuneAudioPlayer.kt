@@ -1,0 +1,353 @@
+package com.fazilvk.fluxtube.kevtune
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultAllocator
+import com.fazilvk.fluxtube.player.NewPipeSharedExoPlayer
+import com.fazilvk.fluxtube.player.StreamClientRegistry
+import com.fazilvk.fluxtube.player.YouTubeChunkedHttpDataSource
+import com.fazilvk.fluxtube.smarttube.SmartTubeEngine
+import com.google.gson.JsonParser
+import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/**
+ * Dedicated audio-only Media3 ExoPlayer for KEVTUNE music playback.
+ * Reuses the app's [NewPipeSharedExoPlayer.cache], [YouTubeChunkedHttpDataSource],
+ * [StreamClientRegistry] user-agent matching, and [SmartTubeEngine.getStreamInfo].
+ */
+@UnstableApi
+class KevTuneAudioPlayer(
+    private val appContext: Context,
+    private val engine: SmartTubeEngine,
+    private val channel: MethodChannel,
+    private val scope: CoroutineScope,
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+        .setUserAgent(DEFAULT_UA)
+        .setAllowCrossProtocolRedirects(true)
+        .setConnectTimeoutMs(15_000)
+        .setReadTimeoutMs(20_000)
+        .setDefaultRequestProperties(
+            mapOf(
+                "Origin" to "https://www.youtube.com",
+                "Referer" to "https://www.youtube.com/",
+                "Accept-Encoding" to "identity",
+            ),
+        )
+
+    private val dataSourceFactory = CacheDataSource.Factory()
+        .setCache(NewPipeSharedExoPlayer.cache(appContext))
+        .setUpstreamDataSourceFactory(YouTubeChunkedHttpDataSource.Factory(httpDataSourceFactory))
+        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+    private val mediaSourceFactory = ProgressiveMediaSource.Factory(dataSourceFactory)
+
+    @Volatile
+    private var activeVideoId: String? = null
+    @Volatile
+    private var activeFormatCodec: String? = null
+    @Volatile
+    private var activeFormatBitrateKbps: Int = 0
+    @Volatile
+    private var activeFormatSampleRate: Int = 0
+    private var resolveJob: Job? = null
+    private var player: ExoPlayer? = null
+
+    private val positionRunnable = object : Runnable {
+        override fun run() {
+            emitState()
+            if (player?.isPlaying == true) {
+                mainHandler.postDelayed(this, 450L)
+            }
+        }
+    }
+
+    private fun ensurePlayer(): ExoPlayer {
+        player?.let { return it }
+        return ExoPlayer.Builder(appContext)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setAllocator(DefaultAllocator(true, 64 * 1024))
+                    .setBufferDurationsMs(15_000, 60_000, 1_500, 3_500)
+                    .setTargetBufferBytes(-1)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build(),
+            )
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                /* handleAudioFocus = */ true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+            .also { exo ->
+                exo.addListener(
+                    object : Player.Listener {
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            emitState()
+                            if (playbackState == Player.STATE_ENDED) {
+                                mainHandler.post {
+                                    channel.invokeMethod(
+                                        "onTrackEnded",
+                                        mapOf("videoId" to activeVideoId),
+                                    )
+                                }
+                            }
+                            scheduleUpdates()
+                        }
+
+                        override fun onIsPlayingChanged(isPlaying: Boolean) {
+                            emitState()
+                            scheduleUpdates()
+                        }
+
+                        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                            emitState()
+                        }
+
+                        override fun onPlayerError(error: PlaybackException) {
+                            Log.w(TAG, "Audio playback error for $activeVideoId: ${error.message}")
+                            mainHandler.post {
+                                channel.invokeMethod(
+                                    "onPlaybackError",
+                                    mapOf(
+                                        "videoId" to activeVideoId,
+                                        "message" to (error.message ?: "Audio playback error"),
+                                    ),
+                                )
+                            }
+                        }
+                    },
+                )
+                player = exo
+            }
+    }
+
+    fun playVideo(videoId: String) {
+        activeVideoId = videoId
+        activeFormatCodec = null
+        activeFormatBitrateKbps = 0
+        activeFormatSampleRate = 0
+        resolveJob?.cancel()
+        // Pause the shared video player so video & music never clash.
+        mainHandler.post {
+            runCatching { NewPipeSharedExoPlayer.get(appContext).pause() }
+            channel.invokeMethod(
+                "onPlaybackState",
+                mapOf(
+                    "videoId" to videoId,
+                    "playing" to false,
+                    "buffering" to true,
+                    "positionMs" to 0L,
+                    "durationMs" to 0L,
+                ),
+            )
+        }
+
+        resolveJob = scope.launch(Dispatchers.IO) {
+            try {
+                val raw = engine.getStreamInfo(videoId, fast = true)
+                if (activeVideoId != videoId) return@launch
+                val root = JsonParser.parseString(raw).asJsonObject
+                val audioArr = root.getAsJsonArray("audioStreams")
+
+                var bestUrl: String? = null
+                var bestScore = -1
+                var bestCodec: String? = null
+                var bestBitrateKbps = 0
+                var bestSampleRate = 0
+                if (audioArr != null) {
+                    for (el in audioArr) {
+                        if (!el.isJsonObject) continue
+                        val obj = el.asJsonObject
+                        val url = obj.get("url")?.takeIf { it.isJsonPrimitive }?.asString
+                            ?.takeIf { it.isNotBlank() } ?: continue
+                        val bitrate = obj.get("bitrate")
+                            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
+                            ?: obj.get("averageBitrate")
+                                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
+                                ?.times(1000)
+                            ?: 0
+                        val mime = obj.get("mimeType")
+                            ?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+                        val codecRaw = obj.get("codec")
+                            ?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+                        val sampleRate = obj.get("audioSampleRate")
+                            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
+                            ?: obj.get("audioSampleRate")
+                                ?.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull()
+                            ?: 0
+                        // Slight preference for AAC/M4A compatibility at comparable bitrate,
+                        // otherwise highest bitrate (Opus/WebM works great on Media3).
+                        val score = bitrate + if (mime.contains("mp4")) 5_000 else 0
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestUrl = url
+                            bestCodec = when {
+                                codecRaw.contains("opus", true) || mime.contains("webm", true) -> "OPUS"
+                                codecRaw.contains("mp4a", true) || mime.contains("mp4", true) -> "AAC"
+                                codecRaw.isNotBlank() -> codecRaw.uppercase().substringBefore('.')
+                                else -> null
+                            }
+                            bestBitrateKbps = if (bitrate > 0) (bitrate / 1000) else 0
+                            bestSampleRate = sampleRate
+                        }
+                    }
+                }
+                if (bestUrl == null) {
+                    // Fallback to a muxed stream if no audio-only format exists.
+                    val muxed = root.getAsJsonArray("videoStreams")
+                    bestUrl = muxed?.firstOrNull()
+                        ?.takeIf { it.isJsonObject }?.asJsonObject
+                        ?.get("url")?.takeIf { it.isJsonPrimitive }?.asString
+                }
+                if (bestUrl.isNullOrBlank()) {
+                    throw IllegalStateException("No playable audio stream for $videoId")
+                }
+
+                activeFormatCodec = bestCodec
+                activeFormatBitrateKbps = bestBitrateKbps
+                activeFormatSampleRate = bestSampleRate
+
+                val registeredUa = StreamClientRegistry.get(videoId)?.second ?: DEFAULT_UA
+                mainHandler.post {
+                    if (activeVideoId != videoId) return@post
+                    httpDataSourceFactory.setUserAgent(registeredUa)
+                    val exo = ensurePlayer()
+                    val source = mediaSourceFactory.createMediaSource(MediaItem.fromUri(Uri.parse(bestUrl)))
+                    exo.setMediaSource(source, 0L)
+                    exo.playWhenReady = true
+                    exo.prepare()
+                    scheduleUpdates()
+                    emitState()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to resolve audio for $videoId: ${e.message}")
+                if (activeVideoId == videoId) {
+                    mainHandler.post {
+                        channel.invokeMethod(
+                            "onPlaybackError",
+                            mapOf(
+                                "videoId" to videoId,
+                                "message" to (e.message ?: "Could not load audio stream"),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun resume() {
+        mainHandler.post {
+            runCatching { NewPipeSharedExoPlayer.get(appContext).pause() }
+            player?.play()
+            scheduleUpdates()
+        }
+    }
+
+    fun pause() {
+        mainHandler.post {
+            player?.pause()
+            emitState()
+        }
+    }
+
+    fun stop() {
+        resolveJob?.cancel()
+        activeVideoId = null
+        mainHandler.post {
+            mainHandler.removeCallbacks(positionRunnable)
+            player?.stop()
+            emitState()
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        mainHandler.post {
+            player?.seekTo(positionMs.coerceAtLeast(0L))
+            emitState()
+        }
+    }
+
+    fun setSpeed(speed: Double) {
+        mainHandler.post {
+            player?.setPlaybackSpeed(speed.toFloat().coerceIn(0.25f, 3.0f))
+        }
+    }
+
+    fun setLooping(loop: Boolean) {
+        mainHandler.post {
+            player?.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        }
+    }
+
+    private fun scheduleUpdates() {
+        mainHandler.removeCallbacks(positionRunnable)
+        if (player?.isPlaying == true) {
+            mainHandler.postDelayed(positionRunnable, 450L)
+        }
+    }
+
+    private fun emitState() {
+        val exo = player
+        val pos = exo?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val dur = exo?.duration?.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+        val playing = exo?.isPlaying == true
+        val buffering = exo?.playbackState == Player.STATE_BUFFERING
+        val fmt = exo?.audioFormat
+        val sampleRate = if (activeFormatSampleRate > 0) activeFormatSampleRate else (fmt?.sampleRate ?: 0)
+        mainHandler.post {
+            channel.invokeMethod(
+                "onPlaybackState",
+                mapOf(
+                    "videoId" to activeVideoId,
+                    "playing" to playing,
+                    "buffering" to buffering,
+                    "positionMs" to pos,
+                    "durationMs" to dur,
+                    "codec" to activeFormatCodec,
+                    "bitrateKbps" to activeFormatBitrateKbps,
+                    "sampleRateHz" to sampleRate,
+                ),
+            )
+        }
+    }
+
+    fun release() {
+        resolveJob?.cancel()
+        mainHandler.removeCallbacks(positionRunnable)
+        mainHandler.post {
+            player?.release()
+            player = null
+        }
+    }
+
+    companion object {
+        private const val TAG = "KevTuneAudioPlayer"
+        private const val DEFAULT_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    }
+}

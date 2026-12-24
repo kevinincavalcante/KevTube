@@ -2,6 +2,7 @@ import 'dart:developer';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:fluxtube/core/player/kevtune_player_controller.dart';
 import 'package:fluxtube/core/services/pip_service.dart';
 import 'package:fluxtube/core/services/audio_handler_service.dart';
 import 'package:fluxtube/core/services/exoplayer_notification_bridge.dart';
@@ -94,6 +95,11 @@ class GlobalPlayerController extends ChangeNotifier {
     String? subtitleCode,
     double speed = 1.0,
   }) {
+    // Pause KEVTUNE music playback whenever a video takes over.
+    final music = KevTunePlayerController();
+    if (music.hasTrack && music.isPlaying) {
+      music.pause();
+    }
     final changed = _nativeVideoId != videoId || !_isNativeExoPlayerActive;
     _isNativeExoPlayerActive = true;
     _nativeVideoId = videoId;

@@ -17,8 +17,8 @@ import kotlinx.coroutines.launch
  * GrayJay engine (see NewPipeChannel routing on the Dart side).
  */
 class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandler {
-    private val engine = SmartTubeEngine(activity.applicationContext)
-    private val accountClient = SmartTubeAccountClient(engine.tvAuth)
+    internal val engine = SmartTubeEngine(activity.applicationContext)
+    internal val accountClient = SmartTubeAccountClient(engine.tvAuth)
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
 

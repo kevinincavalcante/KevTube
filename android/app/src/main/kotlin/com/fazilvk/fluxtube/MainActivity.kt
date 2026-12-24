@@ -15,6 +15,7 @@ import com.ryanheise.audioservice.AudioServiceFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import com.fazilvk.fluxtube.grayjay.GrayJayMethodHandler
+import com.fazilvk.fluxtube.kevtune.KevTuneMethodHandler
 import com.fazilvk.fluxtube.smarttube.SmartTubeMethodHandler
 import com.fazilvk.fluxtube.newpipe.NewPipeMethodHandler
 import com.fazilvk.fluxtube.player.NewPipeExoPlayerViewFactory
@@ -27,6 +28,7 @@ class MainActivity: AudioServiceFragmentActivity() {
         private const val NEWPIPE_CHANNEL = "com.fazilvk.fluxtube/newpipe"
         private const val GRAYJAY_CHANNEL = "com.fazilvk.fluxtube/grayjay"
         private const val SMARTUBE_CHANNEL = "com.fazilvk.fluxtube/smarttube"
+        private const val KEVTUNE_CHANNEL = "com.fazilvk.fluxtube/kevtune"
         private const val PIP_CHANNEL = "com.fazilvk.fluxtube/pip"
         private const val MUXER_CHANNEL = "com.fazilvk.fluxtube/muxer"
     }
@@ -34,6 +36,7 @@ class MainActivity: AudioServiceFragmentActivity() {
     private var newPipeHandler: NewPipeMethodHandler? = null
     private var grayJayHandler: GrayJayMethodHandler? = null
     private var smartTubeHandler: SmartTubeMethodHandler? = null
+    private var kevTuneHandler: KevTuneMethodHandler? = null
     private var pipChannel: MethodChannel? = null
     private var muxerHandler: MediaMuxerHandler? = null
 
@@ -62,6 +65,16 @@ class MainActivity: AudioServiceFragmentActivity() {
         smartTubeHandler = SmartTubeMethodHandler(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SMARTUBE_CHANNEL)
             .setMethodCallHandler(smartTubeHandler)
+
+        // Initialize and register KevTune (YouTube Music hybrid) handler
+        val kevTuneChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, KEVTUNE_CHANNEL)
+        kevTuneHandler = KevTuneMethodHandler(
+            appContext = applicationContext,
+            engine = smartTubeHandler!!.engine,
+            accountClient = smartTubeHandler!!.accountClient,
+            channel = kevTuneChannel,
+        )
+        kevTuneChannel.setMethodCallHandler(kevTuneHandler)
 
         flutterEngine
             .platformViewsController
@@ -292,6 +305,7 @@ class MainActivity: AudioServiceFragmentActivity() {
         pipChannel = null
         newPipeHandler?.dispose()
         grayJayHandler?.dispose()
+        kevTuneHandler?.dispose()
         smartTubeHandler?.dispose()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()

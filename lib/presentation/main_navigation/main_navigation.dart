@@ -4,11 +4,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/animations/animations.dart';
+import 'package:fluxtube/core/app_mode.dart';
 import 'package:fluxtube/core/deep_link_handler.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
 import 'package:fluxtube/core/services/pip_service.dart';
 import 'package:fluxtube/core/services/update_checker.dart';
 import 'package:fluxtube/generated/l10n.dart';
+import 'package:fluxtube/presentation/kevtune/kevtune_shell.dart';
 import 'package:fluxtube/presentation/main_navigation/main_navigation_layout.dart';
 import 'package:fluxtube/presentation/main_navigation/widgets/floating_pill_nav_bar.dart';
 import 'package:fluxtube/presentation/main_navigation/widgets/fluxtube_app_bar.dart';
@@ -173,80 +175,105 @@ class MainNavigationState extends State<MainNavigation> {
           );
         }
       },
-      child: ValueListenableBuilder(
-        valueListenable: indexChangeNotifier,
-        builder: (BuildContext context, int index, Widget? _) {
-          final safeIndex = index.clamp(0, pages.length - 1);
-          if (index != safeIndex) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              indexChangeNotifier.value = safeIndex;
-            });
-          }
-          return PopScope(
-            canPop: false,
-            onPopInvokedWithResult: (didPop, _) async {
-              if (didPop) return;
-              final watchState = context.read<WatchBloc>().state;
-              if (watchState.isPipEnabled &&
-                  watchState.selectedVideoBasicDetails != null) {
-                final pipService = PipService();
-                await pipService.setVideoPlaying(true);
-                await pipService.setAspectRatio(16, 9);
-                final entered = await pipService.enterPipMode();
-                if (entered) return;
-              }
-              // Stop the player before exiting to prevent FlutterJNI crash
-              final globalPlayer = GlobalPlayerController();
-              if (globalPlayer.hasActivePlayer) {
-                globalPlayer.disposePlayer();
-                // Small delay to ensure player is fully stopped
-                await Future.delayed(const Duration(milliseconds: 100));
-              }
-              // Exit the app
-              SystemNavigator.pop();
-            },
-            child: Scaffold(
-              extendBody: true,
-              body: Stack(
-                children: [
-                  NotificationListener<ScrollNotification>(
-                    onNotification: _onContentScroll,
-                    child: _LazyIndexedStack(index: safeIndex, children: pages),
-                  ),
-                  // Only Home has the floating wordmark/search/profile bar —
-                  // every other tab already carries its own header UI
-                  // (Subscriptions/Library have their own search rows and
-                  // app bars; Shorts is full-bleed with its own overlay).
-                  if (safeIndex == _homeIndex)
-                    Align(
-                      alignment: Alignment.topCenter,
-                      child: ValueListenableBuilder<bool>(
-                        valueListenable: headerVisibleNotifier,
-                        builder: (context, visible, child) => AnimatedSlide(
-                          offset: visible ? Offset.zero : const Offset(0, -1),
-                          duration: AppAnimations.medium,
-                          curve: AppAnimations.defaultCurve,
-                          child: AnimatedOpacity(
-                            opacity: visible ? 1 : 0,
-                            duration: AppAnimations.medium,
-                            curve: AppAnimations.defaultCurve,
-                            child: child,
-                          ),
-                        ),
-                        child: const FluxTubeAppBar(),
-                      ),
-                    ),
-                  Align(
-                    alignment: Alignment.bottomCenter,
-                    child: FloatingPillNavBar(
-                      items: items,
-                      currentIndex: safeIndex,
-                      onTap: (i) => indexChangeNotifier.value = i,
-                    ),
-                  ),
-                ],
+      child: ValueListenableBuilder<AppMode>(
+        valueListenable: appModeNotifier,
+        builder: (context, appMode, _) {
+          return AnimatedSwitcher(
+            duration: const Duration(milliseconds: 280),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.97, end: 1.0).animate(animation),
+                child: child,
               ),
             ),
+            child: appMode == AppMode.music
+                ? const KevTuneShell(key: ValueKey('kevtune_shell'))
+                : ValueListenableBuilder(
+                    key: const ValueKey('kevtube_shell'),
+                    valueListenable: indexChangeNotifier,
+                    builder: (BuildContext context, int index, Widget? _) {
+                      final safeIndex = index.clamp(0, pages.length - 1);
+                      if (index != safeIndex) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          indexChangeNotifier.value = safeIndex;
+                        });
+                      }
+                      return PopScope(
+                        canPop: false,
+                        onPopInvokedWithResult: (didPop, _) async {
+                          if (didPop) return;
+                          final watchState = context.read<WatchBloc>().state;
+                          if (watchState.isPipEnabled &&
+                              watchState.selectedVideoBasicDetails != null) {
+                            final pipService = PipService();
+                            await pipService.setVideoPlaying(true);
+                            await pipService.setAspectRatio(16, 9);
+                            final entered = await pipService.enterPipMode();
+                            if (entered) return;
+                          }
+                          // Stop the player before exiting to prevent FlutterJNI crash
+                          final globalPlayer = GlobalPlayerController();
+                          if (globalPlayer.hasActivePlayer) {
+                            globalPlayer.disposePlayer();
+                            // Small delay to ensure player is fully stopped
+                            await Future.delayed(
+                                const Duration(milliseconds: 100));
+                          }
+                          // Exit the app
+                          SystemNavigator.pop();
+                        },
+                        child: Scaffold(
+                          extendBody: true,
+                          body: Stack(
+                            children: [
+                              NotificationListener<ScrollNotification>(
+                                onNotification: _onContentScroll,
+                                child: _LazyIndexedStack(
+                                    index: safeIndex, children: pages),
+                              ),
+                              // Only Home has the floating wordmark/search/profile bar —
+                              // every other tab already carries its own header UI
+                              // (Subscriptions/Library have their own search rows and
+                              // app bars; Shorts is full-bleed with its own overlay).
+                              if (safeIndex == _homeIndex)
+                                Align(
+                                  alignment: Alignment.topCenter,
+                                  child: ValueListenableBuilder<bool>(
+                                    valueListenable: headerVisibleNotifier,
+                                    builder: (context, visible, child) =>
+                                        AnimatedSlide(
+                                      offset: visible
+                                          ? Offset.zero
+                                          : const Offset(0, -1),
+                                      duration: AppAnimations.medium,
+                                      curve: AppAnimations.defaultCurve,
+                                      child: AnimatedOpacity(
+                                        opacity: visible ? 1 : 0,
+                                        duration: AppAnimations.medium,
+                                        curve: AppAnimations.defaultCurve,
+                                        child: child,
+                                      ),
+                                    ),
+                                    child: const FluxTubeAppBar(),
+                                  ),
+                                ),
+                              Align(
+                                alignment: Alignment.bottomCenter,
+                                child: FloatingPillNavBar(
+                                  items: items,
+                                  currentIndex: safeIndex,
+                                  onTap: (i) => indexChangeNotifier.value = i,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
           );
         },
       ),

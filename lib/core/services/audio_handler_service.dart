@@ -19,15 +19,24 @@ class FluxTubeAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> Function()? _onPause;
   Future<void> Function()? _onStop;
   Future<void> Function(Duration position)? _onSeek;
+  Future<void> Function()? _onSkipNext;
+  Future<void> Function()? _onSkipPrevious;
+  bool _exclusiveExternalControls = false;
 
   void _publishState() {
     if (_currentMediaItem == null) return;
 
     playbackState.add(PlaybackState(
       controls: [
-        MediaControl.rewind,
+        if (_onSkipPrevious != null)
+          MediaControl.skipToPrevious
+        else
+          MediaControl.rewind,
         if (_playing) MediaControl.pause else MediaControl.play,
-        MediaControl.fastForward,
+        if (_onSkipNext != null)
+          MediaControl.skipToNext
+        else
+          MediaControl.fastForward,
         MediaControl.stop,
       ],
       systemActions: const {
@@ -39,6 +48,8 @@ class FluxTubeAudioHandler extends BaseAudioHandler with SeekHandler {
         MediaAction.seekBackward,
         MediaAction.fastForward,
         MediaAction.rewind,
+        MediaAction.skipToNext,
+        MediaAction.skipToPrevious,
       },
       androidCompactActionIndices: const [0, 1, 2],
       processingState:
@@ -56,11 +67,17 @@ class FluxTubeAudioHandler extends BaseAudioHandler with SeekHandler {
     Future<void> Function()? pause,
     Future<void> Function()? stop,
     Future<void> Function(Duration position)? seek,
+    Future<void> Function()? skipNext,
+    Future<void> Function()? skipPrevious,
+    bool exclusive = false,
   }) {
     _onPlay = play;
     _onPause = pause;
     _onStop = stop;
     _onSeek = seek;
+    _onSkipNext = skipNext;
+    _onSkipPrevious = skipPrevious;
+    _exclusiveExternalControls = exclusive;
   }
 
   Future<void> setExternalMediaItem({
@@ -137,7 +154,9 @@ class FluxTubeAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> play() async {
-    await ExoPlayerNotificationBridge.instance.play();
+    if (!_exclusiveExternalControls) {
+      await ExoPlayerNotificationBridge.instance.play();
+    }
     await _onPlay?.call();
     _playing = true;
     _publishState();
@@ -145,7 +164,9 @@ class FluxTubeAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> pause() async {
-    await ExoPlayerNotificationBridge.instance.pause();
+    if (!_exclusiveExternalControls) {
+      await ExoPlayerNotificationBridge.instance.pause();
+    }
     await _onPause?.call();
     _playing = false;
     _publishState();
@@ -153,9 +174,21 @@ class FluxTubeAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> stop() async {
-    await ExoPlayerNotificationBridge.instance.stop();
+    if (!_exclusiveExternalControls) {
+      await ExoPlayerNotificationBridge.instance.stop();
+    }
     await _onStop?.call();
     await clearMedia();
+  }
+
+  @override
+  Future<void> skipToNext() async {
+    await _onSkipNext?.call();
+  }
+
+  @override
+  Future<void> skipToPrevious() async {
+    await _onSkipPrevious?.call();
   }
 
   @override
@@ -174,7 +207,9 @@ class FluxTubeAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> seek(Duration position) async {
-    await ExoPlayerNotificationBridge.instance.seek(position);
+    if (!_exclusiveExternalControls) {
+      await ExoPlayerNotificationBridge.instance.seek(position);
+    }
     await _onSeek?.call(position);
     _position = position;
     _publishState();

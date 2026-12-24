@@ -1,0 +1,697 @@
+import 'dart:ui';
+
+import 'package:flutter/material.dart';
+import 'package:fluxtube/core/constants.dart';
+import 'package:fluxtube/core/player/kevtune_player_controller.dart';
+import 'package:fluxtube/presentation/kevtune/kevtune_widgets.dart';
+
+/// Full-screen KEVTUNE player closely inspired by MeeTune's `meetune_player.jpg`:
+/// full-bleed cover fading into blurred cover colors, left-aligned title with
+/// circular glass Like/More buttons, clickable 1-line lyrics preview, thin
+/// white seekbar with elapsed & negative remaining time, large pure white
+/// transport controls, live audio-format glass pill, and 4 circular glass
+/// utility buttons at the bottom.
+class KevTuneFullPlayer extends StatefulWidget {
+  const KevTuneFullPlayer({super.key});
+
+  static Future<void> show(BuildContext context) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: false,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const KevTuneFullPlayer(),
+    );
+  }
+
+  @override
+  State<KevTuneFullPlayer> createState() => _KevTuneFullPlayerState();
+}
+
+class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
+  // 0 = Cover, 1 = Lyrics, 2 = Up Next
+  int _panel = 0;
+
+  String _format(Duration d) {
+    final total = d.inSeconds.clamp(0, 86400);
+    final h = total ~/ 3600;
+    final m = (total % 3600) ~/ 60;
+    final s = total % 60;
+    if (h > 0) {
+      return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+    }
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
+  String _formatRemaining(Duration pos, Duration dur) {
+    if (dur <= Duration.zero) return '-0:00';
+    final rem = dur - pos;
+    return '-${_format(rem.isNegative ? Duration.zero : rem)}';
+  }
+
+  void _showMoreSheet(BuildContext context, KevTunePlayerController player) {
+    const speeds = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF16161C),
+      shape: const RoundedRectangleBorder(borderRadius: AppRadius.topXl),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Velocidade de reprodução',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 16,
+                ),
+              ),
+              AppSpacing.height12,
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final s in speeds)
+                    ChoiceChip(
+                      label: Text('${s}x'),
+                      selected: (player.speed - s).abs() < 0.01,
+                      selectedColor: Colors.white,
+                      labelStyle: TextStyle(
+                        color: (player.speed - s).abs() < 0.01
+                            ? Colors.black
+                            : Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      onSelected: (_) {
+                        player.setSpeed(s);
+                        Navigator.pop(ctx);
+                      },
+                    ),
+                ],
+              ),
+              AppSpacing.height12,
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.stop_circle_outlined, color: Colors.white70),
+                title: const Text('Parar e limpar fila', style: TextStyle(color: Colors.white)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  Navigator.pop(context);
+                  player.stop();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final player = KevTunePlayerController();
+    final padding = MediaQuery.paddingOf(context);
+    final screenH = MediaQuery.sizeOf(context).height;
+
+    return ListenableBuilder(
+      listenable: player,
+      builder: (context, _) {
+        final track = player.currentTrack;
+        if (track == null) return const SizedBox.shrink();
+
+        final liked = player.isTrackLiked(track.videoId);
+        final durMs = player.duration.inMilliseconds;
+        final posMs = player.position.inMilliseconds.clamp(
+          0,
+          durMs > 0 ? durMs : 1,
+        );
+        final lyricPreview = player.firstLyricLine(track.videoId);
+        final codec = player.audioCodec;
+        final spec = player.audioSpecLabel;
+
+        return Material(
+          color: const Color(0xFF0A0A0F),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // 1) Heavily blurred full-screen ambient color wash derived from the cover
+              if (track.art != null && track.art!.isNotEmpty)
+                Positioned.fill(
+                  child: ImageFiltered(
+                    imageFilter: ImageFilter.blur(sigmaX: 85, sigmaY: 85),
+                    child: KevTuneArt(
+                      url: track.art,
+                      borderRadius: BorderRadius.zero,
+                    ),
+                  ),
+                ),
+              // 2) Full-bleed sharp cover melting smoothly downward (cover mode)
+              if (_panel == 0 && track.art != null && track.art!.isNotEmpty)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: screenH * 0.56,
+                  child: ShaderMask(
+                    shaderCallback: (rect) => const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: [0.0, 0.62, 1.0],
+                      colors: [
+                        Colors.white,
+                        Colors.white,
+                        Colors.transparent,
+                      ],
+                    ).createShader(rect),
+                    blendMode: BlendMode.dstIn,
+                    child: KevTuneArt(
+                      url: track.art,
+                      borderRadius: BorderRadius.zero,
+                    ),
+                  ),
+                ),
+              // 3) Subtle readability scrim
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.45, 1.0],
+                      colors: [
+                        Colors.black.withValues(alpha: _panel == 0 ? 0.16 : 0.45),
+                        Colors.black.withValues(alpha: _panel == 0 ? 0.28 : 0.56),
+                        Colors.black.withValues(alpha: _panel == 0 ? 0.52 : 0.72),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              // 4) Foreground controls
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  AppSpacing.xl,
+                  padding.top + 10,
+                  AppSpacing.xl,
+                  padding.bottom + AppSpacing.lg,
+                ),
+                child: Column(
+                  children: [
+                    // Minimal handle bar
+                    Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.55),
+                        borderRadius: AppRadius.borderFull,
+                      ),
+                    ),
+                    // Top region: spacer for full-bleed cover, or Lyrics/Queue panel
+                    Expanded(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        child: switch (_panel) {
+                          1 => _buildLyrics(player, track.videoId),
+                          2 => _buildQueue(player),
+                          _ => const SizedBox.expand(
+                              key: ValueKey('panel_cover_bleed'),
+                            ),
+                        },
+                      ),
+                    ),
+                    if (player.error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          player.error!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.redAccent,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    // Title + artist on the left, circular glass Like & More on the right
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.3,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                track.displayArtist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.78),
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        AppSpacing.width8,
+                        _GlassIconCircle(
+                          icon: liked
+                              ? Icons.favorite_rounded
+                              : Icons.favorite_border_rounded,
+                          iconColor: liked ? KevTuneColors.accent : Colors.white,
+                          onTap: () async {
+                            final ok = await player.toggleLike();
+                            if (!ok && context.mounted && player.error != null) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(player.error!)),
+                              );
+                            }
+                          },
+                        ),
+                        AppSpacing.width8,
+                        _GlassIconCircle(
+                          icon: Icons.more_horiz_rounded,
+                          onTap: () => _showMoreSheet(context, player),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    // Clickable 1-line lyrics preview row (matching MeeTune)
+                    if (_panel == 0)
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          setState(() => _panel = 1);
+                          if (track.videoId != null) {
+                            player.loadLyrics(track.videoId!);
+                          }
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 14),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  lyricPreview ?? 'Ver letra da música',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(
+                                      alpha: lyricPreview != null ? 0.58 : 0.42,
+                                    ),
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: Colors.white.withValues(alpha: 0.65),
+                                size: 20,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    // Thin white MeeTune seekbar + elapsed / remaining (-3:12)
+                    SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 5,
+                        thumbShape: const RoundSliderThumbShape(
+                          enabledThumbRadius: 0,
+                          pressedElevation: 0,
+                        ),
+                        overlayShape:
+                            const RoundSliderOverlayShape(overlayRadius: 12),
+                        activeTrackColor: Colors.white,
+                        inactiveTrackColor: Colors.white.withValues(alpha: 0.24),
+                        trackShape: const RoundedRectSliderTrackShape(),
+                      ),
+                      child: Slider(
+                        min: 0,
+                        max: (durMs > 0 ? durMs : 1).toDouble(),
+                        value: posMs.toDouble(),
+                        onChanged: durMs > 0
+                            ? (v) => player.seekTo(
+                                  Duration(milliseconds: v.round()),
+                                )
+                            : null,
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            _format(player.position),
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.85),
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            _formatRemaining(player.position, player.duration),
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.85),
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    // Large clean pure-white transport controls
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        IconButton(
+                          iconSize: 48,
+                          onPressed: player.skipPrevious,
+                          icon: const Icon(
+                            Icons.fast_rewind_rounded,
+                            color: Colors.white,
+                          ),
+                        ),
+                        SizedBox(
+                          width: 72,
+                          height: 72,
+                          child: player.isBuffering
+                              ? const Center(
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 3,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : IconButton(
+                                  iconSize: 64,
+                                  padding: EdgeInsets.zero,
+                                  onPressed: player.togglePlayPause,
+                                  icon: Icon(
+                                    player.isPlaying
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                        ),
+                        IconButton(
+                          iconSize: 48,
+                          onPressed: player.skipNext,
+                          icon: const Icon(
+                            Icons.fast_forward_rounded,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                    // Dismiss chevron
+                    IconButton(
+                      onPressed: () {
+                        if (_panel != 0) {
+                          setState(() => _panel = 0);
+                        } else {
+                          Navigator.of(context).pop();
+                        }
+                      },
+                      icon: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: Colors.white.withValues(alpha: 0.55),
+                        size: 28,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    // Live audio format pill (OPUS · 157 kbps · 48 kHz · Stereo)
+                    if (codec != null || spec.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: ClipRRect(
+                          borderRadius: AppRadius.borderFull,
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.22),
+                                borderRadius: AppRadius.borderFull,
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.25),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.graphic_eq_rounded,
+                                    size: 14,
+                                    color: Color(0xFFFFD84D),
+                                  ),
+                                  if (codec != null) ...[
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        borderRadius: AppRadius.borderFull,
+                                        border: Border.all(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.35),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        codec,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.4,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                  if (spec.isNotEmpty) ...[
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      spec,
+                                      style: TextStyle(
+                                        color: Colors.white.withValues(alpha: 0.85),
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    // 4 circular frosted-glass action buttons
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        _GlassIconCircle(
+                          size: 48,
+                          icon: player.repeat == KevTuneRepeatMode.one
+                              ? Icons.repeat_one_rounded
+                              : Icons.all_inclusive_rounded,
+                          active: player.repeat != KevTuneRepeatMode.off,
+                          onTap: player.cycleRepeat,
+                        ),
+                        _GlassIconCircle(
+                          size: 48,
+                          icon: Icons.lyrics_rounded,
+                          active: _panel == 1,
+                          onTap: () {
+                            setState(() => _panel = _panel == 1 ? 0 : 1);
+                            if (track.videoId != null) {
+                              player.loadLyrics(track.videoId!);
+                            }
+                          },
+                        ),
+                        _GlassIconCircle(
+                          size: 48,
+                          icon: Icons.shuffle_rounded,
+                          active: player.shuffle,
+                          onTap: player.toggleShuffle,
+                        ),
+                        _GlassIconCircle(
+                          size: 48,
+                          icon: Icons.queue_music_rounded,
+                          active: _panel == 2,
+                          onTap: () =>
+                              setState(() => _panel = _panel == 2 ? 0 : 2),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildLyrics(KevTunePlayerController player, String? videoId) {
+    if (player.isLoadingLyrics(videoId)) {
+      return const Center(
+        key: ValueKey('panel_lyrics_loading'),
+        child: CircularProgressIndicator(color: Colors.white),
+      );
+    }
+    final lyrics = player.lyricsFor(videoId);
+    if (lyrics == null || !lyrics.available || (lyrics.text ?? '').isEmpty) {
+      return const Center(
+        key: ValueKey('panel_lyrics_empty'),
+        child: Text(
+          'Nenhuma letra disponível para esta música.',
+          style: TextStyle(color: Colors.white70, fontSize: 15),
+        ),
+      );
+    }
+    return SingleChildScrollView(
+      key: const ValueKey('panel_lyrics_text'),
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            lyrics.text!,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              height: 1.55,
+            ),
+          ),
+          if (lyrics.source != null && lyrics.source!.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.lg),
+            Text(
+              lyrics.source!,
+              style: const TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQueue(KevTunePlayerController player) {
+    final queue = player.queue;
+    if (queue.isEmpty) {
+      return const Center(
+        key: ValueKey('panel_queue_empty'),
+        child: Text(
+          'Fila vazia',
+          style: TextStyle(color: Colors.white70),
+        ),
+      );
+    }
+    return ListView.builder(
+      key: const ValueKey('panel_queue'),
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+      itemCount: queue.length,
+      itemBuilder: (context, index) {
+        final item = queue[index];
+        final isCurrent = index == player.currentIndex;
+        return ListTile(
+          contentPadding: EdgeInsets.zero,
+          onTap: () => player.playQueueIndex(index),
+          leading: KevTuneArt(
+            url: item.art,
+            width: 48,
+            height: 48,
+            borderRadius: AppRadius.borderSm,
+          ),
+          title: Text(
+            item.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: isCurrent ? const Color(0xFFFFD84D) : Colors.white,
+              fontWeight: isCurrent ? FontWeight.w800 : FontWeight.w600,
+            ),
+          ),
+          subtitle: Text(
+            item.displayArtist,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white60, fontSize: 12),
+          ),
+          trailing: isCurrent
+              ? const Icon(Icons.graphic_eq_rounded, color: Color(0xFFFFD84D))
+              : null,
+        );
+      },
+    );
+  }
+}
+
+class _GlassIconCircle extends StatelessWidget {
+  const _GlassIconCircle({
+    required this.icon,
+    required this.onTap,
+    this.size = 40,
+    this.iconColor = Colors.white,
+    this.active = false,
+  });
+
+  final IconData icon;
+  final VoidCallback onTap;
+  final double size;
+  final Color iconColor;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: ClipOval(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: Container(
+            width: size,
+            height: size,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: active
+                  ? Colors.white.withValues(alpha: 0.28)
+                  : Colors.white.withValues(alpha: 0.1),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: active ? 0.55 : 0.3),
+                width: 1,
+              ),
+            ),
+            child: Icon(icon, size: size * 0.48, color: iconColor),
+          ),
+        ),
+      ),
+    );
+  }
+}

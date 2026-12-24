@@ -1,0 +1,1113 @@
+import 'dart:ui';
+
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:fluxtube/core/app_mode.dart';
+import 'package:fluxtube/core/constants.dart';
+import 'package:fluxtube/core/player/kevtune_player_controller.dart';
+import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
+import 'package:fluxtube/presentation/kevtune/kevtune_detail_page.dart';
+import 'package:fluxtube/presentation/kevtune/kevtune_full_player.dart';
+
+/// Shared accent palette for the KEVTUNE music experience.
+abstract final class KevTuneColors {
+  static const Color accent = Color(0xFFFF3B6B);
+  static const Color accentSecondary = Color(0xFF9B5CFF);
+}
+
+/// Interactive frosted pill displaying the KEVTUNE icon & wordmark; tapping
+/// switches smoothly back to KEVTUBE video mode.
+class KevTuneBrandPill extends StatelessWidget {
+  const KevTuneBrandPill({super.key, this.onTap});
+
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Tooltip(
+      message: 'Voltar para KEVTUBE (vídeos)',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: AppRadius.borderFull,
+          onTap: () {
+            HapticFeedback.lightImpact();
+            if (onTap != null) {
+              onTap!();
+            } else {
+              toggleAppMode();
+            }
+          },
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : Colors.black.withValues(alpha: 0.05),
+              borderRadius: AppRadius.borderFull,
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : Colors.black.withValues(alpha: 0.1),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        KevTuneColors.accent,
+                        KevTuneColors.accentSecondary,
+                      ],
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: KevTuneColors.accent.withValues(alpha: 0.35),
+                        blurRadius: 10,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.graphic_eq_rounded,
+                    size: 17,
+                    color: Colors.white,
+                  ),
+                ),
+                AppSpacing.width8,
+                Text(
+                  'KEVTUNE',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: isDark ? Colors.white : Colors.black,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.2,
+                      ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class KevTuneArt extends StatelessWidget {
+  const KevTuneArt({
+    super.key,
+    required this.url,
+    this.width,
+    this.height,
+    this.round = false,
+    this.borderRadius = AppRadius.borderMd,
+    this.icon = Icons.music_note_rounded,
+  });
+
+  final String? url;
+  final double? width;
+  final double? height;
+  final bool round;
+  final BorderRadius borderRadius;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final placeholder = Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        shape: round ? BoxShape.circle : BoxShape.rectangle,
+        borderRadius: round ? null : borderRadius,
+      ),
+      child: Icon(
+        icon,
+        color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
+        size: (width ?? 48) * 0.4,
+      ),
+    );
+
+    if (url == null || url!.isEmpty) return placeholder;
+
+    final image = CachedNetworkImage(
+      imageUrl: url!,
+      width: width,
+      height: height,
+      fit: BoxFit.cover,
+      placeholder: (_, __) => placeholder,
+      errorWidget: (_, __, ___) => placeholder,
+    );
+
+    if (round) {
+      return ClipOval(child: image);
+    }
+    return ClipRRect(borderRadius: borderRadius, child: image);
+  }
+}
+
+/// Opens a song in the audio player or pushes a detail page for an album,
+/// artist, playlist, or mood category.
+void openKevTuneItem(
+  BuildContext context,
+  KevTuneItem item, {
+  List<KevTuneItem>? queueContext,
+  bool openPlayerOnSong = false,
+}) {
+  if (item.isPlayable) {
+    KevTunePlayerController().playItem(item, queueContext: queueContext);
+    if (openPlayerOnSong) {
+      KevTuneFullPlayer.show(context);
+    }
+    return;
+  }
+  if (item.browseId != null && item.browseId!.isNotEmpty) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => KevTuneDetailPage(
+          browseId: item.browseId!,
+          params: item.params,
+          titleHint: item.title,
+          artHint: item.art,
+        ),
+      ),
+    );
+  }
+}
+
+void showKevTuneSongMenu(
+  BuildContext context,
+  KevTuneItem item, {
+  List<KevTuneItem>? queueContext,
+}) {
+  showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: const Color(0xFF16161C),
+    shape: const RoundedRectangleBorder(borderRadius: AppRadius.topXl),
+    builder: (ctx) {
+      return SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: KevTuneArt(
+                  url: item.art,
+                  width: 48,
+                  height: 48,
+                  borderRadius: AppRadius.borderSm,
+                ),
+                title: Text(
+                  item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  item.displayArtist,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white60),
+                ),
+              ),
+              const Divider(color: Colors.white12, height: 12),
+              if (item.isPlayable) ...[
+                ListTile(
+                  leading: const Icon(Icons.play_arrow_rounded, color: Colors.white),
+                  title: const Text('Tocar agora', style: TextStyle(color: Colors.white)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    openKevTuneItem(context, item, queueContext: queueContext);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.open_in_full_rounded, color: Colors.white),
+                  title: const Text('Abrir player', style: TextStyle(color: Colors.white)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    openKevTuneItem(
+                      context,
+                      item,
+                      queueContext: queueContext,
+                      openPlayerOnSong: true,
+                    );
+                  },
+                ),
+              ],
+              if (item.albumId != null && item.albumId!.isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.album_rounded, color: Colors.white),
+                  title: Text(
+                    'Ir para o álbum${item.album != null ? ': ${item.album}' : ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => KevTuneDetailPage(
+                          browseId: item.albumId!,
+                          titleHint: item.album,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              if (item.artistId != null && item.artistId!.isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.person_rounded, color: Colors.white),
+                  title: const Text('Ver artista', style: TextStyle(color: Colors.white)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => KevTuneDetailPage(
+                          browseId: item.artistId!,
+                          titleHint: item.artist,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class KevTuneSongTile extends StatelessWidget {
+  const KevTuneSongTile({
+    super.key,
+    required this.item,
+    this.queueContext,
+    this.showTrackNumber = false,
+    this.onTap,
+  });
+
+  final KevTuneItem item;
+  final List<KevTuneItem>? queueContext;
+  final bool showTrackNumber;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final player = KevTunePlayerController();
+    return ListenableBuilder(
+      listenable: player,
+      builder: (context, _) {
+        final isActive = item.videoId != null &&
+            player.currentTrack?.videoId == item.videoId;
+        return InkWell(
+          onTap: onTap ??
+              () => openKevTuneItem(
+                    context,
+                    item,
+                    queueContext: queueContext,
+                  ),
+          borderRadius: AppRadius.borderMd,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 6, 4, 6),
+            child: Row(
+              children: [
+                if (showTrackNumber && item.number > 0) ...[
+                  SizedBox(
+                    width: 24,
+                    child: Text(
+                      '${item.number}',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: isActive
+                            ? KevTuneColors.accent
+                            : scheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                  AppSpacing.width12,
+                ] else ...[
+                  Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      KevTuneArt(
+                        url: item.art,
+                        width: 52,
+                        height: 52,
+                        borderRadius: const BorderRadius.all(Radius.circular(10)),
+                      ),
+                      if (isActive)
+                        Container(
+                          width: 52,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.48),
+                            borderRadius:
+                                const BorderRadius.all(Radius.circular(10)),
+                          ),
+                          child: Icon(
+                            player.isPlaying
+                                ? Icons.graphic_eq_rounded
+                                : Icons.play_arrow_rounded,
+                            color: Colors.white,
+                            size: 24,
+                          ),
+                        ),
+                    ],
+                  ),
+                  AppSpacing.width12,
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          if (item.explicit) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 1,
+                              ),
+                              margin: const EdgeInsets.only(right: 5),
+                              decoration: BoxDecoration(
+                                color: scheme.onSurfaceVariant
+                                    .withValues(alpha: 0.25),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                              child: const Text(
+                                'E',
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                          Expanded(
+                            child: Text(
+                              item.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: isActive
+                                    ? KevTuneColors.accent
+                                    : scheme.onSurface,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        item.subtitle ?? item.displayArtist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (item.duration != null && item.duration!.isNotEmpty) ...[
+                  AppSpacing.width8,
+                  Text(
+                    item.duration!,
+                    style: TextStyle(
+                      color: scheme.onSurfaceVariant,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+                IconButton(
+                  iconSize: 20,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => showKevTuneSongMenu(
+                    context,
+                    item,
+                    queueContext: queueContext,
+                  ),
+                  icon: Icon(
+                    Icons.more_vert_rounded,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class KevTuneShelfView extends StatelessWidget {
+  const KevTuneShelfView({
+    super.key,
+    required this.shelf,
+    this.isFirstLead = false,
+    this.forceVerticalList = false,
+  });
+
+  final KevTuneShelf shelf;
+  final bool isFirstLead;
+  final bool forceVerticalList;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (shelf.items.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (shelf.title != null && shelf.title!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.xl + 4,
+              AppSpacing.lg,
+              AppSpacing.md,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (shelf.strapline != null &&
+                          shelf.strapline!.isNotEmpty)
+                        Text(
+                          shelf.strapline!.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: scheme.onSurfaceVariant,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.7,
+                          ),
+                        ),
+                      Text(
+                        shelf.title!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 21,
+                              letterSpacing: -0.4,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (shelf.moreBrowseId != null &&
+                    shelf.moreBrowseId!.isNotEmpty)
+                  TextButton(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => KevTuneDetailPage(
+                            browseId: shelf.moreBrowseId!,
+                            params: shelf.moreParams,
+                            titleHint: shelf.title,
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('Ver tudo'),
+                  ),
+              ],
+            ),
+          )
+        else
+          const SizedBox(height: AppSpacing.md),
+        if (shelf.top)
+          _buildTopResult(context)
+        else if (forceVerticalList)
+          Column(
+            children: [
+              for (final item in shelf.items)
+                KevTuneSongTile(
+                  item: item,
+                  queueContext: shelf.items,
+                ),
+            ],
+          )
+        else if (shelf.allMoods)
+          _buildStackedMoodCarousel(context)
+        else if (shelf.allSongs)
+          _buildQuickPicksColumns(context)
+        else if (isFirstLead)
+          _buildBigLeadCarousel(context)
+        else
+          _buildCardCarousel(context),
+      ],
+    );
+  }
+
+  Widget _buildTopResult(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final top = shelf.items.first;
+    final rest = shelf.items.skip(1).toList();
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+          child: InkWell(
+            onTap: () => openKevTuneItem(
+              context,
+              top,
+              queueContext: shelf.items,
+            ),
+            borderRadius: AppRadius.borderXl,
+            child: Container(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.07),
+                borderRadius: AppRadius.borderXl,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.14),
+                ),
+              ),
+              child: Row(
+                children: [
+                  KevTuneArt(
+                    url: top.art,
+                    width: 84,
+                    height: 84,
+                    round: top.round,
+                    borderRadius: AppRadius.borderMd,
+                  ),
+                  AppSpacing.width12,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          top.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        if (top.subtitle != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            top.subtitle!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (top.isPlayable)
+                    IconButton.filled(
+                      onPressed: () => openKevTuneItem(
+                        context,
+                        top,
+                        queueContext: shelf.items,
+                      ),
+                      style: IconButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: Colors.black,
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (rest.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.sm),
+          for (final item in rest)
+            KevTuneSongTile(item: item, queueContext: shelf.items),
+        ],
+      ],
+    );
+  }
+
+  /// MeeTune-style big lead cards (`meetune_card_big.xml`: 236×310, 18dp corner,
+  /// thin glass border, heavy bottom scrim, 20sp bold title).
+  Widget _buildBigLeadCarousel(BuildContext context) {
+    return SizedBox(
+      height: 310,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        itemCount: shelf.items.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 14),
+        itemBuilder: (context, index) {
+          final item = shelf.items[index];
+          return GestureDetector(
+            onTap: () => openKevTuneItem(context, item, queueContext: shelf.items),
+            child: Container(
+              width: 236,
+              decoration: BoxDecoration(
+                borderRadius: const BorderRadius.all(Radius.circular(18)),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.14),
+                  width: 1,
+                ),
+              ),
+              child: ClipRRect(
+                borderRadius: const BorderRadius.all(Radius.circular(17)),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    KevTuneArt(
+                      url: item.art,
+                      width: 236,
+                      height: 310,
+                      borderRadius: BorderRadius.zero,
+                    ),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: const [0.38, 1.0],
+                          colors: [
+                            Colors.transparent,
+                            Colors.black.withValues(alpha: 0.88),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 16,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 20,
+                              height: 1.15,
+                            ),
+                          ),
+                          if (item.subtitle != null &&
+                              item.subtitle!.isNotEmpty) ...[
+                            const SizedBox(height: 3),
+                            Text(
+                              item.subtitle!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.85),
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildCardCarousel(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 208,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        itemCount: shelf.items.length,
+        separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.md),
+        itemBuilder: (context, index) {
+          final item = shelf.items[index];
+          return GestureDetector(
+            onTap: () => openKevTuneItem(context, item, queueContext: shelf.items),
+            child: SizedBox(
+              width: 152,
+              child: Column(
+                crossAxisAlignment: item.round
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.start,
+                children: [
+                  KevTuneArt(
+                    url: item.art,
+                    width: 152,
+                    height: 152,
+                    round: item.round,
+                    borderRadius: AppRadius.borderLg,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: item.round ? TextAlign.center : TextAlign.start,
+                    style: TextStyle(
+                      color: scheme.onSurface,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
+                  if (item.subtitle != null && item.subtitle!.isNotEmpty)
+                    Text(
+                      item.subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign:
+                          item.round ? TextAlign.center : TextAlign.start,
+                      style: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildQuickPicksColumns(BuildContext context) {
+    const perCol = 4;
+    final colCount = (shelf.items.length / perCol).ceil();
+    final colWidth = (MediaQuery.sizeOf(context).width - 42).clamp(270.0, 360.0);
+
+    return SizedBox(
+      height: 262,
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.only(right: AppSpacing.md),
+        itemCount: colCount,
+        itemBuilder: (context, colIdx) {
+          final start = colIdx * perCol;
+          final end = (start + perCol).clamp(0, shelf.items.length);
+          final chunk = shelf.items.sublist(start, end);
+          return SizedBox(
+            width: colWidth,
+            child: Column(
+              children: [
+                for (final item in chunk)
+                  KevTuneSongTile(item: item, queueContext: shelf.items),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// MeeTune-style 3D stacked card deck (`meetune_mood.xml`): two dimmer,
+  /// narrower cards peek behind the front 20dp glass card.
+  Widget _buildStackedMoodCarousel(BuildContext context) {
+    return SizedBox(
+      height: 126,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        itemCount: shelf.items.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 12),
+        itemBuilder: (context, index) {
+          final item = shelf.items[index];
+          final baseColor = item.color != 0
+              ? Color(item.color | 0xFF000000)
+              : KevTuneColors.accentSecondary;
+          return GestureDetector(
+            onTap: () => openKevTuneItem(context, item),
+            child: SizedBox(
+              width: 178,
+              height: 122,
+              child: Stack(
+                children: [
+                  // Back card 2
+                  Positioned(
+                    left: 18,
+                    right: 18,
+                    top: 0,
+                    height: 108,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: baseColor.withValues(alpha: 0.28),
+                        borderRadius:
+                            const BorderRadius.all(Radius.circular(16)),
+                      ),
+                    ),
+                  ),
+                  // Back card 1
+                  Positioned(
+                    left: 9,
+                    right: 9,
+                    top: 6,
+                    height: 108,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: baseColor.withValues(alpha: 0.45),
+                        borderRadius:
+                            const BorderRadius.all(Radius.circular(18)),
+                      ),
+                    ),
+                  ),
+                  // Front glass card
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: 12,
+                    height: 110,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius:
+                            const BorderRadius.all(Radius.circular(20)),
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            baseColor.withValues(alpha: 0.72),
+                            Color.lerp(baseColor, Colors.black, 0.58)!,
+                          ],
+                        ),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.22),
+                          width: 1,
+                        ),
+                      ),
+                      child: Stack(
+                        children: [
+                          Positioned(
+                            right: -18,
+                            top: -18,
+                            child: Container(
+                              width: 84,
+                              height: 84,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.white.withValues(alpha: 0.12),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            left: 14,
+                            right: 14,
+                            bottom: 14,
+                            child: Text(
+                              item.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 16.5,
+                                height: 1.15,
+                                shadows: [
+                                  Shadow(
+                                    color: Color(0x66000000),
+                                    blurRadius: 8,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Floating Liquid Glass mini player shown above the bottom navigation dock.
+class KevTuneMiniPlayer extends StatelessWidget {
+  const KevTuneMiniPlayer({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final player = KevTunePlayerController();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return ListenableBuilder(
+      listenable: player,
+      builder: (context, _) {
+        final track = player.currentTrack;
+        if (track == null) return const SizedBox.shrink();
+
+        final progress = player.duration.inMilliseconds > 0
+            ? (player.position.inMilliseconds /
+                    player.duration.inMilliseconds)
+                .clamp(0.0, 1.0)
+            : 0.0;
+
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+          child: GestureDetector(
+            onTap: () => KevTuneFullPlayer.show(context),
+            child: ClipRRect(
+              borderRadius: AppRadius.borderFull,
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                child: Container(
+                  height: 60,
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF1A1A22).withValues(alpha: 0.78)
+                        : Colors.white.withValues(alpha: 0.84),
+                    borderRadius: AppRadius.borderFull,
+                    border: Border.all(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.18)
+                          : Colors.black.withValues(alpha: 0.1),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.36),
+                        blurRadius: 22,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 0, 6, 0),
+                          child: Row(
+                            children: [
+                              KevTuneArt(
+                                url: track.art,
+                                width: 42,
+                                height: 42,
+                                round: true,
+                              ),
+                              AppSpacing.width12,
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      track.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: isDark ? Colors.white : Colors.black,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13.5,
+                                      ),
+                                    ),
+                                    Text(
+                                      track.displayArtist,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: isDark
+                                            ? Colors.white.withValues(alpha: 0.65)
+                                            : Colors.black54,
+                                        fontSize: 11.5,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (player.isBuffering)
+                                const Padding(
+                                  padding: EdgeInsets.all(10),
+                                  child: SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                )
+                              else
+                                IconButton(
+                                  onPressed: player.togglePlayPause,
+                                  icon: Icon(
+                                    player.isPlaying
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                    color: isDark ? Colors.white : Colors.black,
+                                  ),
+                                ),
+                              IconButton(
+                                onPressed: player.skipNext,
+                                icon: Icon(
+                                  Icons.skip_next_rounded,
+                                  color: isDark ? Colors.white : Colors.black,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      ClipRRect(
+                        borderRadius: const BorderRadius.vertical(
+                          bottom: Radius.circular(999),
+                        ),
+                        child: LinearProgressIndicator(
+                          value: progress,
+                          minHeight: 2.2,
+                          backgroundColor: Colors.transparent,
+                          valueColor: AlwaysStoppedAnimation(
+                            isDark ? Colors.white.withValues(alpha: 0.85) : Colors.black,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
