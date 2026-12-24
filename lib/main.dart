@@ -11,6 +11,7 @@ import 'package:fluxtube/application/subscribe/subscribe_bloc.dart';
 import 'package:fluxtube/application/trending/trending_bloc.dart';
 import 'package:fluxtube/application/watch/watch_bloc.dart';
 import 'package:fluxtube/core/app_info.dart';
+import 'package:fluxtube/core/app_mode.dart';
 import 'package:fluxtube/core/app_theme.dart';
 import 'package:fluxtube/core/locals.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
@@ -42,6 +43,7 @@ void main() async {
 
   Bloc.observer = AppBlocObserver();
   await SettingImpl.initializeDB();
+  await initAppMode();
   // Initialize GetIt and register dependencies
   configureInjection();
 

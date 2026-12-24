@@ -38,9 +38,38 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
     try {
       final result = await KevTuneChannel.getLibrary();
       if (!mounted) return;
+      final cleanedShelves = result.shelves
+          .map((shelf) {
+            final filteredItems = shelf.items.where((item) {
+              final cleanId = (item.browseId ?? '')
+                  .replaceFirst(RegExp(r'^VL'), '')
+                  .trim()
+                  .toUpperCase();
+              if (cleanId == 'WL' || cleanId == 'LL') return false;
+              final title = item.title.trim().toLowerCase();
+              return title != 'watch later' &&
+                  title != 'assistir mais tarde' &&
+                  title != 'liked videos' &&
+                  title != 'vídeos com gostei' &&
+                  title != 'videos com gostei' &&
+                  title != 'vídeos marcados com gostei' &&
+                  title != 'liked music';
+            }).toList();
+            return KevTuneShelf(
+              title: shelf.title,
+              strapline: shelf.strapline,
+              items: filteredItems,
+              moreBrowseId: shelf.moreBrowseId,
+              moreParams: shelf.moreParams,
+              header: shelf.header,
+              top: shelf.top,
+            );
+          })
+          .where((s) => s.items.isNotEmpty)
+          .toList();
       setState(() {
         _mode = result.mode;
-        _shelves = result.shelves;
+        _shelves = cleanedShelves;
         _loading = false;
       });
     } catch (e) {

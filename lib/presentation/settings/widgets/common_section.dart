@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/settings/settings_bloc.dart';
+import 'package:fluxtube/core/app_mode.dart';
 import 'package:fluxtube/core/enums.dart';
 import 'package:fluxtube/core/model/language_model.dart';
 import 'package:fluxtube/core/model/region_model.dart';
@@ -64,6 +65,36 @@ class CommonSettingsSection extends StatelessWidget {
                 onChanged: (themeMode) => context
                     .read<SettingsBloc>()
                     .add(SettingsEvent.changeTheme(themeMode: themeMode.toString())),
+              ),
+            ),
+            ValueListenableBuilder<StartupAppMode>(
+              valueListenable: startupAppModeNotifier,
+              builder: (context, startupMode, _) => SettingsActionTile(
+                icon: Icons.rocket_launch_outlined,
+                title: 'Abrir app em',
+                subtitle: 'Modo inicial ao abrir (KEVTUBE ou KEVTUNE)',
+                trailing: DropdownButton<StartupAppMode>(
+                  value: startupMode,
+                  underline: const SizedBox.shrink(),
+                  dropdownColor: scheme.surfaceContainerHigh,
+                  items: const [
+                    DropdownMenuItem(
+                      value: StartupAppMode.video,
+                      child: Text('KEVTUBE'),
+                    ),
+                    DropdownMenuItem(
+                      value: StartupAppMode.music,
+                      child: Text('KEVTUNE'),
+                    ),
+                    DropdownMenuItem(
+                      value: StartupAppMode.lastUsed,
+                      child: Text('Último usado'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setStartupAppMode(value);
+                  },
+                ),
               ),
             ),
             const NewVideoNotificationTile(),

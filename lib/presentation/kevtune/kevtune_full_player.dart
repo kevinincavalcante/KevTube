@@ -148,7 +148,14 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
         final codec = player.audioCodec;
         final spec = player.audioSpecLabel;
 
-        return Material(
+        return PopScope(
+          canPop: _panel == 0,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _panel != 0) {
+              setState(() => _panel = 0);
+            }
+          },
+          child: Material(
           color: const Color(0xFF0A0A0F),
           child: Stack(
             fit: StackFit.expand,
@@ -216,13 +223,71 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
                 ),
                 child: Column(
                   children: [
-                    // Minimal handle bar
-                    Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.55),
-                        borderRadius: AppRadius.borderFull,
+                    // Minimal handle bar (tap to exit lyrics/queue back to cover)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        if (_panel != 0) {
+                          setState(() => _panel = 0);
+                        } else {
+                          Navigator.of(context).pop();
+                        }
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 4,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.55),
+                                borderRadius: AppRadius.borderFull,
+                              ),
+                            ),
+                            if (_panel != 0) ...[
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.14),
+                                      borderRadius: AppRadius.borderFull,
+                                      border: Border.all(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.28),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.arrow_back_rounded,
+                                          size: 16,
+                                          color: Colors.white,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          'Voltar para capa',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
                     // Top region: spacer for full-bleed cover, or Lyrics/Queue panel
@@ -251,37 +316,46 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
                           ),
                         ),
                       ),
-                    // Title + artist on the left, circular glass Like & More on the right
+                    // Title + artist on the left (tap returns from Lyrics/Queue to cover),
+                    // circular glass Like & More on the right
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                track.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.3,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              if (_panel != 0) {
+                                setState(() => _panel = 0);
+                              }
+                            },
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  track.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.3,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                track.displayArtist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.78),
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w500,
+                                const SizedBox(height: 2),
+                                Text(
+                                  track.displayArtist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.78),
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w500,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                         AppSpacing.width8,
@@ -587,6 +661,7 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
               ),
             ],
           ),
+        ),
         );
       },
     );

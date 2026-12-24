@@ -37,6 +37,7 @@ class SaveOptionsSheet extends StatefulWidget {
     required this.videoId,
     required this.videoTitle,
     required this.ytService,
+    this.hideVideoDefaults = false,
   });
 
   /// Screen-level context: stays alive after the sheet is popped, so the
@@ -46,11 +47,16 @@ class SaveOptionsSheet extends StatefulWidget {
   final String videoTitle;
   final String ytService;
 
+  /// When true (e.g. KEVTUNE music mode), hides Watch Later (`WL`), Liked
+  /// Videos (`LL`), and device-only video saves.
+  final bool hideVideoDefaults;
+
   static Future<SaveTarget?> show(
     BuildContext context, {
     required String videoId,
     required String videoTitle,
     required String ytService,
+    bool hideVideoDefaults = false,
   }) {
     return showModalBottomSheet<SaveTarget>(
       context: context,
@@ -62,6 +68,7 @@ class SaveOptionsSheet extends StatefulWidget {
         videoId: videoId,
         videoTitle: videoTitle,
         ytService: ytService,
+        hideVideoDefaults: hideVideoDefaults,
       ),
     );
   }
@@ -86,8 +93,22 @@ class _SaveOptionsSheetState extends State<SaveOptionsSheet> {
       ytService: widget.ytService,
     );
     if (!mounted) return;
+    final filtered = widget.hideVideoDefaults
+        ? items.where((p) {
+            final cleanId =
+                p.id.replaceFirst(RegExp(r'^VL'), '').trim().toUpperCase();
+            if (cleanId == 'WL' || cleanId == 'LL') return false;
+            final title = p.title.trim().toLowerCase();
+            return title != 'watch later' &&
+                title != 'assistir mais tarde' &&
+                title != 'liked videos' &&
+                title != 'vídeos com gostei' &&
+                title != 'videos com gostei' &&
+                title != 'vídeos marcados com gostei';
+          }).toList()
+        : items;
     setState(() {
-      _playlists = items;
+      _playlists = filtered;
       _loading = false;
     });
   }
@@ -234,17 +255,19 @@ class _SaveOptionsSheetState extends State<SaveOptionsSheet> {
               ),
             ),
             const Divider(height: 1),
-            _OptionTile(
-              icon: CupertinoIcons.clock,
-              label: '${locals.save} ${locals.later.toLowerCase()}',
-              onTap: () => _pick(const SaveTarget(SaveTargetKind.watchLater)),
-            ),
-            _OptionTile(
-              icon: CupertinoIcons.device_phone_portrait,
-              label: locals.saveToDevice,
-              onTap: () => _pick(const SaveTarget(SaveTargetKind.deviceOnly)),
-            ),
-            const Divider(height: 1),
+            if (!widget.hideVideoDefaults) ...[
+              _OptionTile(
+                icon: CupertinoIcons.clock,
+                label: '${locals.save} ${locals.later.toLowerCase()}',
+                onTap: () => _pick(const SaveTarget(SaveTargetKind.watchLater)),
+              ),
+              _OptionTile(
+                icon: CupertinoIcons.device_phone_portrait,
+                label: locals.saveToDevice,
+                onTap: () => _pick(const SaveTarget(SaveTargetKind.deviceOnly)),
+              ),
+              const Divider(height: 1),
+            ],
             if (_loading)
               const Padding(
                 padding: EdgeInsets.all(20),

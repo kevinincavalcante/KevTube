@@ -200,6 +200,7 @@ Future<void> addKevTuneTrackToPlaylist(
     videoId: vid,
     videoTitle: item.title,
     ytService: ytService,
+    hideVideoDefaults: true,
   );
   if (target == null || !context.mounted) return;
 

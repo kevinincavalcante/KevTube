@@ -65,7 +65,7 @@ class _KevTuneShellState extends State<KevTuneShell> {
         if (_tabIndex != 0) {
           setState(() => _tabIndex = 0);
         } else {
-          appModeNotifier.value = AppMode.video;
+          setAppMode(AppMode.video);
         }
       },
       child: Scaffold(

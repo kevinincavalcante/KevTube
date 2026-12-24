@@ -236,7 +236,16 @@ class KevTuneMusicClient(
                             shelf.addProperty("title", fallbackTitle)
                         }
                         if ((shelf.getAsJsonArray("items")?.size() ?: 0) > 0) {
-                            shelves.add(shelf)
+                            val filtered = JsonArray()
+                            for (itEl in shelf.getAsJsonArray("items")) {
+                                val itObj = itEl.asObj() ?: continue
+                                if (isHiddenVideoPlaylist(itObj.str("browseId"), itObj.str("title"))) continue
+                                filtered.add(itObj)
+                            }
+                            if (filtered.size() > 0) {
+                                shelf.add("items", filtered)
+                                shelves.add(shelf)
+                            }
                         }
                     }
                 }.onFailure { Log.w(TAG, "WEB_REMIX library($id) failed: ${it.message}") }
@@ -250,25 +259,7 @@ class KevTuneMusicClient(
         }
 
         if (tv) {
-            // Quick shortcuts: Liked Music & Recent History
-            val shortcuts = JsonArray().apply {
-                add(
-                    JsonObject().apply {
-                        addProperty("kind", KIND_CARD)
-                        addProperty("title", "Liked Music")
-                        addProperty("subtitle", "YouTube Likes")
-                        addProperty("browseId", "VLLL")
-                    },
-                )
-            }
-            shelves.add(
-                JsonObject().apply {
-                    addProperty("title", "Quick access")
-                    add("items", shortcuts)
-                },
-            )
-
-            // Playlists from TV OAuth2
+            // Playlists from TV OAuth2 (excluding video-only WL / LL)
             runCatching {
                 val raw = tvAccountClient.getUserPlaylistSummaries()
                 val arr = JsonParser.parseString(raw).asJsonArray
@@ -277,6 +268,8 @@ class KevTuneMusicClient(
                     val obj = el.asObj() ?: continue
                     val pid = obj.str("id") ?: continue
                     val title = obj.str("title") ?: continue
+                    val browseId = if (pid.startsWith("VL")) pid else "VL$pid"
+                    if (isHiddenVideoPlaylist(browseId, title)) continue
                     val thumb = obj.str("thumbnailUrl")
                     val count = obj.str("videoCount") ?: obj.get("videoCount")?.toString()
                     items.add(
@@ -287,7 +280,7 @@ class KevTuneMusicClient(
                                 addProperty("subtitle", "$count tracks")
                             }
                             if (!thumb.isNullOrBlank()) addProperty("art", thumb)
-                            addProperty("browseId", if (pid.startsWith("VL")) pid else "VL$pid")
+                            addProperty("browseId", browseId)
                         },
                     )
                 }
@@ -1350,6 +1343,19 @@ class KevTuneMusicClient(
         if (o == null) return null
         for (k in keys) o.getAsJsonObject(k)?.let { return it }
         return null
+    }
+
+    private fun isHiddenVideoPlaylist(browseId: String?, title: String?): Boolean {
+        val cleanId = browseId?.removePrefix("VL")?.trim().orEmpty().uppercase(Locale.ROOT)
+        if (cleanId == "WL" || cleanId == "LL") return true
+        val normTitle = title?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        return normTitle == "watch later" ||
+            normTitle == "assistir mais tarde" ||
+            normTitle == "liked videos" ||
+            normTitle == "vídeos com gostei" ||
+            normTitle == "videos com gostei" ||
+            normTitle == "vídeos marcados com gostei" ||
+            normTitle == "liked music"
     }
 
     private fun shouldCache(browseId: String): Boolean =
