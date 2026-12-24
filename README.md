@@ -7,6 +7,14 @@ Fork do [FluxTube](https://github.com/mu-fazil-vk/FluxTube) mantendo a interface
 - **NewPipe Extractor**: alternativa on-device, usada também para páginas de canais (contagens e abas no idioma do aparelho) e playlists públicas.
 - **Invidious**: fonte remota opcional.
 
+## Capturas de tela
+
+| Início — KEVTUNE | Player — KEVTUNE | Início — KEVTUBE |
+| :---: | :---: | :---: |
+| <img src="doc/screenshots/kevtune-home.jpg" alt="KEVTUNE Início" width="240"> | <img src="doc/screenshots/kevtune-player.jpg" alt="KEVTUNE Player" width="240"> | <img src="doc/screenshots/kevtube-home.jpg" alt="KEVTUBE Início" width="240"> |
+| **Vídeo e relacionados** | **Live com chat** | **Shorts** |
+| <img src="doc/screenshots/kevtube-watch.jpg" alt="KEVTUBE Vídeo" width="240"> | <img src="doc/screenshots/kevtube-live-chat.jpg" alt="KEVTUBE Live com chat" width="240"> | <img src="doc/screenshots/kevtube-shorts.jpg" alt="KEVTUBE Shorts" width="240"> |
+
 ## Modo música integrado: KEVTUNE
 
 Toque na logo **KEVTUBE** no topo da Home para entrar no **KEVTUNE** (e na logo **KEVTUNE** para voltar aos vídeos). Você também pode definir o modo padrão ao abrir o app em *Configurações → Comum → Abrir app em* (**`KEVTUBE`**, **`KEVTUNE`** ou **`Último usado`**).
