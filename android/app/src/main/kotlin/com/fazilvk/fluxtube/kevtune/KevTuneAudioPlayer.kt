@@ -26,6 +26,7 @@ import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -71,6 +72,7 @@ class KevTuneAudioPlayer(
     private var activeFormatSampleRate: Int = 0
     private var resolveJob: Job? = null
     private var player: ExoPlayer? = null
+    private var playerErrorRetriedFor: String? = null
 
     private val positionRunnable = object : Runnable {
         override fun run() {
@@ -99,6 +101,7 @@ class KevTuneAudioPlayer(
                     .build(),
                 /* handleAudioFocus = */ true,
             )
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setHandleAudioBecomingNoisy(true)
             .build()
             .also { exo ->
@@ -127,13 +130,22 @@ class KevTuneAudioPlayer(
                         }
 
                         override fun onPlayerError(error: PlaybackException) {
-                            Log.w(TAG, "Audio playback error for $activeVideoId: ${error.message}")
+                            val vid = activeVideoId
+                            Log.w(TAG, "Audio playback error for $vid: ${error.message}")
+                            emitLog("ExoPlayer error for $vid: ${error.errorCodeName} / ${error.message}")
+                            // Re-resolve once automatically on expired URL / transient stream error.
+                            if (vid != null && playerErrorRetriedFor != vid) {
+                                playerErrorRetriedFor = vid
+                                emitLog("Auto re-resolving audio stream for $vid after player error")
+                                playVideo(vid, isRetry = true)
+                                return
+                            }
                             mainHandler.post {
                                 channel.invokeMethod(
                                     "onPlaybackError",
                                     mapOf(
-                                        "videoId" to activeVideoId,
-                                        "message" to (error.message ?: "Audio playback error"),
+                                        "videoId" to vid,
+                                        "message" to friendlyError(error.message),
                                     ),
                                 )
                             }
@@ -144,12 +156,14 @@ class KevTuneAudioPlayer(
             }
     }
 
-    fun playVideo(videoId: String) {
+    fun playVideo(videoId: String, isRetry: Boolean = false) {
         activeVideoId = videoId
         activeFormatCodec = null
         activeFormatBitrateKbps = 0
         activeFormatSampleRate = 0
+        if (!isRetry) playerErrorRetriedFor = null
         resolveJob?.cancel()
+        emitLog("playVideo($videoId, isRetry=$isRetry)")
         // Pause the shared video player so video & music never clash.
         mainHandler.post {
             runCatching { NewPipeSharedExoPlayer.get(appContext).pause() }
@@ -167,7 +181,7 @@ class KevTuneAudioPlayer(
 
         resolveJob = scope.launch(Dispatchers.IO) {
             try {
-                val raw = engine.getStreamInfo(videoId, fast = true)
+                val raw = resolveStreamWithRetry(videoId) ?: return@launch
                 if (activeVideoId != videoId) return@launch
                 val root = JsonParser.parseString(raw).asJsonObject
                 val audioArr = root.getAsJsonArray("audioStreams")
@@ -244,18 +258,69 @@ class KevTuneAudioPlayer(
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to resolve audio for $videoId: ${e.message}")
+                emitLog("resolve failed for $videoId: ${e.message}")
                 if (activeVideoId == videoId) {
                     mainHandler.post {
                         channel.invokeMethod(
                             "onPlaybackError",
                             mapOf(
                                 "videoId" to videoId,
-                                "message" to (e.message ?: "Could not load audio stream"),
+                                "message" to friendlyError(e.message),
                             ),
                         )
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Retries transient DNS/network hiccups (common during track transitions or
+     * brief Wi-Fi power-save dips): fast=true -> 800ms -> fast=true -> 1600ms -> fast=false.
+     */
+    private suspend fun resolveStreamWithRetry(videoId: String): String? {
+        val attempts = listOf(true to 0L, true to 800L, false to 1600L)
+        var lastError: Exception? = null
+        for ((index, spec) in attempts.withIndex()) {
+            val (fast, waitMs) = spec
+            if (waitMs > 0) delay(waitMs)
+            if (activeVideoId != videoId) return null
+            try {
+                return engine.getStreamInfo(videoId, fast = fast)
+            } catch (e: Exception) {
+                lastError = e
+                val msg = e.message.orEmpty()
+                emitLog("resolve attempt ${index + 1}/${attempts.size} (fast=$fast) failed for $videoId: $msg")
+                val transient = msg.contains("transport_dns", ignoreCase = true) ||
+                    msg.contains("UnknownHostException", ignoreCase = true) ||
+                    msg.contains("Unable to resolve host", ignoreCase = true) ||
+                    msg.contains("transport_failed", ignoreCase = true) ||
+                    msg.contains("timeout", ignoreCase = true) ||
+                    msg.contains("EAI_NODATA", ignoreCase = true) ||
+                    msg.contains("EOFException", ignoreCase = true)
+                if (!transient && index >= 1) break
+            }
+        }
+        throw lastError ?: IllegalStateException("Could not load audio stream")
+    }
+
+    private fun friendlyError(raw: String?): String {
+        val msg = raw.orEmpty()
+        return when {
+            msg.contains("transport_dns", true) ||
+                msg.contains("UnknownHostException", true) ||
+                msg.contains("Unable to resolve host", true) ->
+                "Sem conexão DNS no momento. Toque em play para tentar novamente."
+            msg.contains("timeout", true) ->
+                "Conexão expirou ao carregar a faixa. Toque em play para tentar novamente."
+            msg.isNotBlank() -> msg.take(140)
+            else -> "Erro ao reproduzir áudio."
+        }
+    }
+
+    private fun emitLog(message: String) {
+        mainHandler.post {
+            channel.invokeMethod("onDebugLog", mapOf("message" to message))
         }
     }
 

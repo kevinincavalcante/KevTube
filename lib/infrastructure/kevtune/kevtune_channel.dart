@@ -24,6 +24,7 @@ class KevTuneChannel {
   static KevTunePlaybackCallback? onPlaybackState;
   static void Function(String? videoId)? onTrackEnded;
   static void Function(String? videoId, String message)? onPlaybackError;
+  static void Function(String message)? onDebugLog;
 
   static void ensureCallbacksRegistered() {
     if (_handlerRegistered) return;
@@ -49,6 +50,9 @@ class KevTuneChannel {
             args?['videoId'] as String?,
             (args?['message'] as String?) ?? 'Playback error',
           );
+        case 'onDebugLog':
+          final msg = args?['message'] as String?;
+          if (msg != null && msg.isNotEmpty) onDebugLog?.call(msg);
       }
     });
   }

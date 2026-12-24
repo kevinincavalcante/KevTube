@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:fluxtube/core/services/audio_handler_service.dart';
+import 'package:fluxtube/core/services/log_collector.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
 
@@ -19,6 +20,7 @@ class KevTunePlayerController extends ChangeNotifier {
     KevTuneChannel.onPlaybackState = _handleNativeState;
     KevTuneChannel.onTrackEnded = _handleTrackEnded;
     KevTuneChannel.onPlaybackError = _handlePlaybackError;
+    KevTuneChannel.onDebugLog = (msg) => LogCollector().log(msg, tag: 'KEVTUNE');
   }
 
   final List<KevTuneItem> _queue = [];
@@ -266,9 +268,13 @@ class KevTunePlayerController extends ChangeNotifier {
   }
 
   Future<void> togglePlayPause() async {
-    if (!hasTrack) return;
+    final track = currentTrack;
+    if (track == null) return;
     if (_isPlaying) {
       await KevTuneChannel.pause();
+    } else if (_error != null) {
+      // Retry resolving the current track when the user taps Play after an error.
+      await playItem(track, queueContext: _queue, autoRadio: false);
     } else {
       _bindMediaSession();
       await KevTuneChannel.resume();
@@ -405,6 +411,10 @@ class KevTunePlayerController extends ChangeNotifier {
     _isBuffering = false;
     _isPlaying = false;
     _error = message;
+    LogCollector().log(
+      'Playback error (${videoId ?? "?"}): $message',
+      tag: 'KEVTUNE',
+    );
     notifyListeners();
   }
 
