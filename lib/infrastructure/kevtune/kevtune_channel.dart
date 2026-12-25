@@ -24,6 +24,9 @@ class KevTuneChannel {
   static KevTunePlaybackCallback? onPlaybackState;
   static void Function(String? videoId)? onTrackEnded;
   static void Function(String? videoId, String message)? onPlaybackError;
+  // Network-recovery wait (MeetTube semantics): the engine keeps retrying and
+  // resumes on its own; the UI shows a gentle "waiting" notice meanwhile.
+  static void Function(String? videoId, String message)? onPlaybackWaiting;
   static void Function(String message)? onDebugLog;
 
   static void ensureCallbacksRegistered() {
@@ -49,6 +52,11 @@ class KevTuneChannel {
           onPlaybackError?.call(
             args?['videoId'] as String?,
             (args?['message'] as String?) ?? 'Playback error',
+          );
+        case 'onPlaybackWaiting':
+          onPlaybackWaiting?.call(
+            args?['videoId'] as String?,
+            (args?['message'] as String?) ?? 'Waiting for the network…',
           );
         case 'onDebugLog':
           final msg = args?['message'] as String?;

@@ -74,6 +74,21 @@ class KevTuneAudioPlayer(
     private var player: ExoPlayer? = null
     private var playerErrorRetriedFor: String? = null
 
+    /**
+     * Position to resume at when the audio source is (re)applied: set when a
+     * playback error interrupts a track mid-play (network death on the road),
+     * consumed by [applyResolvedStream], cleared on a fresh track request.
+     */
+    @Volatile
+    private var pendingResumePositionMs: Long = 0L
+
+    /** Player errors worth waiting the network out for (IO/connection family). */
+    private val networkPlayerErrorCodes = setOf(
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+    )
+
     private val positionRunnable = object : Runnable {
         override fun run() {
             emitState()
@@ -133,10 +148,16 @@ class KevTuneAudioPlayer(
                             val vid = activeVideoId
                             Log.w(TAG, "Audio playback error for $vid: ${error.message}")
                             emitLog("ExoPlayer error for $vid: ${error.errorCodeName} / ${error.message}")
-                            // Re-resolve once automatically on expired URL / transient stream error.
-                            if (vid != null && playerErrorRetriedFor != vid) {
-                                playerErrorRetriedFor = vid
-                                emitLog("Auto re-resolving audio stream for $vid after player error")
+                            if (vid == null) return
+                            val alreadyRetried = playerErrorRetriedFor == vid
+                            val networkError = error.errorCode in networkPlayerErrorCodes
+                            // Re-resolve once on expired URL / transient stream error, and
+                            // indefinitely on network-class failures - keeping the position
+                            // so a network-death recovery resumes mid-track.
+                            if (!alreadyRetried || networkError) {
+                                if (!alreadyRetried) playerErrorRetriedFor = vid
+                                pendingResumePositionMs = player?.currentPosition ?: 0L
+                                emitLog("Auto re-resolving audio stream for $vid after player error (network=$networkError)")
                                 playVideo(vid, isRetry = true)
                                 return
                             }
@@ -161,7 +182,10 @@ class KevTuneAudioPlayer(
         activeFormatCodec = null
         activeFormatBitrateKbps = 0
         activeFormatSampleRate = 0
-        if (!isRetry) playerErrorRetriedFor = null
+        if (!isRetry) {
+            playerErrorRetriedFor = null
+            pendingResumePositionMs = 0L
+        }
         resolveJob?.cancel()
         emitLog("playVideo($videoId, isRetry=$isRetry)")
         // Pause the shared video player so video & music never clash.
@@ -183,83 +207,149 @@ class KevTuneAudioPlayer(
             try {
                 val raw = resolveStreamWithRetry(videoId) ?: return@launch
                 if (activeVideoId != videoId) return@launch
-                val root = JsonParser.parseString(raw).asJsonObject
-                val audioArr = root.getAsJsonArray("audioStreams")
-
-                var bestUrl: String? = null
-                var bestScore = -1
-                var bestCodec: String? = null
-                var bestBitrateKbps = 0
-                var bestSampleRate = 0
-                if (audioArr != null) {
-                    for (el in audioArr) {
-                        if (!el.isJsonObject) continue
-                        val obj = el.asJsonObject
-                        val url = obj.get("url")?.takeIf { it.isJsonPrimitive }?.asString
-                            ?.takeIf { it.isNotBlank() } ?: continue
-                        val bitrate = obj.get("bitrate")
-                            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
-                            ?: obj.get("averageBitrate")
-                                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
-                                ?.times(1000)
-                            ?: 0
-                        val mime = obj.get("mimeType")
-                            ?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
-                        val codecRaw = obj.get("codec")
-                            ?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
-                        val sampleRate = obj.get("audioSampleRate")
-                            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
-                            ?: obj.get("audioSampleRate")
-                                ?.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull()
-                            ?: 0
-                        // Slight preference for AAC/M4A compatibility at comparable bitrate,
-                        // otherwise highest bitrate (Opus/WebM works great on Media3).
-                        val score = bitrate + if (mime.contains("mp4")) 5_000 else 0
-                        if (score > bestScore) {
-                            bestScore = score
-                            bestUrl = url
-                            bestCodec = when {
-                                codecRaw.contains("opus", true) || mime.contains("webm", true) -> "OPUS"
-                                codecRaw.contains("mp4a", true) || mime.contains("mp4", true) -> "AAC"
-                                codecRaw.isNotBlank() -> codecRaw.uppercase().substringBefore('.')
-                                else -> null
-                            }
-                            bestBitrateKbps = if (bitrate > 0) (bitrate / 1000) else 0
-                            bestSampleRate = sampleRate
-                        }
-                    }
-                }
-                if (bestUrl == null) {
-                    // Fallback to a muxed stream if no audio-only format exists.
-                    val muxed = root.getAsJsonArray("videoStreams")
-                    bestUrl = muxed?.firstOrNull()
-                        ?.takeIf { it.isJsonObject }?.asJsonObject
-                        ?.get("url")?.takeIf { it.isJsonPrimitive }?.asString
-                }
-                if (bestUrl.isNullOrBlank()) {
-                    throw IllegalStateException("No playable audio stream for $videoId")
-                }
-
-                activeFormatCodec = bestCodec
-                activeFormatBitrateKbps = bestBitrateKbps
-                activeFormatSampleRate = bestSampleRate
-
-                val registeredUa = StreamClientRegistry.get(videoId)?.second ?: DEFAULT_UA
-                mainHandler.post {
-                    if (activeVideoId != videoId) return@post
-                    httpDataSourceFactory.setUserAgent(registeredUa)
-                    val exo = ensurePlayer()
-                    val source = mediaSourceFactory.createMediaSource(MediaItem.fromUri(Uri.parse(bestUrl)))
-                    exo.setMediaSource(source, 0L)
-                    exo.playWhenReady = true
-                    exo.prepare()
-                    scheduleUpdates()
-                    emitState()
-                }
+                applyResolvedStream(videoId, raw)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to resolve audio for $videoId: ${e.message}")
                 emitLog("resolve failed for $videoId: ${e.message}")
-                if (activeVideoId == videoId) {
+                if (activeVideoId != videoId) return@launch
+                if (isNetworkFailure(e)) {
+                    // MeetTube-style recovery: stay quiet and keep retrying
+                    // until the connection comes back, however long that is,
+                    // instead of surfacing an error that needs a manual play.
+                    awaitNetworkAndResolve(videoId)
+                    return@launch
+                }
+                mainHandler.post {
+                    channel.invokeMethod(
+                        "onPlaybackError",
+                        mapOf(
+                            "videoId" to videoId,
+                            "message" to friendlyError(e.message),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Parse + source application shared by the fresh resolve and the network-recovery loop. */
+    private suspend fun applyResolvedStream(videoId: String, raw: String) {
+        val root = JsonParser.parseString(raw).asJsonObject
+        val audioArr = root.getAsJsonArray("audioStreams")
+
+        var bestUrl: String? = null
+        var bestScore = -1
+        var bestCodec: String? = null
+        var bestBitrateKbps = 0
+        var bestSampleRate = 0
+        if (audioArr != null) {
+            for (el in audioArr) {
+                if (!el.isJsonObject) continue
+                val obj = el.asJsonObject
+                val url = obj.get("url")?.takeIf { it.isJsonPrimitive }?.asString
+                    ?.takeIf { it.isNotBlank() } ?: continue
+                val bitrate = obj.get("bitrate")
+                    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
+                    ?: obj.get("averageBitrate")
+                        ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
+                        ?.times(1000)
+                    ?: 0
+                val mime = obj.get("mimeType")
+                    ?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+                val codecRaw = obj.get("codec")
+                    ?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+                val sampleRate = obj.get("audioSampleRate")
+                    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
+                    ?: obj.get("audioSampleRate")
+                        ?.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull()
+                    ?: 0
+                // Slight preference for AAC/M4A compatibility at comparable bitrate,
+                // otherwise highest bitrate (Opus/WebM works great on Media3).
+                val score = bitrate + if (mime.contains("mp4")) 5_000 else 0
+                if (score > bestScore) {
+                    bestScore = score
+                    bestUrl = url
+                    bestCodec = when {
+                        codecRaw.contains("opus", true) || mime.contains("webm", true) -> "OPUS"
+                        codecRaw.contains("mp4a", true) || mime.contains("mp4", true) -> "AAC"
+                        codecRaw.isNotBlank() -> codecRaw.uppercase().substringBefore('.')
+                        else -> null
+                    }
+                    bestBitrateKbps = if (bitrate > 0) (bitrate / 1000) else 0
+                    bestSampleRate = sampleRate
+                }
+            }
+        }
+        if (bestUrl == null) {
+            // Fallback to a muxed stream if no audio-only format exists.
+            val muxed = root.getAsJsonArray("videoStreams")
+            bestUrl = muxed?.firstOrNull()
+                ?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("url")?.takeIf { it.isJsonPrimitive }?.asString
+        }
+        if (bestUrl.isNullOrBlank()) {
+            throw IllegalStateException("No playable audio stream for $videoId")
+        }
+
+        activeFormatCodec = bestCodec
+        activeFormatBitrateKbps = bestBitrateKbps
+        activeFormatSampleRate = bestSampleRate
+
+        val registeredUa = StreamClientRegistry.get(videoId)?.second ?: DEFAULT_UA
+        mainHandler.post {
+            if (activeVideoId != videoId) return@post
+            httpDataSourceFactory.setUserAgent(registeredUa)
+            val exo = ensurePlayer()
+            val source = mediaSourceFactory.createMediaSource(MediaItem.fromUri(Uri.parse(bestUrl)))
+            // A network-death recovery resumes where the track cut off; a
+            // fresh request starts from the top.
+            val resumeAt = pendingResumePositionMs
+            pendingResumePositionMs = 0L
+            exo.setMediaSource(source, resumeAt.coerceAtLeast(0L))
+            exo.playWhenReady = true
+            exo.prepare()
+            scheduleUpdates()
+            emitState()
+        }
+    }
+
+    /**
+     * MeetTube's network-recovery semantics (DefaultNetworkRecoveryWatcher
+     * + ErrorFixerController.armConnectivityRetry, adapted for music): when
+     * the failure is network-related, keep retrying the resolve until the
+     * connection comes back - however long that takes - and resume where the
+     * track cut off. Runs inside the track's resolveJob, so a stop() or a
+     * different track selection cancels it.
+     */
+    private suspend fun awaitNetworkAndResolve(videoId: String) {
+        val resumeAt = pendingResumePositionMs
+        mainHandler.post {
+            channel.invokeMethod(
+                "onPlaybackWaiting",
+                mapOf(
+                    "videoId" to videoId,
+                    "message" to "Sem internet. A música volta sozinha quando a conexão voltar.",
+                ),
+            )
+        }
+        var cycle = 0
+        while (activeVideoId == videoId) {
+            cycle++
+            // Probe quickly at first, then settle into a slow poll; the resolve
+            // itself is the connectivity probe (the engine has to hit DNS).
+            delay(if (cycle == 1) 5_000L else 15_000L)
+            if (activeVideoId != videoId) return
+            try {
+                val raw = resolveStreamWithRetry(videoId)
+                if (activeVideoId != videoId) return
+                raw ?: return
+                if (pendingResumePositionMs == 0L) pendingResumePositionMs = resumeAt
+                emitLog("network recovered for $videoId after $cycle wait cycle(s); resuming playback")
+                applyResolvedStream(videoId, raw)
+                return
+            } catch (e: Exception) {
+                emitLog("recovery cycle $cycle for $videoId failed: ${e.message.orEmpty()}")
+                if (!isNetworkFailure(e)) {
                     mainHandler.post {
                         channel.invokeMethod(
                             "onPlaybackError",
@@ -269,9 +359,27 @@ class KevTuneAudioPlayer(
                             ),
                         )
                     }
+                    return
                 }
             }
         }
+    }
+
+    /** DNS/offline/transport-class failures are worth waiting the network out for. */
+    private fun isNetworkFailure(e: Exception): Boolean {
+        val msg = e.message.orEmpty()
+        return msg.contains("transport_dns", true) ||
+            msg.contains("UnknownHostException", true) ||
+            msg.contains("Unable to resolve host", true) ||
+            msg.contains("transport_failed", true) ||
+            msg.contains("timeout", true) ||
+            msg.contains("EAI_NODATA", true) ||
+            msg.contains("EOFException", true) ||
+            msg.contains("Network is unreachable", true) ||
+            msg.contains("ENETUNREACH", true) ||
+            msg.contains("Connection refused", true) ||
+            msg.contains("ECONNREFUSED", true) ||
+            msg.contains("ECONNRESET", true)
     }
 
     /**

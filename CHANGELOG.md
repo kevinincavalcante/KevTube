@@ -4,6 +4,8 @@
 
 ###### KevTune
 
+- Network-death recovery, MeetTube-style: when the connection drops mid-track (or a track is started offline), the engine now keeps retrying its own resolve every 15s instead of showing "Sem conexão DNS — toque em play", and resumes automatically from where the track cut off the moment the network is back — however long the outage lasts. The full player shows a gentle "Sem internet. A música volta sozinha…" notice with a spinner while waiting; hard errors stay only for genuinely unplayable tracks.
+
 - Back on the KevTune home tab (startup mode set to KevTune) now minimizes the app the Spotify/Amazon Music way: playback keeps running with sound and the media notification keeps its controls, and the app's state is preserved for when it is reopened. Ending playback happens only when the user swipes the app away from Recents (the task-removed path stops the audio service).
 
 - Back on the KevTune home tab (startup mode set to KevTune) now tears down playback through the audio_service handler — controller state, queue and the media notification — before closing the app. Stopping only the raw audio channel left the foreground media session "playing": the audio cut, but progress kept ticking and the notification stayed, making the app look like it kept playing muted.

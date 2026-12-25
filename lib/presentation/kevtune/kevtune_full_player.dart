@@ -315,6 +315,31 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
                             fontSize: 12,
                           ),
                         ),
+                      )
+                    else if (player.waitingMessage != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          children: [
+                            const SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                player.waitingMessage!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: KevTuneColors.accent,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     // Title + artist on the left (tap returns from Lyrics/Queue to cover),
                     // circular glass Like & More on the right

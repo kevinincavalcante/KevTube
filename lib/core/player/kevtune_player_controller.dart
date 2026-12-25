@@ -20,6 +20,7 @@ class KevTunePlayerController extends ChangeNotifier {
     KevTuneChannel.onPlaybackState = _handleNativeState;
     KevTuneChannel.onTrackEnded = _handleTrackEnded;
     KevTuneChannel.onPlaybackError = _handlePlaybackError;
+    KevTuneChannel.onPlaybackWaiting = _handlePlaybackWaiting;
     KevTuneChannel.onDebugLog = (msg) => LogCollector().log(msg, tag: 'KEVTUNE');
   }
 
@@ -33,6 +34,9 @@ class KevTunePlayerController extends ChangeNotifier {
   KevTuneRepeatMode _repeat = KevTuneRepeatMode.off;
   double _speed = 1.0;
   String? _error;
+  /// Network-recovery notice from the engine ("Sem internet. A música volta
+  /// sozinha…"): cleared as soon as real playback state arrives.
+  String? _waitingMessage;
   String? _audioCodec;
   int _audioBitrateKbps = 0;
   int _audioSampleRateHz = 0;
@@ -129,6 +133,7 @@ class KevTunePlayerController extends ChangeNotifier {
     if (vid == null || vid.isEmpty) return;
 
     _error = null;
+    _waitingMessage = null;
     if (queueContext != null && queueContext.isNotEmpty) {
       final playable = queueContext.where((e) => e.isPlayable).toList();
       _queue
@@ -386,7 +391,10 @@ class KevTunePlayerController extends ChangeNotifier {
     if (codec != null && codec.isNotEmpty) _audioCodec = codec;
     if (bitrateKbps > 0) _audioBitrateKbps = bitrateKbps;
     if (sampleRateHz > 0) _audioSampleRateHz = sampleRateHz;
-    if (playing) _error = null;
+    if (playing) {
+      _error = null;
+      _waitingMessage = null;
+    }
     notifyListeners();
 
     final handler = getAudioHandler();
@@ -401,6 +409,30 @@ class KevTunePlayerController extends ChangeNotifier {
     }
   }
 
+  /// The engine lost the network mid-track and is now retrying on its own:
+  /// show the gentle waiting notice instead of a hard error.
+  void _handlePlaybackWaiting(String? videoId, String message) {
+    if (videoId != null && currentTrack?.videoId != videoId) return;
+    _isBuffering = true;
+    _isPlaying = false;
+    _error = null;
+    _waitingMessage = message;
+    notifyListeners();
+
+    final handler = getAudioHandler();
+    if (handler != null) {
+      unawaited(handler.updateExternalPlaybackState(
+        playing: false,
+        position: _position,
+        duration: _duration,
+        buffering: true,
+        speed: _speed,
+      ));
+    }
+  }
+
+  String? get waitingMessage => _waitingMessage;
+
   void _handleTrackEnded(String? videoId) {
     if (_repeat == KevTuneRepeatMode.one) return;
     unawaited(skipNext());
@@ -410,6 +442,7 @@ class KevTunePlayerController extends ChangeNotifier {
     if (videoId != null && currentTrack?.videoId != videoId) return;
     _isBuffering = false;
     _isPlaying = false;
+    _waitingMessage = null;
     _error = message;
     LogCollector().log(
       'Playback error (${videoId ?? "?"}): $message',
