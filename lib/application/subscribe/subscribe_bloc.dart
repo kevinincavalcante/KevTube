@@ -52,7 +52,13 @@ class SubscribeBloc extends Bloc<SubscribeEvent, SubscribeState> {
 
     // add subscribed channel data to local storage
     on<AddSubscribe>((event, emit) async {
-      emit(state.copyWith(subscribeStatus: ApiStatus.loading));
+      // A bulk import (FUTO account sync) fires many of these back to back:
+      // flashing the full-screen skeleton on every add makes the channels
+      // screen blink. Only show loading while there is no list to keep.
+      final hasChannels = state.subscribedChannels.isNotEmpty;
+      emit(state.copyWith(
+          subscribeStatus:
+              hasChannels ? state.subscribeStatus : ApiStatus.loading));
 
       final _result = await _subscribeServices.addSubscriberInfo(
           subscribeInfo: event.channelInfo, profileName: event.profileName);
@@ -65,6 +71,33 @@ class SubscribeBloc extends Bloc<SubscribeEvent, SubscribeState> {
       add(CheckSubscribeInfo(id: event.channelInfo.id, profileName: event.profileName));
       // Note: Don't call GetAllSubscribeList here - it's already updated by addSubscriberInfo
       // and calling it would sync oldList, preventing the home screen from detecting the change
+    });
+
+    // bulk-import channels (account subscription sync): write every channel,
+    // then swap the whole list in a single emission - no per-channel loading
+    // flashes on the subscriptions screen and only one Home feed refresh.
+    on<AddSubscribeBulk>((event, emit) async {
+      final hasChannels = state.subscribedChannels.isNotEmpty;
+      emit(state.copyWith(
+          subscribeStatus:
+              hasChannels ? state.subscribeStatus : ApiStatus.loading));
+
+      List<Subscribe>? merged;
+      for (final channel in event.channels) {
+        final _result = await _subscribeServices.addSubscriberInfo(
+            subscribeInfo: channel, profileName: event.profileName);
+        // Keep the last successful full-list response; failures leave it as-is.
+        merged = _result.fold<List<Subscribe>?>(
+            (MainFailure f) => merged,
+            (List<Subscribe> resp) => resp);
+      }
+
+      if (merged != null) {
+        emit(state.copyWith(
+            subscribeStatus: ApiStatus.loaded, subscribedChannels: merged));
+      } else if (!hasChannels) {
+        emit(state.copyWith(subscribeStatus: ApiStatus.error));
+      }
     });
 
     // delete channel data from local storage

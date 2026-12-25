@@ -20,6 +20,8 @@ mixin _$SubscribeEvent {
   TResult when<TResult extends Object?>({
     required TResult Function(Subscribe channelInfo, String profileName)
         addSubscribe,
+    required TResult Function(List<Subscribe> channels, String profileName)
+        addSubscribeBulk,
     required TResult Function(String id, String profileName)
         deleteSubscribeInfo,
     required TResult Function(String profileName) getAllSubscribeList,
@@ -31,6 +33,8 @@ mixin _$SubscribeEvent {
   @optionalTypeArgs
   TResult? whenOrNull<TResult extends Object?>({
     TResult? Function(Subscribe channelInfo, String profileName)? addSubscribe,
+    TResult? Function(List<Subscribe> channels, String profileName)?
+        addSubscribeBulk,
     TResult? Function(String id, String profileName)? deleteSubscribeInfo,
     TResult? Function(String profileName)? getAllSubscribeList,
     TResult? Function(String id, String profileName)? checkSubscribeInfo,
@@ -41,6 +45,8 @@ mixin _$SubscribeEvent {
   @optionalTypeArgs
   TResult maybeWhen<TResult extends Object?>({
     TResult Function(Subscribe channelInfo, String profileName)? addSubscribe,
+    TResult Function(List<Subscribe> channels, String profileName)?
+        addSubscribeBulk,
     TResult Function(String id, String profileName)? deleteSubscribeInfo,
     TResult Function(String profileName)? getAllSubscribeList,
     TResult Function(String id, String profileName)? checkSubscribeInfo,
@@ -52,6 +58,7 @@ mixin _$SubscribeEvent {
   @optionalTypeArgs
   TResult map<TResult extends Object?>({
     required TResult Function(AddSubscribe value) addSubscribe,
+    required TResult Function(AddSubscribeBulk value) addSubscribeBulk,
     required TResult Function(DeleteSubscribeInfo value) deleteSubscribeInfo,
     required TResult Function(GetAllSubscribeList value) getAllSubscribeList,
     required TResult Function(CheckSubscribeInfo value) checkSubscribeInfo,
@@ -62,6 +69,7 @@ mixin _$SubscribeEvent {
   @optionalTypeArgs
   TResult? mapOrNull<TResult extends Object?>({
     TResult? Function(AddSubscribe value)? addSubscribe,
+    TResult? Function(AddSubscribeBulk value)? addSubscribeBulk,
     TResult? Function(DeleteSubscribeInfo value)? deleteSubscribeInfo,
     TResult? Function(GetAllSubscribeList value)? getAllSubscribeList,
     TResult? Function(CheckSubscribeInfo value)? checkSubscribeInfo,
@@ -71,6 +79,7 @@ mixin _$SubscribeEvent {
   @optionalTypeArgs
   TResult maybeMap<TResult extends Object?>({
     TResult Function(AddSubscribe value)? addSubscribe,
+    TResult Function(AddSubscribeBulk value)? addSubscribeBulk,
     TResult Function(DeleteSubscribeInfo value)? deleteSubscribeInfo,
     TResult Function(GetAllSubscribeList value)? getAllSubscribeList,
     TResult Function(CheckSubscribeInfo value)? checkSubscribeInfo,
@@ -277,6 +286,204 @@ abstract class AddSubscribe implements SubscribeEvent {
   /// with the given fields replaced by the non-null parameter values.
   @JsonKey(includeFromJson: false, includeToJson: false)
   _$$AddSubscribeImplCopyWith<_$AddSubscribeImpl> get copyWith =>
+      throw _privateConstructorUsedError;
+}
+
+/// @nodoc
+abstract class _$$AddSubscribeBulkImplCopyWith<$Res> {
+  factory _$$AddSubscribeBulkImplCopyWith(_$AddSubscribeBulkImpl value,
+          $Res Function(_$AddSubscribeBulkImpl) then) =
+      __$$AddSubscribeBulkImplCopyWithImpl<$Res>;
+  @useResult
+  $Res call({List<Subscribe> channels, String profileName});
+}
+
+/// @nodoc
+class __$$AddSubscribeBulkImplCopyWithImpl<$Res>
+    extends _$SubscribeEventCopyWithImpl<$Res, _$AddSubscribeBulkImpl>
+    implements _$$AddSubscribeBulkImplCopyWith<$Res> {
+  __$$AddSubscribeBulkImplCopyWithImpl(_$AddSubscribeBulkImpl _value,
+      $Res Function(_$AddSubscribeBulkImpl) _then)
+      : super(_value, _then);
+
+  /// Create a copy of SubscribeEvent
+  /// with the given fields replaced by the non-null parameter values.
+  @pragma('vm:prefer-inline')
+  @override
+  $Res call({
+    Object? channels = null,
+    Object? profileName = null,
+  }) {
+    return _then(_$AddSubscribeBulkImpl(
+      channels: null == channels
+          ? _value._channels
+          : channels // ignore: cast_nullable_to_non_nullable
+              as List<Subscribe>,
+      profileName: null == profileName
+          ? _value.profileName
+          : profileName // ignore: cast_nullable_to_non_nullable
+              as String,
+    ));
+  }
+}
+
+/// @nodoc
+
+class _$AddSubscribeBulkImpl implements AddSubscribeBulk {
+  const _$AddSubscribeBulkImpl(
+      {required final List<Subscribe> channels,
+      this.profileName = 'default'})
+      : _channels = channels;
+
+  final List<Subscribe> _channels;
+  @override
+  List<Subscribe> get channels {
+    if (_channels is EqualUnmodifiableListView) return _channels;
+    // ignore: implicit_dynamic_type
+    return EqualUnmodifiableListView(_channels);
+  }
+
+  @override
+  @JsonKey()
+  final String profileName;
+
+  @override
+  String toString() {
+    return 'SubscribeEvent.addSubscribeBulk(channels: $channels, profileName: $profileName)';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is _$AddSubscribeBulkImpl &&
+            const DeepCollectionEquality()
+                .equals(other._channels, _channels) &&
+            (identical(other.profileName, profileName) ||
+                other.profileName == profileName));
+  }
+
+  @override
+  int get hashCode => Object.hash(runtimeType,
+      const DeepCollectionEquality().hash(_channels), profileName);
+
+  /// Create a copy of SubscribeEvent
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  @override
+  @pragma('vm:prefer-inline')
+  _$$AddSubscribeBulkImplCopyWith<_$AddSubscribeBulkImpl> get copyWith =>
+      __$$AddSubscribeBulkImplCopyWithImpl<_$AddSubscribeBulkImpl>(
+          this, _$identity);
+
+  @override
+  @optionalTypeArgs
+  TResult when<TResult extends Object?>({
+    required TResult Function(Subscribe channelInfo, String profileName)
+        addSubscribe,
+    required TResult Function(List<Subscribe> channels, String profileName)
+        addSubscribeBulk,
+    required TResult Function(String id, String profileName)
+        deleteSubscribeInfo,
+    required TResult Function(String profileName) getAllSubscribeList,
+    required TResult Function(String id, String profileName) checkSubscribeInfo,
+    required TResult Function(List<Subscribe> subscribedChannels)
+        updateSubscribeOldList,
+  }) {
+    return addSubscribeBulk(channels, profileName);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? whenOrNull<TResult extends Object?>({
+    TResult? Function(Subscribe channelInfo, String profileName)? addSubscribe,
+    TResult? Function(List<Subscribe> channels, String profileName)?
+        addSubscribeBulk,
+    TResult? Function(String id, String profileName)? deleteSubscribeInfo,
+    TResult? Function(String profileName)? getAllSubscribeList,
+    TResult? Function(String id, String profileName)? checkSubscribeInfo,
+    TResult? Function(List<Subscribe> subscribedChannels)?
+        updateSubscribeOldList,
+  }) {
+    return addSubscribeBulk?.call(channels, profileName);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeWhen<TResult extends Object?>({
+    TResult Function(Subscribe channelInfo, String profileName)? addSubscribe,
+    TResult Function(List<Subscribe> channels, String profileName)?
+        addSubscribeBulk,
+    TResult Function(String id, String profileName)? deleteSubscribeInfo,
+    TResult Function(String profileName)? getAllSubscribeList,
+    TResult Function(String id, String profileName)? checkSubscribeInfo,
+    TResult Function(List<Subscribe> subscribedChannels)?
+        updateSubscribeOldList,
+    required TResult orElse(),
+  }) {
+    if (addSubscribeBulk != null) {
+      return addSubscribeBulk(channels, profileName);
+    }
+    return orElse();
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult map<TResult extends Object?>({
+    required TResult Function(AddSubscribe value) addSubscribe,
+    required TResult Function(AddSubscribeBulk value) addSubscribeBulk,
+    required TResult Function(DeleteSubscribeInfo value) deleteSubscribeInfo,
+    required TResult Function(GetAllSubscribeList value) getAllSubscribeList,
+    required TResult Function(CheckSubscribeInfo value) checkSubscribeInfo,
+    required TResult Function(UpdateSubscribeOldList value)
+        updateSubscribeOldList,
+  }) {
+    return addSubscribeBulk(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult? mapOrNull<TResult extends Object?>({
+    TResult? Function(AddSubscribe value)? addSubscribe,
+    TResult? Function(AddSubscribeBulk value)? addSubscribeBulk,
+    TResult? Function(DeleteSubscribeInfo value)? deleteSubscribeInfo,
+    TResult? Function(GetAllSubscribeList value)? getAllSubscribeList,
+    TResult? Function(CheckSubscribeInfo value)? checkSubscribeInfo,
+    TResult? Function(UpdateSubscribeOldList value)? updateSubscribeOldList,
+  }) {
+    return addSubscribeBulk?.call(this);
+  }
+
+  @override
+  @optionalTypeArgs
+  TResult maybeMap<TResult extends Object?>({
+    TResult Function(AddSubscribe value)? addSubscribe,
+    TResult Function(AddSubscribeBulk value)? addSubscribeBulk,
+    TResult Function(DeleteSubscribeInfo value)? deleteSubscribeInfo,
+    TResult Function(GetAllSubscribeList value)? getAllSubscribeList,
+    TResult Function(CheckSubscribeInfo value)? checkSubscribeInfo,
+    TResult Function(UpdateSubscribeOldList value)? updateSubscribeOldList,
+    required TResult orElse(),
+  }) {
+    if (addSubscribeBulk != null) {
+      return addSubscribeBulk(this);
+    }
+    return orElse();
+  }
+}
+
+abstract class AddSubscribeBulk implements SubscribeEvent {
+  const factory AddSubscribeBulk(
+      {required final List<Subscribe> channels,
+      final String profileName}) = _$AddSubscribeBulkImpl;
+
+  List<Subscribe> get channels;
+  String get profileName;
+
+  /// Create a copy of SubscribeEvent
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  _$$AddSubscribeBulkImplCopyWith<_$AddSubscribeBulkImpl> get copyWith =>
       throw _privateConstructorUsedError;
 }
 

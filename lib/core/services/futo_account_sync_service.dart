@@ -189,7 +189,7 @@ class FutoAccountSyncService {
     return url.split('=').last;
   }
 
-  Future<int> syncSubscriptions(BuildContext context, {int maxNew = 25}) async {
+  Future<int> syncSubscriptions(BuildContext context, {int maxNew = 200}) async {
     if (_syncingSubs) return 0;
     final settingsState = context.read<SettingsBloc>().state;
     if (!_isSupportedService(settingsState.ytService)) return 0;
@@ -234,6 +234,7 @@ class FutoAccountSyncService {
       }
 
       var added = 0;
+      final imported = <Subscribe>[];
       const chunkSize = 4;
       for (var i = 0; i < targets.length; i += chunkSize) {
         final chunk = targets.skip(i).take(chunkSize).toList();
@@ -260,13 +261,20 @@ class FutoAccountSyncService {
         if (!context.mounted) break;
         for (final sub in resolved) {
           if (existingIds.add(sub.id)) {
-            subscribeBloc.add(SubscribeEvent.addSubscribe(
-              channelInfo: sub,
-              profileName: profileName,
-            ));
+            imported.add(sub);
             added++;
           }
         }
+      }
+
+      // One bulk emission: a single list swap instead of one bloc event per
+      // channel, so the subscriptions screen does not blink channel-by-channel
+      // and the Home feed refresh fires once, not once per import.
+      if (imported.isNotEmpty && context.mounted) {
+        subscribeBloc.add(SubscribeEvent.addSubscribeBulk(
+          channels: imported,
+          profileName: profileName,
+        ));
       }
 
       LogCollector().log(

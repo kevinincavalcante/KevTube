@@ -2,6 +2,10 @@
 
 ### v0.10.3
 
+###### KevTube
+
+- Fixed the subscriptions screen blinking like a refresh loop while the signed-in account's channels were being pulled: the import no longer fires a bloc event per channel (each one flashed the full-screen skeleton and triggered a Home feed re-fetch); all missing channels are resolved (capped at 200 per pass instead of 25, so a large account catches up in one pass instead of drip-feeding 25 per visit) and the list swaps in a single emission. The skeleton also only shows while there is nothing to display yet, instead of on every list update.
+
 ###### KevTune
 
 - MeetTube behavior: tapping the artist name in the full player now opens the artist's page (pushed over the player — back returns to the music), using the artist browseId YouTube already ships with the track's byline; when a track has no artist link, the name stays plain text.

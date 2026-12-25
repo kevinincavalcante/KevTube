@@ -6,6 +6,10 @@ class SubscribeEvent with _$SubscribeEvent {
     required Subscribe channelInfo,
     @Default('default') String profileName,
   }) = AddSubscribe;
+  const factory SubscribeEvent.addSubscribeBulk({
+    required List<Subscribe> channels,
+    @Default('default') String profileName,
+  }) = AddSubscribeBulk;
   const factory SubscribeEvent.deleteSubscribeInfo({
     required String id,
     @Default('default') String profileName,

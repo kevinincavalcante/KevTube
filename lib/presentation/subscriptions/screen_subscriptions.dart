@@ -297,9 +297,13 @@ class _ScreenSubscriptionsState extends State<ScreenSubscriptions>
           builder: (context, subscribeState) {
             final channels =
                 _filterAndSortChannels(subscribeState.subscribedChannels);
+            // Skeleton only while there is nothing to show yet: a hard
+            // loading state on every list update made the screen blink
+            // during the account subscription sync (channel-by-channel).
             final isLoading =
-                subscribeState.subscribeStatus == ApiStatus.loading ||
-                    subscribeState.subscribeStatus == ApiStatus.initial;
+                subscribeState.subscribeStatus == ApiStatus.initial ||
+                    (subscribeState.subscribeStatus == ApiStatus.loading &&
+                        subscribeState.subscribedChannels.isEmpty);
 
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
