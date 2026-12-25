@@ -192,6 +192,8 @@ class _$AddSubscribeImpl implements AddSubscribe {
   TResult when<TResult extends Object?>({
     required TResult Function(Subscribe channelInfo, String profileName)
         addSubscribe,
+    required TResult Function(List<Subscribe> channels, String profileName)
+        addSubscribeBulk,
     required TResult Function(String id, String profileName)
         deleteSubscribeInfo,
     required TResult Function(String profileName) getAllSubscribeList,
@@ -206,6 +208,8 @@ class _$AddSubscribeImpl implements AddSubscribe {
   @optionalTypeArgs
   TResult? whenOrNull<TResult extends Object?>({
     TResult? Function(Subscribe channelInfo, String profileName)? addSubscribe,
+    TResult? Function(List<Subscribe> channels, String profileName)?
+        addSubscribeBulk,
     TResult? Function(String id, String profileName)? deleteSubscribeInfo,
     TResult? Function(String profileName)? getAllSubscribeList,
     TResult? Function(String id, String profileName)? checkSubscribeInfo,
@@ -219,6 +223,8 @@ class _$AddSubscribeImpl implements AddSubscribe {
   @optionalTypeArgs
   TResult maybeWhen<TResult extends Object?>({
     TResult Function(Subscribe channelInfo, String profileName)? addSubscribe,
+    TResult Function(List<Subscribe> channels, String profileName)?
+        addSubscribeBulk,
     TResult Function(String id, String profileName)? deleteSubscribeInfo,
     TResult Function(String profileName)? getAllSubscribeList,
     TResult Function(String id, String profileName)? checkSubscribeInfo,
@@ -236,6 +242,7 @@ class _$AddSubscribeImpl implements AddSubscribe {
   @optionalTypeArgs
   TResult map<TResult extends Object?>({
     required TResult Function(AddSubscribe value) addSubscribe,
+    required TResult Function(AddSubscribeBulk value) addSubscribeBulk,
     required TResult Function(DeleteSubscribeInfo value) deleteSubscribeInfo,
     required TResult Function(GetAllSubscribeList value) getAllSubscribeList,
     required TResult Function(CheckSubscribeInfo value) checkSubscribeInfo,
@@ -249,6 +256,7 @@ class _$AddSubscribeImpl implements AddSubscribe {
   @optionalTypeArgs
   TResult? mapOrNull<TResult extends Object?>({
     TResult? Function(AddSubscribe value)? addSubscribe,
+    TResult? Function(AddSubscribeBulk value)? addSubscribeBulk,
     TResult? Function(DeleteSubscribeInfo value)? deleteSubscribeInfo,
     TResult? Function(GetAllSubscribeList value)? getAllSubscribeList,
     TResult? Function(CheckSubscribeInfo value)? checkSubscribeInfo,
@@ -261,6 +269,7 @@ class _$AddSubscribeImpl implements AddSubscribe {
   @optionalTypeArgs
   TResult maybeMap<TResult extends Object?>({
     TResult Function(AddSubscribe value)? addSubscribe,
+    TResult Function(AddSubscribeBulk value)? addSubscribeBulk,
     TResult Function(DeleteSubscribeInfo value)? deleteSubscribeInfo,
     TResult Function(GetAllSubscribeList value)? getAllSubscribeList,
     TResult Function(CheckSubscribeInfo value)? checkSubscribeInfo,
@@ -569,6 +578,8 @@ class _$DeleteSubscribeInfoImpl implements DeleteSubscribeInfo {
   TResult when<TResult extends Object?>({
     required TResult Function(Subscribe channelInfo, String profileName)
         addSubscribe,
+    required TResult Function(List<Subscribe> channels, String profileName)
+        addSubscribeBulk,
     required TResult Function(String id, String profileName)
         deleteSubscribeInfo,
     required TResult Function(String profileName) getAllSubscribeList,
@@ -583,6 +594,8 @@ class _$DeleteSubscribeInfoImpl implements DeleteSubscribeInfo {
   @optionalTypeArgs
   TResult? whenOrNull<TResult extends Object?>({
     TResult? Function(Subscribe channelInfo, String profileName)? addSubscribe,
+    TResult? Function(List<Subscribe> channels, String profileName)?
+        addSubscribeBulk,
     TResult? Function(String id, String profileName)? deleteSubscribeInfo,
     TResult? Function(String profileName)? getAllSubscribeList,
     TResult? Function(String id, String profileName)? checkSubscribeInfo,
@@ -596,6 +609,8 @@ class _$DeleteSubscribeInfoImpl implements DeleteSubscribeInfo {
   @optionalTypeArgs
   TResult maybeWhen<TResult extends Object?>({
     TResult Function(Subscribe channelInfo, String profileName)? addSubscribe,
+    TResult Function(List<Subscribe> channels, String profileName)?
+        addSubscribeBulk,
     TResult Function(String id, String profileName)? deleteSubscribeInfo,
     TResult Function(String profileName)? getAllSubscribeList,
     TResult Function(String id, String profileName)? checkSubscribeInfo,
@@ -613,6 +628,7 @@ class _$DeleteSubscribeInfoImpl implements DeleteSubscribeInfo {
   @optionalTypeArgs
   TResult map<TResult extends Object?>({
     required TResult Function(AddSubscribe value) addSubscribe,
+    required TResult Function(AddSubscribeBulk value) addSubscribeBulk,
     required TResult Function(DeleteSubscribeInfo value) deleteSubscribeInfo,
     required TResult Function(GetAllSubscribeList value) getAllSubscribeList,
     required TResult Function(CheckSubscribeInfo value) checkSubscribeInfo,
@@ -626,6 +642,7 @@ class _$DeleteSubscribeInfoImpl implements DeleteSubscribeInfo {
   @optionalTypeArgs
   TResult? mapOrNull<TResult extends Object?>({
     TResult? Function(AddSubscribe value)? addSubscribe,
+    TResult? Function(AddSubscribeBulk value)? addSubscribeBulk,
     TResult? Function(DeleteSubscribeInfo value)? deleteSubscribeInfo,
     TResult? Function(GetAllSubscribeList value)? getAllSubscribeList,
     TResult? Function(CheckSubscribeInfo value)? checkSubscribeInfo,
@@ -638,6 +655,7 @@ class _$DeleteSubscribeInfoImpl implements DeleteSubscribeInfo {
   @optionalTypeArgs
   TResult maybeMap<TResult extends Object?>({
     TResult Function(AddSubscribe value)? addSubscribe,
+    TResult Function(AddSubscribeBulk value)? addSubscribeBulk,
     TResult Function(DeleteSubscribeInfo value)? deleteSubscribeInfo,
     TResult Function(GetAllSubscribeList value)? getAllSubscribeList,
     TResult Function(CheckSubscribeInfo value)? checkSubscribeInfo,
@@ -739,6 +757,8 @@ class _$GetAllSubscribeListImpl implements GetAllSubscribeList {
   TResult when<TResult extends Object?>({
     required TResult Function(Subscribe channelInfo, String profileName)
         addSubscribe,
+    required TResult Function(List<Subscribe> channels, String profileName)
+        addSubscribeBulk,
     required TResult Function(String id, String profileName)
         deleteSubscribeInfo,
     required TResult Function(String profileName) getAllSubscribeList,
@@ -753,6 +773,8 @@ class _$GetAllSubscribeListImpl implements GetAllSubscribeList {
   @optionalTypeArgs
   TResult? whenOrNull<TResult extends Object?>({
     TResult? Function(Subscribe channelInfo, String profileName)? addSubscribe,
+    TResult? Function(List<Subscribe> channels, String profileName)?
+        addSubscribeBulk,
     TResult? Function(String id, String profileName)? deleteSubscribeInfo,
     TResult? Function(String profileName)? getAllSubscribeList,
     TResult? Function(String id, String profileName)? checkSubscribeInfo,
@@ -766,6 +788,8 @@ class _$GetAllSubscribeListImpl implements GetAllSubscribeList {
   @optionalTypeArgs
   TResult maybeWhen<TResult extends Object?>({
     TResult Function(Subscribe channelInfo, String profileName)? addSubscribe,
+    TResult Function(List<Subscribe> channels, String profileName)?
+        addSubscribeBulk,
     TResult Function(String id, String profileName)? deleteSubscribeInfo,
     TResult Function(String profileName)? getAllSubscribeList,
     TResult Function(String id, String profileName)? checkSubscribeInfo,
@@ -783,6 +807,7 @@ class _$GetAllSubscribeListImpl implements GetAllSubscribeList {
   @optionalTypeArgs
   TResult map<TResult extends Object?>({
     required TResult Function(AddSubscribe value) addSubscribe,
+    required TResult Function(AddSubscribeBulk value) addSubscribeBulk,
     required TResult Function(DeleteSubscribeInfo value) deleteSubscribeInfo,
     required TResult Function(GetAllSubscribeList value) getAllSubscribeList,
     required TResult Function(CheckSubscribeInfo value) checkSubscribeInfo,
@@ -796,6 +821,7 @@ class _$GetAllSubscribeListImpl implements GetAllSubscribeList {
   @optionalTypeArgs
   TResult? mapOrNull<TResult extends Object?>({
     TResult? Function(AddSubscribe value)? addSubscribe,
+    TResult? Function(AddSubscribeBulk value)? addSubscribeBulk,
     TResult? Function(DeleteSubscribeInfo value)? deleteSubscribeInfo,
     TResult? Function(GetAllSubscribeList value)? getAllSubscribeList,
     TResult? Function(CheckSubscribeInfo value)? checkSubscribeInfo,
@@ -808,6 +834,7 @@ class _$GetAllSubscribeListImpl implements GetAllSubscribeList {
   @optionalTypeArgs
   TResult maybeMap<TResult extends Object?>({
     TResult Function(AddSubscribe value)? addSubscribe,
+    TResult Function(AddSubscribeBulk value)? addSubscribeBulk,
     TResult Function(DeleteSubscribeInfo value)? deleteSubscribeInfo,
     TResult Function(GetAllSubscribeList value)? getAllSubscribeList,
     TResult Function(CheckSubscribeInfo value)? checkSubscribeInfo,
@@ -916,6 +943,8 @@ class _$CheckSubscribeInfoImpl implements CheckSubscribeInfo {
   TResult when<TResult extends Object?>({
     required TResult Function(Subscribe channelInfo, String profileName)
         addSubscribe,
+    required TResult Function(List<Subscribe> channels, String profileName)
+        addSubscribeBulk,
     required TResult Function(String id, String profileName)
         deleteSubscribeInfo,
     required TResult Function(String profileName) getAllSubscribeList,
@@ -930,6 +959,8 @@ class _$CheckSubscribeInfoImpl implements CheckSubscribeInfo {
   @optionalTypeArgs
   TResult? whenOrNull<TResult extends Object?>({
     TResult? Function(Subscribe channelInfo, String profileName)? addSubscribe,
+    TResult? Function(List<Subscribe> channels, String profileName)?
+        addSubscribeBulk,
     TResult? Function(String id, String profileName)? deleteSubscribeInfo,
     TResult? Function(String profileName)? getAllSubscribeList,
     TResult? Function(String id, String profileName)? checkSubscribeInfo,
@@ -943,6 +974,8 @@ class _$CheckSubscribeInfoImpl implements CheckSubscribeInfo {
   @optionalTypeArgs
   TResult maybeWhen<TResult extends Object?>({
     TResult Function(Subscribe channelInfo, String profileName)? addSubscribe,
+    TResult Function(List<Subscribe> channels, String profileName)?
+        addSubscribeBulk,
     TResult Function(String id, String profileName)? deleteSubscribeInfo,
     TResult Function(String profileName)? getAllSubscribeList,
     TResult Function(String id, String profileName)? checkSubscribeInfo,
@@ -960,6 +993,7 @@ class _$CheckSubscribeInfoImpl implements CheckSubscribeInfo {
   @optionalTypeArgs
   TResult map<TResult extends Object?>({
     required TResult Function(AddSubscribe value) addSubscribe,
+    required TResult Function(AddSubscribeBulk value) addSubscribeBulk,
     required TResult Function(DeleteSubscribeInfo value) deleteSubscribeInfo,
     required TResult Function(GetAllSubscribeList value) getAllSubscribeList,
     required TResult Function(CheckSubscribeInfo value) checkSubscribeInfo,
@@ -973,6 +1007,7 @@ class _$CheckSubscribeInfoImpl implements CheckSubscribeInfo {
   @optionalTypeArgs
   TResult? mapOrNull<TResult extends Object?>({
     TResult? Function(AddSubscribe value)? addSubscribe,
+    TResult? Function(AddSubscribeBulk value)? addSubscribeBulk,
     TResult? Function(DeleteSubscribeInfo value)? deleteSubscribeInfo,
     TResult? Function(GetAllSubscribeList value)? getAllSubscribeList,
     TResult? Function(CheckSubscribeInfo value)? checkSubscribeInfo,
@@ -985,6 +1020,7 @@ class _$CheckSubscribeInfoImpl implements CheckSubscribeInfo {
   @optionalTypeArgs
   TResult maybeMap<TResult extends Object?>({
     TResult Function(AddSubscribe value)? addSubscribe,
+    TResult Function(AddSubscribeBulk value)? addSubscribeBulk,
     TResult Function(DeleteSubscribeInfo value)? deleteSubscribeInfo,
     TResult Function(GetAllSubscribeList value)? getAllSubscribeList,
     TResult Function(CheckSubscribeInfo value)? checkSubscribeInfo,
@@ -1096,6 +1132,8 @@ class _$UpdateSubscribeOldListImpl implements UpdateSubscribeOldList {
   TResult when<TResult extends Object?>({
     required TResult Function(Subscribe channelInfo, String profileName)
         addSubscribe,
+    required TResult Function(List<Subscribe> channels, String profileName)
+        addSubscribeBulk,
     required TResult Function(String id, String profileName)
         deleteSubscribeInfo,
     required TResult Function(String profileName) getAllSubscribeList,
@@ -1110,6 +1148,8 @@ class _$UpdateSubscribeOldListImpl implements UpdateSubscribeOldList {
   @optionalTypeArgs
   TResult? whenOrNull<TResult extends Object?>({
     TResult? Function(Subscribe channelInfo, String profileName)? addSubscribe,
+    TResult? Function(List<Subscribe> channels, String profileName)?
+        addSubscribeBulk,
     TResult? Function(String id, String profileName)? deleteSubscribeInfo,
     TResult? Function(String profileName)? getAllSubscribeList,
     TResult? Function(String id, String profileName)? checkSubscribeInfo,
@@ -1123,6 +1163,8 @@ class _$UpdateSubscribeOldListImpl implements UpdateSubscribeOldList {
   @optionalTypeArgs
   TResult maybeWhen<TResult extends Object?>({
     TResult Function(Subscribe channelInfo, String profileName)? addSubscribe,
+    TResult Function(List<Subscribe> channels, String profileName)?
+        addSubscribeBulk,
     TResult Function(String id, String profileName)? deleteSubscribeInfo,
     TResult Function(String profileName)? getAllSubscribeList,
     TResult Function(String id, String profileName)? checkSubscribeInfo,
@@ -1140,6 +1182,7 @@ class _$UpdateSubscribeOldListImpl implements UpdateSubscribeOldList {
   @optionalTypeArgs
   TResult map<TResult extends Object?>({
     required TResult Function(AddSubscribe value) addSubscribe,
+    required TResult Function(AddSubscribeBulk value) addSubscribeBulk,
     required TResult Function(DeleteSubscribeInfo value) deleteSubscribeInfo,
     required TResult Function(GetAllSubscribeList value) getAllSubscribeList,
     required TResult Function(CheckSubscribeInfo value) checkSubscribeInfo,
@@ -1153,6 +1196,7 @@ class _$UpdateSubscribeOldListImpl implements UpdateSubscribeOldList {
   @optionalTypeArgs
   TResult? mapOrNull<TResult extends Object?>({
     TResult? Function(AddSubscribe value)? addSubscribe,
+    TResult? Function(AddSubscribeBulk value)? addSubscribeBulk,
     TResult? Function(DeleteSubscribeInfo value)? deleteSubscribeInfo,
     TResult? Function(GetAllSubscribeList value)? getAllSubscribeList,
     TResult? Function(CheckSubscribeInfo value)? checkSubscribeInfo,
@@ -1165,6 +1209,7 @@ class _$UpdateSubscribeOldListImpl implements UpdateSubscribeOldList {
   @optionalTypeArgs
   TResult maybeMap<TResult extends Object?>({
     TResult Function(AddSubscribe value)? addSubscribe,
+    TResult Function(AddSubscribeBulk value)? addSubscribeBulk,
     TResult Function(DeleteSubscribeInfo value)? deleteSubscribeInfo,
     TResult Function(GetAllSubscribeList value)? getAllSubscribeList,
     TResult Function(CheckSubscribeInfo value)? checkSubscribeInfo,
