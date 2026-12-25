@@ -4,6 +4,8 @@
 
 ###### KevTune
 
+- Back on the KevTune home tab (startup mode set to KevTune) now minimizes the app the Spotify/Amazon Music way: playback keeps running with sound and the media notification keeps its controls, and the app's state is preserved for when it is reopened. Ending playback happens only when the user swipes the app away from Recents (the task-removed path stops the audio service).
+
 - Back on the KevTune home tab (startup mode set to KevTune) now tears down playback through the audio_service handler — controller state, queue and the media notification — before closing the app. Stopping only the raw audio channel left the foreground media session "playing": the audio cut, but progress kept ticking and the notification stayed, making the app look like it kept playing muted.
 
 - KevTune search now records queries in the profile's search history and applies the same MeetTube-style merge as the main search: matching past searches lead the typed suggestions (all of them when the suggest request fails), the history entries are drawn with a clock icon, and an empty field lists the recent searches instead of the placeholder.

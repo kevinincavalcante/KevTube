@@ -31,6 +31,7 @@ class MainActivity: AudioServiceFragmentActivity() {
         private const val KEVTUNE_CHANNEL = "com.fazilvk.fluxtube/kevtune"
         private const val PIP_CHANNEL = "com.fazilvk.fluxtube/pip"
         private const val MUXER_CHANNEL = "com.fazilvk.fluxtube/muxer"
+        private const val LIFECYCLE_CHANNEL = "com.fazilvk.fluxtube/lifecycle"
     }
 
     private var newPipeHandler: NewPipeMethodHandler? = null
@@ -98,6 +99,17 @@ class MainActivity: AudioServiceFragmentActivity() {
         muxerHandler = MediaMuxerHandler()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MUXER_CHANNEL)
             .setMethodCallHandler(muxerHandler)
+
+        // Register the lifecycle channel: moveTaskToBack keeps the activity
+        // (and its whole Flutter state) alive while sending the task to the
+        // background - the Spotify-style "minimize with playback running".
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LIFECYCLE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "minimizeApp" -> result.success(moveTaskToBack(true))
+                    else -> result.notImplemented()
+                }
+            }
 
         // Register PiP method channel
         pipChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PIP_CHANNEL)
