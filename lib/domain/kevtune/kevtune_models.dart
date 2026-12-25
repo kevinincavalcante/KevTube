@@ -220,10 +220,12 @@ class KevTuneHomePage {
 class KevTuneBrowsePage {
   const KevTuneBrowsePage({
     this.shelves = const [],
+    this.chips = const [],
     this.continuation,
   });
 
   final List<KevTuneShelf> shelves;
+  final List<KevTuneChip> chips;
   final String? continuation;
 
   factory KevTuneBrowsePage.fromJson(Map<String, dynamic> json) =>
@@ -231,6 +233,11 @@ class KevTuneBrowsePage {
         shelves: (json['shelves'] as List<dynamic>? ?? const [])
             .whereType<Map<String, dynamic>>()
             .map(KevTuneShelf.fromJson)
+            .toList(),
+        chips: (json['chips'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(KevTuneChip.fromJson)
+            .where((c) => c.title.isNotEmpty && c.params.isNotEmpty)
             .toList(),
         continuation: json['continuation'] as String?,
       );

@@ -29,8 +29,10 @@ class KevTuneDetailPage extends StatefulWidget {
 
 class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
   final ScrollController _scrollController = ScrollController();
+  final TextEditingController _findController = TextEditingController();
 
   List<KevTuneShelf> _shelves = const [];
+  List<KevTuneChip> _chips = const [];
   List<KevTuneItem> _cachedTracks = const [];
   KevTuneItem? _headerItem;
   String? _continuation;
@@ -39,6 +41,12 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
   bool _loadingMore = false;
   bool _saved = false;
   String? _error;
+
+  /// MeetTube-style page filters: the chip section currently browsed (null =
+  /// the default "All" page) and the live "find in songs" query.
+  String? _selectedChip;
+  bool _showFind = false;
+  String _findQuery = '';
 
   @override
   void initState() {
@@ -51,7 +59,17 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
   void dispose() {
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
+    _findController.dispose();
     super.dispose();
+  }
+
+  /// Case-insensitive match of the find query against a song's visible text.
+  bool _matchesFind(KevTuneItem item) {
+    final q = _findQuery.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return item.title.toLowerCase().contains(q) ||
+        (item.subtitle ?? '').toLowerCase().contains(q) ||
+        (item.artist ?? '').toLowerCase().contains(q);
   }
 
   void _onScroll() {
@@ -86,7 +104,7 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
     try {
       final page = await KevTuneChannel.browsePage(
         widget.browseId,
-        params: widget.params,
+        params: _selectedChip ?? widget.params,
       );
       if (!mounted) return;
       final head =
@@ -97,6 +115,7 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
       }
       setState(() {
         _shelves = page.shelves;
+        _chips = page.chips;
         _rebuildDerivedCache(page.shelves);
         _continuation =
             (nextToken != null && nextToken.isNotEmpty) ? nextToken : null;
@@ -110,6 +129,33 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
         _loading = false;
       });
     }
+  }
+
+  /// MeetTube semantics: a chip browses the same artist/album id with the
+  /// chip's params, swapping the page's shelves in place.
+  Future<void> _selectChip(String? params) async {
+    if (params == _selectedChip) return;
+    _findController.clear();
+    _scrollController.jumpTo(0);
+    setState(() {
+      _selectedChip = params;
+      _showFind = false;
+      _findQuery = '';
+    });
+    await _load();
+  }
+
+  void _toggleFind() {
+    setState(() {
+      if (_showFind) {
+        _findController.clear();
+        _findQuery = '';
+        _showFind = false;
+        FocusScope.of(context).unfocus();
+      } else {
+        _showFind = true;
+      }
+    });
   }
 
   Future<void> _loadMore() async {
@@ -250,6 +296,79 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
     }
   }
 
+  /// Slivers for one all-songs shelf, honoring the live "find in songs" filter
+  /// (a shelf filtered to nothing disappears) and MeetTube's "Show all" link,
+  /// which opens the shelf's own "more" endpoint as a full page.
+  List<Widget> _songShelfSlivers(
+    KevTuneShelf shelf,
+    List<KevTuneItem> tracks, {
+    required bool showTrackNumber,
+    required bool allowRemove,
+  }) {
+    final visibleItems = _findQuery.trim().isEmpty
+        ? shelf.items
+        : shelf.items.where(_matchesFind).toList();
+    if (visibleItems.isEmpty) return const [];
+    return [
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            AppSpacing.lg,
+            AppSpacing.lg,
+            AppSpacing.sm,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  shelf.title ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+              ),
+              if ((shelf.moreBrowseId ?? '').isNotEmpty)
+                TextButton(
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => KevTuneDetailPage(
+                          browseId: shelf.moreBrowseId!,
+                          params: shelf.moreParams,
+                          titleHint: shelf.title,
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Ver tudo'),
+                ),
+            ],
+          ),
+        ),
+      ),
+      // True lazy virtualization: only visible song tiles build.
+      SliverList.builder(
+        itemCount: visibleItems.length,
+        itemBuilder: (context, index) {
+          final item = visibleItems[index];
+          return KevTuneSongTile(
+            key: ValueKey(item.videoId ?? '${shelf.title}_$index'),
+            item: item,
+            queueContext: tracks,
+            showTrackNumber: showTrackNumber,
+            onRemoveFromPlaylist: allowRemove
+                ? () => _removeTrackFromPlaylist(item)
+                : null,
+          );
+        },
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -346,52 +465,166 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
                                 ],
                                 if (tracks.isNotEmpty) ...[
                                   AppSpacing.height16,
+                                  // MeetTube-style action row: glass circle for
+                                  // shuffle, accent play disc, then search (opens
+                                  // the find field) and save.
                                   Row(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
-                                      FilledButton.icon(
-                                        onPressed: () {
-                                          KevTunePlayerController().playItem(
-                                            tracks.first,
-                                            queueContext: tracks,
-                                          );
-                                        },
-                                        style: FilledButton.styleFrom(
-                                          backgroundColor: KevTuneColors.accent,
-                                          foregroundColor: Colors.white,
-                                        ),
-                                        icon: const Icon(Icons.play_arrow_rounded),
-                                        label: const Text('Tocar'),
-                                      ),
-                                      AppSpacing.width12,
-                                      OutlinedButton.icon(
-                                        onPressed: () {
+                                      _CircleAction(
+                                        icon: Icons.shuffle_rounded,
+                                        tooltip: 'Aleatório',
+                                        onTap: () {
                                           final shuffled = [...tracks]..shuffle();
                                           KevTunePlayerController().playItem(
                                             shuffled.first,
                                             queueContext: shuffled,
                                           );
                                         },
-                                        icon: const Icon(Icons.shuffle_rounded),
-                                        label: const Text('Aleatório'),
+                                      ),
+                                      AppSpacing.width12,
+                                      InkWell(
+                                        onTap: () {
+                                          KevTunePlayerController().playItem(
+                                            tracks.first,
+                                            queueContext: tracks,
+                                          );
+                                        },
+                                        customBorder: const CircleBorder(),
+                                        child: Container(
+                                          width: 62,
+                                          height: 62,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: KevTuneColors.accent,
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: KevTuneColors.accent
+                                                    .withValues(alpha: 0.35),
+                                                blurRadius: 18,
+                                                offset: const Offset(0, 6),
+                                              ),
+                                            ],
+                                          ),
+                                          child: const Icon(
+                                            Icons.play_arrow_rounded,
+                                            color: Colors.white,
+                                            size: 32,
+                                          ),
+                                        ),
+                                      ),
+                                      AppSpacing.width12,
+                                      _CircleAction(
+                                        icon: _showFind
+                                            ? Icons.close_rounded
+                                            : Icons.search_rounded,
+                                        tooltip:
+                                            _showFind ? 'Fechar busca' : 'Buscar na página',
+                                        onTap: _toggleFind,
                                       ),
                                       if (head?.saveId != null &&
                                           head!.saveId!.isNotEmpty) ...[
-                                        AppSpacing.width8,
-                                        IconButton(
-                                          onPressed: () =>
-                                              _toggleSave(head.saveId!),
-                                          icon: Icon(
-                                            _saved
-                                                ? Icons.bookmark_rounded
-                                                : Icons.bookmark_border_rounded,
-                                            color: _saved
-                                                ? KevTuneColors.accent
-                                                : null,
-                                          ),
+                                        AppSpacing.width12,
+                                        _CircleAction(
+                                          icon: _saved
+                                              ? Icons.bookmark_rounded
+                                              : Icons.bookmark_border_rounded,
+                                          tooltip: _saved ? 'Salvo' : 'Salvar',
+                                          iconColor: _saved
+                                              ? KevTuneColors.accent
+                                              : null,
+                                          onTap: () => _toggleSave(head.saveId!),
                                         ),
                                       ],
                                     ],
+                                  ),
+                                ],
+                                if (_showFind) ...[
+                                  AppSpacing.height12,
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.lg,
+                                    ),
+                                    child: TextField(
+                                      controller: _findController,
+                                      autofocus: true,
+                                      onChanged: (value) =>
+                                          setState(() => _findQuery = value),
+                                      textInputAction: TextInputAction.search,
+                                      decoration: InputDecoration(
+                                        hintText: 'Buscar nesta página',
+                                        prefixIcon: const Icon(
+                                          Icons.search_rounded,
+                                          size: 20,
+                                        ),
+                                        isDense: true,
+                                        filled: true,
+                                        fillColor:
+                                            scheme.onSurface.withValues(alpha: 0.06),
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(22),
+                                          borderSide: BorderSide.none,
+                                        ),
+                                        contentPadding: const EdgeInsets.symmetric(
+                                          horizontal: 16,
+                                          vertical: 12,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                if (_chips.length >= 2) ...[
+                                  AppSpacing.height12,
+                                  // Artist section chips (Tudo / Top músicas /
+                                  // Álbuns / Singles e EPs...), MeetTube-style.
+                                  SizedBox(
+                                    height: 40,
+                                    child: ListView.separated(
+                                      scrollDirection: Axis.horizontal,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: AppSpacing.lg,
+                                      ),
+                                      itemCount: _chips.length + 1,
+                                      separatorBuilder: (_, __) =>
+                                          AppSpacing.width8,
+                                      itemBuilder: (context, index) {
+                                        final isAll = index == 0;
+                                        final chipParams = isAll
+                                            ? null
+                                            : _chips[index - 1].params;
+                                        final selected =
+                                            chipParams == _selectedChip;
+                                        return ChoiceChip(
+                                          label: Text(
+                                            isAll ? 'Tudo' : _chips[index - 1].title,
+                                          ),
+                                          selected: selected,
+                                          onSelected: (_) =>
+                                              _selectChip(chipParams),
+                                          labelStyle: TextStyle(
+                                            color: selected
+                                                ? Colors.white
+                                                : scheme.onSurfaceVariant,
+                                            fontWeight: selected
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                            fontSize: 13,
+                                          ),
+                                          selectedColor: KevTuneColors.accent,
+                                          backgroundColor:
+                                              scheme.onSurface.withValues(alpha: 0.06),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(20),
+                                          ),
+                                          side: BorderSide(
+                                            color: scheme.onSurface
+                                                .withValues(alpha: 0.10),
+                                          ),
+                                          showCheckmark: false,
+                                          visualDensity: VisualDensity.compact,
+                                        );
+                                      },
+                                    ),
                                   ),
                                 ],
                               ],
@@ -402,42 +635,14 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
                 ),
                 for (final shelf in _shelves)
                   if (!shelf.header) ...[
-                    if (shelf.allSongs) ...[
-                      if (shelf.title != null && shelf.title!.isNotEmpty)
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(
-                              AppSpacing.lg,
-                              AppSpacing.lg,
-                              AppSpacing.lg,
-                              AppSpacing.sm,
-                            ),
-                            child: Text(
-                              shelf.title!,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.w800),
-                            ),
-                          ),
-                        ),
-                      // True lazy virtualization: only visible song tiles build.
-                      SliverList.builder(
-                        itemCount: shelf.items.length,
-                        itemBuilder: (context, index) {
-                          final item = shelf.items[index];
-                          return KevTuneSongTile(
-                            key: ValueKey(item.videoId ?? '${shelf.title}_$index'),
-                            item: item,
-                            queueContext: tracks,
-                            showTrackNumber: isAlbum,
-                            onRemoveFromPlaylist: isUserPlaylist
-                                ? () => _removeTrackFromPlaylist(item)
-                                : null,
-                          );
-                        },
-                      ),
-                    ] else
+                    if (shelf.allSongs)
+                      ..._songShelfSlivers(
+                        shelf,
+                        tracks,
+                        showTrackNumber: isAlbum,
+                        allowRemove: isUserPlaylist,
+                      )
+                    else
                       SliverToBoxAdapter(
                         child: KevTuneShelfView(shelf: shelf),
                       ),
@@ -475,6 +680,46 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Circular glass-style action button from MeetTube's page header row
+/// (shuffle / search / save around the big play disc).
+class _CircleAction extends StatelessWidget {
+  const _CircleAction({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.iconColor,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final Color? iconColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: 50,
+          height: 50,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: scheme.onSurface.withValues(alpha: 0.06),
+            border: Border.all(
+              color: scheme.onSurface.withValues(alpha: 0.10),
+            ),
+          ),
+          child: Icon(icon, size: 22, color: iconColor ?? scheme.onSurface),
+        ),
       ),
     );
   }

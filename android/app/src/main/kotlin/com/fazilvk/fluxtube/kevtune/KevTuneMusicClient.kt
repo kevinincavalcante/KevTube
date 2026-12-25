@@ -61,6 +61,7 @@ class KevTuneMusicClient(
         val timestampMs: Long,
         val shelves: JsonArray,
         val continuation: String?,
+        val chips: JsonArray = JsonArray(),
     )
 
     private val pageCache = ConcurrentHashMap<String, CachedPage>()
@@ -123,25 +124,7 @@ class KevTuneMusicClient(
             ?.getAsJsonObject("nextContinuationData")
             ?.str("continuation")
 
-        val chips = JsonArray()
-        if (continuation.isNullOrBlank()) {
-            val cloud = findFirst(response.get("contents"), "chipCloudRenderer")
-            val chipArr = cloud?.getAsJsonArray("chips")
-            if (chipArr != null) {
-                for (el in chipArr) {
-                    val chip = el.asObj()?.getAsJsonObject("chipCloudChipRenderer") ?: continue
-                    val title = readText(chip.get("text")) ?: continue
-                    val chipParams = chip.objAt("navigationEndpoint", "browseEndpoint")?.str("params")
-                        ?: continue
-                    chips.add(
-                        JsonObject().apply {
-                            addProperty("title", title)
-                            addProperty("params", chipParams)
-                        },
-                    )
-                }
-            }
-        }
+        val chips = parseChips(response)
 
         val out = JsonObject().apply {
             add("shelves", shelves)
@@ -149,6 +132,31 @@ class KevTuneMusicClient(
             if (!nextToken.isNullOrBlank()) addProperty("nextPage", nextToken)
         }
         return gson.toJson(out)
+    }
+
+    /**
+     * Filter chips (All / Songs / Albums / Singles & EPs / Videos on an artist
+     * page, the mood chips on Home): each navigates the same browseId with its
+     * own params. The currently-selected chip carries no navigationEndpoint, so
+     * it is naturally absent - callers prepend their own "All".
+     */
+    private fun parseChips(response: JsonElement): JsonArray {
+        val chips = JsonArray()
+        val cloud = findFirst(response, "chipCloudRenderer")
+        val chipArr = cloud?.getAsJsonArray("chips") ?: return chips
+        for (el in chipArr) {
+            val chip = el.asObj()?.getAsJsonObject("chipCloudChipRenderer") ?: continue
+            val title = readText(chip.get("text")) ?: continue
+            val chipParams = chip.objAt("navigationEndpoint", "browseEndpoint")?.str("params")
+                ?: continue
+            chips.add(
+                JsonObject().apply {
+                    addProperty("title", title)
+                    addProperty("params", chipParams)
+                },
+            )
+        }
+        return chips
     }
 
     fun getExplore(): String = browse("FEmusic_explore", null)
@@ -165,6 +173,7 @@ class KevTuneMusicClient(
                     return gson.toJson(
                         JsonObject().apply {
                             add("shelves", cached.shelves)
+                            add("chips", cached.chips)
                             if (!cached.continuation.isNullOrBlank()) {
                                 addProperty("continuation", cached.continuation)
                             }
@@ -225,14 +234,16 @@ class KevTuneMusicClient(
             enrichAlbumSongs(headItem, browseId, shelves)
         }
 
+        val chips = parseChips(response)
         if (cacheable) {
             val now = System.currentTimeMillis()
             pageCache.entries.removeIf { now - it.value.timestampMs >= PAGE_TTL_MS }
-            pageCache[cacheKey] = CachedPage(now, shelves, nextContinuation)
+            pageCache[cacheKey] = CachedPage(now, shelves, nextContinuation, chips)
         }
         return gson.toJson(
             JsonObject().apply {
                 add("shelves", shelves)
+                add("chips", chips)
                 if (!nextContinuation.isNullOrBlank()) {
                     addProperty("continuation", nextContinuation)
                 }
