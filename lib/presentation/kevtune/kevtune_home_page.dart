@@ -1,7 +1,6 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:fluxtube/core/constants.dart';
+import 'package:fluxtube/core/kev_theme.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_widgets.dart';
@@ -182,47 +181,41 @@ class _KevTuneHomePageState extends State<KevTuneHomePage> {
         AppSpacing.lg,
         AppSpacing.xs,
       ),
-      child: ClipRRect(
-        borderRadius: AppRadius.borderFull,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: Container(
-            height: 46,
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.06)
-                  : Colors.black.withValues(alpha: 0.05),
-              borderRadius: AppRadius.borderFull,
-              border: Border.all(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.14)
-                    : Colors.black.withValues(alpha: 0.1),
-              ),
-            ),
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                _CapsuleChip(
-                  label: 'Tudo',
-                  selected: _selectedChipParams == null,
-                  isDark: isDark,
-                  onTap: () {
-                    if (_selectedChipParams != null) {
-                      _load(clearChip: true);
-                    }
-                  },
-                ),
-                for (final chip in _chips)
-                  _CapsuleChip(
-                    label: chip.title,
-                    selected: _selectedChipParams == chip.params,
-                    isDark: isDark,
-                    onTap: () => _load(chipParams: chip.params),
-                  ),
-              ],
-            ),
+      child: Container(
+        height: 46,
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: isDark
+              ? KevTheme.surface.withValues(alpha: 0.92)
+              : Colors.black.withValues(alpha: 0.05),
+          borderRadius: AppRadius.borderFull,
+          border: Border.all(
+            color: isDark
+                ? KevTheme.hairline
+                : Colors.black.withValues(alpha: 0.1),
           ),
+        ),
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            _CapsuleChip(
+              label: 'Tudo',
+              selected: _selectedChipParams == null,
+              isDark: isDark,
+              onTap: () {
+                if (_selectedChipParams != null) {
+                  _load(clearChip: true);
+                }
+              },
+            ),
+            for (final chip in _chips)
+              _CapsuleChip(
+                label: chip.title,
+                selected: _selectedChipParams == chip.params,
+                isDark: isDark,
+                onTap: () => _load(chipParams: chip.params),
+              ),
+          ],
         ),
       ),
     );

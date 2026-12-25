@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -7,30 +5,29 @@ import 'package:fluxtube/application/search/search_bloc.dart';
 import 'package:fluxtube/core/app_mode.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/di/injectable.dart';
+import 'package:fluxtube/core/kev_theme.dart';
 import 'package:fluxtube/presentation/search/screen_search.dart';
 import 'package:fluxtube/presentation/settings/screen_settings.dart';
+import 'package:fluxtube/presentation/shared/kev_dock.dart';
 
-/// The shared header used by every top-level tab (Home, Subscriptions,
-/// Library, Shorts): wordmark, search entry point, and — since Settings is no
-/// longer a bottom-nav tab in this design — the profile avatar that opens it.
-///
-/// The bar itself has no background of its own — it floats directly over
-/// tab content — so all of its visual presence comes from the icon/avatar
-/// "glass" chips ([_GlassBadge]) rather than a tinted/blurred backing strip.
+/// Shared floating header used on the KEVTUBE Home tab: sleek brand pill
+/// (tap to switch smoothly into KEVTUNE music mode), plus lightweight
+/// fake-glass search and profile buttons matching KEVTUNE's chrome.
 class FluxTubeAppBar extends StatelessWidget implements PreferredSizeWidget {
   const FluxTubeAppBar({super.key});
 
   @override
-  Size get preferredSize => const Size.fromHeight(64);
+  Size get preferredSize => const Size.fromHeight(60);
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fgColor = isDark ? KevTheme.textPrimary : Colors.black;
 
     return Padding(
-      padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top),
+      padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
       child: SizedBox(
-        height: 64,
+        height: 60,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
           child: Row(
@@ -39,26 +36,35 @@ class FluxTubeAppBar extends StatelessWidget implements PreferredSizeWidget {
                 message: 'Mudar para KEVTUNE (música)',
                 child: Material(
                   color: Colors.transparent,
+                  borderRadius: AppRadius.borderFull,
+                  clipBehavior: Clip.antiAlias,
                   child: InkWell(
-                    borderRadius: AppRadius.borderFull,
                     onTap: () {
                       HapticFeedback.lightImpact();
                       toggleAppMode();
                     },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 4,
+                    child: Ink(
+                      padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? KevTheme.surface.withValues(alpha: 0.86)
+                            : Colors.white.withValues(alpha: 0.90),
+                        borderRadius: AppRadius.borderFull,
+                        border: Border.all(
+                          color: isDark
+                              ? KevTheme.hairline
+                              : Colors.black.withValues(alpha: 0.09),
+                        ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          ClipRRect(
-                            borderRadius: AppRadius.borderSm,
+                          ClipOval(
                             child: Image.asset(
                               'assets/icon/icon.png',
                               width: 28,
                               height: 28,
+                              fit: BoxFit.cover,
                             ),
                           ),
                           AppSpacing.width8,
@@ -68,11 +74,12 @@ class FluxTubeAppBar extends StatelessWidget implements PreferredSizeWidget {
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context)
                                 .textTheme
-                                .titleLarge
+                                .titleMedium
                                 ?.copyWith(
-                                  color: colorScheme.onSurface,
+                                  color: fgColor,
                                   fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.5,
+                                  fontSize: 15.5,
+                                  letterSpacing: 0.1,
                                 ),
                           ),
                         ],
@@ -82,90 +89,27 @@ class FluxTubeAppBar extends StatelessWidget implements PreferredSizeWidget {
                 ),
               ),
               const Spacer(),
-              AppSpacing.width8,
-              _GlassBadge(
-                size: 36,
+              KevChromeButton(
+                icon: Icons.search_rounded,
+                tooltip: 'Buscar vídeos',
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(
-                    // SearchBloc isn't provided globally (it holds
-                    // transient per-session search state), so it has to
-                    // be scoped to this pushed route directly.
                     builder: (_) => BlocProvider(
                       create: (_) => getIt<SearchBloc>(),
                       child: const ScreenSearch(),
                     ),
                   ),
                 ),
-                child:
-                    Icon(Icons.search, size: 20, color: colorScheme.onSurface),
               ),
               AppSpacing.width8,
-              _GlassBadge(
-                size: 36,
+              KevChromeButton(
+                icon: Icons.person_rounded,
+                tooltip: 'Configurações e conta',
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => const ScreenSettings()),
                 ),
-                child:
-                    Icon(Icons.person, size: 18, color: colorScheme.onSurface),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A small frosted-glass "button" — blurred backdrop, a soft light-to-dark
-/// gradient fill, a thin bright rim, and a lifted drop shadow — meant to
-/// read as a real glass/3D object (the iOS-style "Liquid Glass" look)
-/// floating over whatever content is behind it, since the header itself no
-/// longer has any backing of its own to lean on for legibility.
-class _GlassBadge extends StatelessWidget {
-  const _GlassBadge({
-    required this.size,
-    required this.onTap,
-    required this.child,
-  });
-
-  final double size;
-  final VoidCallback onTap;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipOval(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: InkWell(
-          onTap: onTap,
-          child: Container(
-            width: size,
-            height: size,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Colors.white.withValues(alpha: 0.24),
-                  Colors.white.withValues(alpha: 0.06),
-                ],
-              ),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.35),
-                width: 1,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.25),
-                  blurRadius: 8,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: child,
           ),
         ),
       ),

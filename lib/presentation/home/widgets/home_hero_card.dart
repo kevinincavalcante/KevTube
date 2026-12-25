@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/constants.dart';
+import 'package:fluxtube/core/kev_theme.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
 import 'package:fluxtube/core/operations/time_operations.dart';
 import 'package:fluxtube/generated/l10n.dart';
@@ -48,8 +49,17 @@ class HomeHeroCard extends StatelessWidget {
           AppSpacing.lg,
           AppSpacing.md,
         ),
-        child: ClipRRect(
-          borderRadius: AppRadius.borderLg,
+        child: Container(
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            borderRadius: KevTheme.borderCard,
+            border: Border.all(
+              color: theme.brightness == Brightness.dark
+                  ? KevTheme.borderSubtle
+                  : Colors.black.withValues(alpha: 0.06),
+              width: 1,
+            ),
+          ),
           child: AspectRatio(
             aspectRatio: 16 / 9,
             child: Stack(

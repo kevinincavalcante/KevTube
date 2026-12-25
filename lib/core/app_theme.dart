@@ -6,11 +6,11 @@ import 'package:fluxtube/core/colors.dart';
 /// [AppTheme] so both the dark and light [ColorScheme]s can share the same
 /// literal source values the design was authored against.
 abstract class _KineticColors {
-  // Dark ("Kinetic Obsidian")
-  static const darkPrimary = Color(0xFFFFB3B2);
-  static const darkOnPrimary = Color(0xFF680013);
+  // Dark ("Kinetic Obsidian" — aligned with KevTheme unified dark tokens)
+  static const darkPrimary = Color(0xFFFF525E);
+  static const darkOnPrimary = Color(0xFFFFFFFF);
   static const darkPrimaryContainer = Color(0xFFFF525E);
-  static const darkOnPrimaryContainer = Color(0xFF5B0010);
+  static const darkOnPrimaryContainer = Color(0xFFFFFFFF);
   static const darkPrimaryFixed = Color(0xFFFFDAD9);
   static const darkPrimaryFixedDim = Color(0xFFFFB3B2);
   static const darkOnPrimaryFixed = Color(0xFF410008);
@@ -35,22 +35,22 @@ abstract class _KineticColors {
   static const darkOnError = Color(0xFF690005);
   static const darkErrorContainer = Color(0xFF93000A);
   static const darkOnErrorContainer = Color(0xFFFFDAD6);
-  static const darkSurface = Color(0xFF131313);
-  static const darkOnSurface = Color(0xFFE2E2E2);
-  static const darkSurfaceDim = Color(0xFF131313);
-  static const darkSurfaceBright = Color(0xFF393939);
-  static const darkSurfaceContainerLowest = Color(0xFF0E0E0E);
-  static const darkSurfaceContainerLow = Color(0xFF1B1B1B);
-  static const darkSurfaceContainer = Color(0xFF1F1F1F);
-  static const darkSurfaceContainerHigh = Color(0xFF2A2A2A);
-  static const darkSurfaceContainerHighest = Color(0xFF353535);
-  static const darkOnSurfaceVariant = Color(0xFFE8BCBB);
-  static const darkOutline = Color(0xFFAE8786);
-  static const darkOutlineVariant = Color(0xFF5E3F3E);
-  static const darkInverseSurface = Color(0xFFE2E2E2);
-  static const darkOnInverseSurface = Color(0xFF303030);
+  static const darkSurface = Color(0xFF0A0A0A);
+  static const darkOnSurface = Color(0xFFF5F5F5);
+  static const darkSurfaceDim = Color(0xFF0A0A0A);
+  static const darkSurfaceBright = Color(0xFF2B2B2B);
+  static const darkSurfaceContainerLowest = Color(0xFF050505);
+  static const darkSurfaceContainerLow = Color(0xFF121212);
+  static const darkSurfaceContainer = Color(0xFF171717);
+  static const darkSurfaceContainerHigh = Color(0xFF1E1E1E);
+  static const darkSurfaceContainerHighest = Color(0xFF292929);
+  static const darkOnSurfaceVariant = Color(0xFFA8A8A8);
+  static const darkOutline = Color(0xFF525252);
+  static const darkOutlineVariant = Color(0xFF262626);
+  static const darkInverseSurface = Color(0xFFF5F5F5);
+  static const darkOnInverseSurface = Color(0xFF222222);
   static const darkInversePrimary = Color(0xFFBF002C);
-  static const darkSurfaceTint = Color(0xFFFFB3B2);
+  static const darkSurfaceTint = Color(0xFFFF525E);
 
   // Light ("Kinetic Alabaster")
   static const lightPrimary = Color(0xFFBA002B);

@@ -12,8 +12,8 @@ import 'package:fluxtube/core/services/update_checker.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_shell.dart';
 import 'package:fluxtube/presentation/main_navigation/main_navigation_layout.dart';
-import 'package:fluxtube/presentation/main_navigation/widgets/floating_pill_nav_bar.dart';
 import 'package:fluxtube/presentation/main_navigation/widgets/fluxtube_app_bar.dart';
+import 'package:fluxtube/presentation/shared/kev_dock.dart';
 import 'package:fluxtube/presentation/shorts/shorts_tab_page.dart';
 
 import '../home/screen_home.dart';
@@ -104,25 +104,25 @@ class MainNavigationState extends State<MainNavigation> {
         _cachedPage('library', const ScreenSaved()),
       ];
 
-  List<PillNavItem> _tabItems(S locals) => [
-        PillNavItem(
+  List<KevDockItem> _tabItems(S locals) => [
+        KevDockItem(
           icon: Icons.home_outlined,
-          activeIcon: Icons.home,
+          activeIcon: Icons.home_rounded,
           label: locals.home,
         ),
-        PillNavItem(
+        KevDockItem(
           icon: Icons.bolt_outlined,
-          activeIcon: Icons.bolt,
+          activeIcon: Icons.bolt_rounded,
           label: locals.shorts,
         ),
-        PillNavItem(
+        KevDockItem(
           icon: Icons.subscriptions_outlined,
-          activeIcon: Icons.subscriptions,
+          activeIcon: Icons.subscriptions_rounded,
           label: locals.subscriptions,
         ),
-        PillNavItem(
+        KevDockItem(
           icon: Icons.video_library_outlined,
-          activeIcon: Icons.video_library,
+          activeIcon: Icons.video_library_rounded,
           label: locals.library,
         ),
       ];
@@ -257,15 +257,43 @@ class MainNavigationState extends State<MainNavigation> {
                                         child: child,
                                       ),
                                     ),
-                                    child: const FluxTubeAppBar(),
+                                    child: Stack(
+                                      children: [
+                                        KevHeaderScrim(
+                                          height:
+                                              MediaQuery.paddingOf(context).top +
+                                                  84,
+                                        ),
+                                        const FluxTubeAppBar(),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              if (safeIndex != _shortsIndex)
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  child: KevBottomScrim(
+                                    height: MediaQuery.paddingOf(context)
+                                            .bottom +
+                                        96,
                                   ),
                                 ),
                               Align(
                                 alignment: Alignment.bottomCenter,
-                                child: FloatingPillNavBar(
-                                  items: items,
-                                  currentIndex: safeIndex,
-                                  onTap: (i) => indexChangeNotifier.value = i,
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    bottom:
+                                        MediaQuery.paddingOf(context).bottom +
+                                            14,
+                                  ),
+                                  child: KevDock(
+                                    items: items,
+                                    currentIndex: safeIndex,
+                                    accent: KevDockAccent.video,
+                                    onTap: (i) => indexChangeNotifier.value = i,
+                                  ),
                                 ),
                               ),
                             ],

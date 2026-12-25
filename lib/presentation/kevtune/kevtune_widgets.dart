@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/settings/settings_bloc.dart';
 import 'package:fluxtube/core/app_mode.dart';
 import 'package:fluxtube/core/constants.dart';
+import 'package:fluxtube/core/kev_theme.dart';
 import 'package:fluxtube/core/player/kevtune_player_controller.dart';
 import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
@@ -49,42 +48,28 @@ class KevTuneBrandPill extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
             decoration: BoxDecoration(
               color: isDark
-                  ? Colors.white.withValues(alpha: 0.08)
-                  : Colors.black.withValues(alpha: 0.05),
+                  ? KevTheme.surface.withValues(alpha: 0.86)
+                  : Colors.white.withValues(alpha: 0.90),
               borderRadius: AppRadius.borderFull,
               border: Border.all(
                 color: isDark
-                    ? Colors.white.withValues(alpha: 0.16)
-                    : Colors.black.withValues(alpha: 0.1),
+                    ? KevTheme.hairline
+                    : Colors.black.withValues(alpha: 0.09),
               ),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
+                  width: 28,
+                  height: 28,
+                  decoration: const BoxDecoration(
                     shape: BoxShape.circle,
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        KevTuneColors.accent,
-                        KevTuneColors.accentSecondary,
-                      ],
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: KevTuneColors.accent.withValues(alpha: 0.35),
-                        blurRadius: 10,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
+                    gradient: KevTheme.musicBrandGradient,
                   ),
                   child: const Icon(
                     Icons.graphic_eq_rounded,
-                    size: 17,
+                    size: 16,
                     color: Colors.white,
                   ),
                 ),
@@ -94,9 +79,10 @@ class KevTuneBrandPill extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: isDark ? Colors.white : Colors.black,
+                        color: isDark ? KevTheme.textPrimary : Colors.black,
                         fontWeight: FontWeight.w800,
-                        letterSpacing: 0.2,
+                        fontSize: 15.5,
+                        letterSpacing: 0.1,
                       ),
                 ),
               ],
@@ -1221,125 +1207,124 @@ class KevTuneMiniPlayer extends StatelessWidget {
                 .clamp(0.0, 1.0)
             : 0.0;
 
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-          child: GestureDetector(
-            onTap: () => KevTuneFullPlayer.show(context),
-            child: ClipRRect(
-              borderRadius: AppRadius.borderFull,
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-                child: Container(
-                  height: 60,
-                  decoration: BoxDecoration(
+        return RepaintBoundary(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            child: GestureDetector(
+              onTap: () => KevTuneFullPlayer.show(context),
+              child: Container(
+                height: 60,
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? KevTheme.surface.withValues(alpha: 0.94)
+                      : Colors.white.withValues(alpha: 0.94),
+                  borderRadius: AppRadius.borderFull,
+                  border: Border.all(
                     color: isDark
-                        ? const Color(0xFF1A1A22).withValues(alpha: 0.78)
-                        : Colors.white.withValues(alpha: 0.84),
-                    borderRadius: AppRadius.borderFull,
-                    border: Border.all(
-                      color: isDark
-                          ? Colors.white.withValues(alpha: 0.18)
-                          : Colors.black.withValues(alpha: 0.1),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.36),
-                        blurRadius: 22,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
+                        ? KevTheme.hairline
+                        : Colors.black.withValues(alpha: 0.09),
                   ),
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 0, 6, 0),
-                          child: Row(
-                            children: [
-                              KevTuneArt(
-                                url: track.art,
-                                width: 42,
-                                height: 42,
-                                round: true,
-                              ),
-                              AppSpacing.width12,
-                              Expanded(
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      track.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: isDark ? Colors.white : Colors.black,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 13.5,
-                                      ),
-                                    ),
-                                    Text(
-                                      track.displayArtist,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: isDark
-                                            ? Colors.white.withValues(alpha: 0.65)
-                                            : Colors.black54,
-                                        fontSize: 11.5,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (player.isBuffering)
-                                const Padding(
-                                  padding: EdgeInsets.all(10),
-                                  child: SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(
+                        alpha: isDark ? 0.38 : 0.12,
+                      ),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 0, 6, 0),
+                        child: Row(
+                          children: [
+                            KevTuneArt(
+                              url: track.art,
+                              width: 42,
+                              height: 42,
+                              round: true,
+                            ),
+                            AppSpacing.width12,
+                            Expanded(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    track.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: isDark ? KevTheme.textPrimary : Colors.black,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5,
                                     ),
                                   ),
-                                )
-                              else
-                                IconButton(
-                                  onPressed: player.togglePlayPause,
-                                  icon: Icon(
-                                    player.isPlaying
-                                        ? Icons.pause_rounded
-                                        : Icons.play_arrow_rounded,
-                                    color: isDark ? Colors.white : Colors.black,
+                                  Text(
+                                    track.displayArtist,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? KevTheme.textSecondary
+                                          : Colors.black54,
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (player.isBuffering)
+                              const Padding(
+                                padding: EdgeInsets.all(10),
+                                child: SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
                                   ),
                                 ),
+                              )
+                            else
                               IconButton(
-                                onPressed: player.skipNext,
+                                onPressed: player.togglePlayPause,
                                 icon: Icon(
-                                  Icons.skip_next_rounded,
+                                  player.isPlaying
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
                                   color: isDark ? Colors.white : Colors.black,
                                 ),
                               ),
-                            ],
-                          ),
+                            IconButton(
+                              onPressed: player.skipNext,
+                              icon: Icon(
+                                Icons.skip_next_rounded,
+                                color: isDark ? Colors.white : Colors.black,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      ClipRRect(
-                        borderRadius: const BorderRadius.vertical(
-                          bottom: Radius.circular(999),
-                        ),
-                        child: LinearProgressIndicator(
-                          value: progress,
-                          minHeight: 2.2,
-                          backgroundColor: Colors.transparent,
-                          valueColor: AlwaysStoppedAnimation(
-                            isDark ? Colors.white.withValues(alpha: 0.85) : Colors.black,
-                          ),
+                    ),
+                    ClipRRect(
+                      borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(999),
+                      ),
+                      child: LinearProgressIndicator(
+                        value: progress,
+                        minHeight: 2.2,
+                        backgroundColor: Colors.transparent,
+                        valueColor: AlwaysStoppedAnimation(
+                          isDark ? KevTheme.musicAccent : Colors.black,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),

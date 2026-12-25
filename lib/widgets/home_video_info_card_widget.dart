@@ -3,13 +3,16 @@ import 'package:fluxtube/widgets/thumbnail_image.dart';
 import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/colors.dart';
 import 'package:fluxtube/core/constants.dart';
+import 'package:fluxtube/core/kev_theme.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:go_router/go_router.dart';
 import 'common_video_description_widget.dart';
 
-/// Video card widget for home, trending, and search screens
-/// Includes tap animation and staggered entrance animation
+/// Video card widget for home, trending, and search screens.
+/// Uses elevation-by-contrast (`KevTheme.surface` + subtle 1px hairline border)
+/// instead of heavy shadows or blur for smooth scrolling and visual cohesion
+/// with KEVTUNE.
 class HomeVideoInfoCardWidget extends StatelessWidget {
   const HomeVideoInfoCardWidget({
     super.key,
@@ -46,70 +49,80 @@ class HomeVideoInfoCardWidget extends StatelessWidget {
         scaleDown: 0.98,
         enableHaptic: false,
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.only(
+        child: Container(
+          margin: const EdgeInsets.only(
             top: AppSpacing.xs,
             left: AppSpacing.lg,
             right: AppSpacing.lg,
             bottom: AppSpacing.md,
           ),
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: isDark
+                ? KevTheme.surface
+                : theme.colorScheme.surfaceContainerLow,
+            borderRadius: KevTheme.borderCard,
+            border: Border.all(
+              color: isDark
+                  ? KevTheme.borderSubtle
+                  : Colors.black.withValues(alpha: 0.06),
+              width: 1,
+            ),
+          ),
           child: Column(
             children: [
               // Thumbnail container
               Container(
-                margin: const EdgeInsets.only(bottom: AppSpacing.sm),
                 width: double.infinity,
-                height: 210,
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? AppColors.surfaceVariantDark
-                      : AppColors.surfaceVariant,
-                  borderRadius: AppRadius.borderMd,
-                ),
-                child: ClipRRect(
-                  borderRadius: AppRadius.borderMd,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      // Thumbnail image
-                      if (cardInfo?.thumbnail != null)
-                        ThumbnailImage(url: cardInfo!.thumbnail!),
+                height: 204,
+                color: isDark
+                    ? KevTheme.surfaceElevated
+                    : AppColors.surfaceVariant,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // Thumbnail image
+                    if (cardInfo?.thumbnail != null)
+                      ThumbnailImage(url: cardInfo!.thumbnail!),
 
-                      // Duration badge
-                      Positioned(
-                        bottom: AppSpacing.sm,
-                        right: AppSpacing.sm,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.sm,
-                            vertical: AppSpacing.xxs,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isLiveVideo
-                                ? AppColors.youtubeRed
-                                : kBlackColor,
-                            borderRadius: AppRadius.borderXs,
-                          ),
-                          child: Text(
-                            duration,
-                            style: TextStyle(
-                              color: kWhiteColor,
-                              fontSize: AppFontSize.caption,
-                              fontWeight: isLiveVideo
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                            ),
+                    // Duration badge
+                    Positioned(
+                      bottom: AppSpacing.sm,
+                      right: AppSpacing.sm,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isLiveVideo
+                              ? KevTheme.accent
+                              : Colors.black.withValues(alpha: 0.78),
+                          borderRadius: AppRadius.borderFull,
+                        ),
+                        child: Text(
+                          duration,
+                          style: TextStyle(
+                            color: kWhiteColor,
+                            fontSize: 11,
+                            fontWeight:
+                                isLiveVideo ? FontWeight.w700 : FontWeight.w600,
                           ),
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
 
               // Video info section
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  AppSpacing.sm + 2,
+                  AppSpacing.md,
+                  AppSpacing.md,
+                ),
                 child: Column(
                   children: [
                     // Title
