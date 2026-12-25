@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:fluxtube/core/app_mode.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/player/kevtune_player_controller.dart';
-import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
+import 'package:fluxtube/core/services/audio_handler_service.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_explore_page.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_home_page.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_library_page.dart';
@@ -72,7 +72,15 @@ class _KevTuneShellState extends State<KevTuneShell> {
         // back on its home tab closes the app - with the same stop-the-player
         // safety the KevTube shell has - instead of dropping into KevTube.
         if (startupAppModeNotifier.value == StartupAppMode.music) {
-          await KevTuneChannel.stop();
+          // Tear down through the audio_service handler, the same path the
+          // notification stop button uses: stopping only the raw channel cut
+          // the audio but left the foreground media session "playing"
+          // (progress ticking, notification alive), so the app kept seeming
+          // to play muted. The handler's stop runs the controller's stop
+          // (queue + state reset) and clears the media notification.
+          try {
+            await getAudioHandler()?.stop().timeout(const Duration(seconds: 2));
+          } catch (_) {}
           SystemNavigator.pop();
           return;
         }
