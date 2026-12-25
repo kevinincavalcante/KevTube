@@ -7,6 +7,7 @@ import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/enums.dart';
 import 'package:fluxtube/domain/search/models/search_history.dart';
 import 'package:fluxtube/generated/l10n.dart';
+import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 import 'package:fluxtube/presentation/search/widgets/newpipe/search_result_section.dart';
 import 'package:fluxtube/presentation/search/widgets/newpipe/search_suggestion_section.dart';
 import 'package:fluxtube/widgets/widgets.dart';
@@ -25,6 +26,7 @@ class _ScreenSearchState extends State<ScreenSearch> {
   final FocusNode _searchFocusNode = FocusNode();
   String _selectedFilter = 'all';
   bool _showSearchHistory = true;
+  List<String> _accountSearchHistory = const [];
 
   @override
   void initState() {
@@ -50,10 +52,22 @@ class _ScreenSearchState extends State<ScreenSearch> {
   }
 
   void _loadSearchHistory() {
-    final currentProfile = context.read<SettingsBloc>().state.currentProfile;
+    final settingsState = context.read<SettingsBloc>().state;
+    final currentProfile = settingsState.currentProfile;
     BlocProvider.of<SearchBloc>(context).add(
       SearchEvent.getSearchHistory(profileName: currentProfile),
     );
+    if (isOnDeviceYouTubeService(settingsState.ytService)) {
+      _loadAccountSearchHistory();
+    }
+  }
+
+  Future<void> _loadAccountSearchHistory() async {
+    final remote = await SmartTubeChannel.getAccountSearchHistory();
+    if (!mounted) return;
+    setState(() {
+      _accountSearchHistory = remote;
+    });
   }
 
   void _onFilterChanged(String filter, String serviceType) {
@@ -330,8 +344,16 @@ class _ScreenSearchState extends State<ScreenSearch> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final locals = S.of(context);
+    final localKeys =
+        history.map((e) => e.query.trim().toLowerCase()).toSet();
+    final entries = <({String query, bool isLocal})>[
+      for (final item in history) (query: item.query, isLocal: true),
+      for (final q in _accountSearchHistory)
+        if (!localKeys.contains(q.trim().toLowerCase()))
+          (query: q, isLocal: false),
+    ];
 
-    if (history.isEmpty) {
+    if (entries.isEmpty) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -387,28 +409,29 @@ class _ScreenSearchState extends State<ScreenSearch> {
                   color: scheme.onSurfaceVariant,
                 ),
               ),
-              TextButton(
-                onPressed: _clearAllSearchHistory,
-                style: TextButton.styleFrom(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              if (history.isNotEmpty)
+                TextButton(
+                  onPressed: _clearAllSearchHistory,
+                  style: TextButton.styleFrom(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    locals.clearAll,
+                    style: TextStyle(fontSize: 13, color: scheme.primary),
+                  ),
                 ),
-                child: Text(
-                  locals.clearAll,
-                  style: TextStyle(fontSize: 13, color: scheme.primary),
-                ),
-              ),
             ],
           ),
         ),
         Expanded(
           child: ListView.builder(
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-            itemCount: history.length,
+            itemCount: entries.length,
             itemBuilder: (context, index) {
-              final item = history[index];
+              final entry = entries[index];
               final settingsState = context.read<SettingsBloc>().state;
 
               return ListTile(
@@ -420,22 +443,24 @@ class _ScreenSearchState extends State<ScreenSearch> {
                   color: scheme.onSurfaceVariant,
                 ),
                 title: Text(
-                  item.query,
+                  entry.query,
                   style: theme.textTheme.bodyMedium?.copyWith(fontSize: 14),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: IconButton(
-                  icon: Icon(
-                    CupertinoIcons.xmark,
-                    size: 16,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  onPressed: () => _deleteSearchHistoryItem(item.query),
-                ),
+                trailing: entry.isLocal
+                    ? IconButton(
+                        icon: Icon(
+                          CupertinoIcons.xmark,
+                          size: 16,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        onPressed: () => _deleteSearchHistoryItem(entry.query),
+                      )
+                    : null,
                 onTap: () {
-                  _textEditingController.text = item.query;
-                  _performSearch(item.query, settingsState.ytService);
+                  _textEditingController.text = entry.query;
+                  _performSearch(entry.query, settingsState.ytService);
                 },
               );
             },

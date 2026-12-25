@@ -8,6 +8,7 @@ import 'package:fluxtube/core/di/injectable.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/domain/search/search_history_service.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
+import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_widgets.dart';
 
 class KevTuneSearchPage extends StatefulWidget {
@@ -38,6 +39,9 @@ class _KevTuneSearchPageState extends State<KevTuneSearchPage> {
   // Profile search history (MeetTube-style tags): matching entries lead the
   // typed suggestions and the whole list answers an empty field.
   List<String> _history = const [];
+  // Signed-in Google account search history fetched with an empty query
+  // (`music/get_search_suggestions` in Web mode, TV OAuth2 fallback otherwise).
+  List<String> _accountHistory = const [];
   bool _savingHistoryEnabled = true;
   bool _loading = false;
   String? _error;
@@ -48,6 +52,39 @@ class _KevTuneSearchPageState extends State<KevTuneSearchPage> {
     _savingHistoryEnabled =
         context.read<SettingsBloc>().state.isSearchHistoryEnabled;
     _reloadHistory();
+    _loadAccountHistory();
+  }
+
+  List<String> get _combinedHistory {
+    final merged = <String>[..._history];
+    final seen = merged.map((e) => e.trim().toLowerCase()).toSet();
+    for (final q in _accountHistory) {
+      final key = q.trim().toLowerCase();
+      if (key.isNotEmpty && seen.add(key)) {
+        merged.add(q);
+      }
+    }
+    return merged;
+  }
+
+  Future<void> _loadAccountHistory() async {
+    try {
+      final auth = await KevTuneChannel.getAuthStatus();
+      List<String> remote = const [];
+      if (auth.mode == 'web') {
+        final sug = await KevTuneChannel.getSuggestions('');
+        remote = sug.words;
+      } else if (auth.mode == 'tv') {
+        remote = await SmartTubeChannel.getAccountSearchHistory();
+      }
+      if (!mounted) return;
+      setState(() {
+        _accountHistory =
+            remote.where((q) => q.trim().isNotEmpty).toList(growable: false);
+      });
+    } catch (_) {
+      // Offline or signed out: keep local history only.
+    }
   }
 
   String get _profileName =>
@@ -141,7 +178,7 @@ class _KevTuneSearchPageState extends State<KevTuneSearchPage> {
       }
       if (!mounted || _controller.text.trim() != value.trim()) return;
       setState(() {
-        _wordSuggestions = _mergeWithHistory(_history, server, value);
+        _wordSuggestions = _mergeWithHistory(_combinedHistory, server, value);
         _itemSuggestions = items;
       });
     });
@@ -290,7 +327,9 @@ class _KevTuneSearchPageState extends State<KevTuneSearchPage> {
           for (final word in _wordSuggestions)
             ListTile(
               leading: Icon(
-                _history.contains(word)
+                _combinedHistory.any(
+                  (h) => h.trim().toLowerCase() == word.trim().toLowerCase(),
+                )
                     ? Icons.history_rounded
                     : Icons.search_rounded,
                 size: 20,
@@ -300,9 +339,9 @@ class _KevTuneSearchPageState extends State<KevTuneSearchPage> {
             ),
           for (final item in _itemSuggestions)
             KevTuneSongTile(item: item),
-        ] else if (_history.isNotEmpty && _submittedQuery.isEmpty) ...[
+        ] else if (_combinedHistory.isNotEmpty && _submittedQuery.isEmpty) ...[
           const SizedBox(height: AppSpacing.sm),
-          for (final word in _history)
+          for (final word in _combinedHistory)
             ListTile(
               leading: const Icon(Icons.history_rounded, size: 20),
               title: Text(word),

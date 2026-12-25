@@ -365,42 +365,26 @@ class SmartTubeEngine(private val appContext: Context) {
         return gson.toJson(root)
     }
 
+    fun getAccountSearchHistory(): String {
+        val language = deviceLanguageCode()
+        val region = deviceRegionCode()
+        val history = fetchSignedInSuggestions("", language, region)
+        return gson.toJson(history ?: emptyList<String>())
+    }
+
     fun getSearchSuggestions(query: String): String {
         val language = deviceLanguageCode()
         val region = deviceRegionCode()
-        // Anonymous suggest traffic answers with generic suggestions only. With
-        // the signed-in web session cookies (FUTO login) attached, the same
-        // suggestqueries call the YouTube web dropdown makes returns the
-        // ACCOUNT's recent searches leading the list. Fall back to the
-        // anonymous read when signed out, on transport failure, or when the
-        // answer does not parse - suggestions must never hard-fail here.
-        val cookies = futoCookies()
-        if (!cookies.isNullOrBlank()) {
-            val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-            val url = "https://suggestqueries-clients6.youtube.com/complete/search" +
-                "?client=youtube&gs_ri=youtube&ds=yt&hl=$language&gl=$region&q=$encoded"
-            try {
-                val resp = smartContext().get(
-                    url,
-                    mapOf(
-                        "Cookie" to listOf(cookies),
-                        "User-Agent" to listOf(DESKTOP_UA),
-                    ),
-                )
-                if (resp.code == 200 && resp.body.isNotBlank()) {
-                    val parsed = parseSuggestJsonp(resp.body)
-                    if (!parsed.isNullOrEmpty()) {
-                        Log.d(
-                            TAG,
-                            "signed-in suggestions(${parsed.size}) for '${query.take(12)}…'",
-                        )
-                        return gson.toJson(parsed)
-                    }
-                }
-                Log.w(TAG, "signed-in suggestions unusable (HTTP ${resp.code}); anonymous fallback")
-            } catch (e: Exception) {
-                Log.w(TAG, "signed-in suggestions failed: ${e.javaClass.simpleName}")
-            }
+        // Signed-in path: TV OAuth2 (`clients1.google.com`, matching
+        // SmartTube/MeeTube) first, then Web cookies (`suggestqueries-clients6`)
+        // with Origin/Referer/SAPISIDHASH. Falls back to anonymous autocomplete
+        // for non-empty queries so suggestions never hard-fail.
+        val signedIn = fetchSignedInSuggestions(query, language, region)
+        if (!signedIn.isNullOrEmpty()) {
+            return gson.toJson(signedIn)
+        }
+        if (query.isBlank()) {
+            return "[]"
         }
         // No identity() bootstrap needed for autocomplete: keep cold-start
         // suggestions instant via a direct suggestqueries.google.com GET.
@@ -422,14 +406,118 @@ class SmartTubeEngine(private val appContext: Context) {
     }
 
     /**
-     * Parses the suggest endpoint's JSONP envelope (`window.google.ac.h([...])`
-     * or bare JSON): entry 0 is the query, entry 1 the suggestion strings (some
-     * wrapped in small arrays). Kept inline instead of the core's
-     * `searchSuggestions` so the signed-in path does not depend on which
-     * MediaServiceCore artifact ships it.
+     * Fetches personalized suggestions (or account search history when [query]
+     * is empty) using the signed-in Google account:
+     * 1. SmartTube TV OAuth2 Bearer token against `clients1.google.com`
+     *    (`client=youtube-lr&ds=yt&xhr=t&oe=utf-8&xssi=t`), matching
+     *    `smarttube-ref`/`meetube-ref` `SearchApi2`.
+     * 2. Web login cookies (`futoCookies()`) against `suggestqueries-clients6.youtube.com`
+     *    with `Origin`, `Referer`, and `SAPISIDHASH` when available.
+     */
+    private fun fetchSignedInSuggestions(
+        query: String,
+        language: String,
+        region: String,
+    ): List<String>? {
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+
+        // 1. TV OAuth2 (exact endpoint used by MeeTube/SmartTube)
+        if (tvAuth.isLoggedIn()) {
+            val langPart = if (query.isBlank()) "" else "&hl=$language"
+            val url = "https://clients1.google.com/complete/search" +
+                "?client=youtube-lr&ds=yt&xhr=t&oe=utf-8&xssi=t&gl=$region$langPart&q=$encoded"
+            var token = try {
+                tvAuth.getAccessToken(forceRefresh = false)
+            } catch (_: Exception) {
+                null
+            }
+            for (attempt in 0..1) {
+                if (token.isNullOrBlank()) break
+                try {
+                    val resp = smartContext().get(
+                        url,
+                        mapOf("Authorization" to listOf("Bearer $token")),
+                    )
+                    if (resp.code == 401 && attempt == 0) {
+                        token = try {
+                            tvAuth.getAccessToken(forceRefresh = true)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        continue
+                    }
+                    if (resp.code == 200 && resp.body.isNotBlank()) {
+                        val parsed = parseSuggestJsonp(resp.body)
+                        if (!parsed.isNullOrEmpty()) {
+                            Log.d(
+                                TAG,
+                                "TV OAuth2 suggestions(${parsed.size}) for '${query.take(12)}…'",
+                            )
+                            return parsed
+                        }
+                    } else {
+                        Log.w(TAG, "TV OAuth2 suggestions unusable (HTTP ${resp.code})")
+                    }
+                    break
+                } catch (e: Exception) {
+                    Log.w(TAG, "TV OAuth2 suggestions failed: ${e.javaClass.simpleName}")
+                    break
+                }
+            }
+        }
+
+        // 2. Web cookies (FUTO login) fallback
+        val cookies = futoCookies()
+        if (!cookies.isNullOrBlank()) {
+            val url = "https://suggestqueries-clients6.youtube.com/complete/search" +
+                "?client=youtube&gs_ri=youtube&ds=yt&hl=$language&gl=$region&q=$encoded"
+            val headers = LinkedHashMap<String, List<String>>()
+            headers["Cookie"] = listOf(cookies)
+            headers["User-Agent"] = listOf(DESKTOP_UA)
+            headers["Origin"] = listOf("https://www.youtube.com")
+            headers["Referer"] = listOf("https://www.youtube.com/")
+            futoCookie("SAPISID")?.let { sapisid ->
+                headers["Authorization"] = listOf(computeSapisidHash(sapisid, "https://www.youtube.com"))
+            }
+            try {
+                val resp = smartContext().get(url, headers)
+                if (resp.code == 200 && resp.body.isNotBlank()) {
+                    val parsed = parseSuggestJsonp(resp.body)
+                    if (!parsed.isNullOrEmpty()) {
+                        Log.d(
+                            TAG,
+                            "signed-in web suggestions(${parsed.size}) for '${query.take(12)}…'",
+                        )
+                        return parsed
+                    }
+                }
+                Log.w(TAG, "signed-in web suggestions unusable (HTTP ${resp.code})")
+            } catch (e: Exception) {
+                Log.w(TAG, "signed-in web suggestions failed: ${e.javaClass.simpleName}")
+            }
+        }
+        return null
+    }
+
+    private fun computeSapisidHash(sapisid: String, origin: String): String {
+        val timestamp = System.currentTimeMillis() / 1000L
+        val raw = "$timestamp $sapisid $origin"
+        val digest = java.security.MessageDigest.getInstance("SHA-1")
+            .digest(raw.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return "SAPISIDHASH ${timestamp}_$digest"
+    }
+
+    /**
+     * Parses the suggest endpoint's XSSI/JSONP envelope (`)]}'\n[...]`,
+     * `window.google.ac.h([...])`, or bare JSON): entry 0 is the query, entry 1
+     * the suggestion strings (some wrapped in small arrays).
      */
     private fun parseSuggestJsonp(body: String): List<String>? {
-        val text = body.trim().removeSuffix(";")
+        var text = body.trim().removeSuffix(";")
+        if (text.startsWith(")]}'")) {
+            text = text.substring(4).trimStart()
+        }
         val json = if (text.startsWith("window.google.ac.h(") && text.endsWith(")")) {
             text.substring("window.google.ac.h(".length, text.length - 1)
         } else {

@@ -176,12 +176,16 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
                 }
                 launchString(result) { engine.search(query, filter, continuation) }
             }
+            "getAccountSearchHistory" -> {
+                launchString(result) { engine.getAccountSearchHistory() }
+            }
             "getSearchSuggestions" -> {
                 val query = call.argument<String>("query").orEmpty()
                 if (query.isBlank()) {
-                    return result.success("[]")
+                    launchString(result) { engine.getAccountSearchHistory() }
+                } else {
+                    launchString(result) { engine.getSearchSuggestions(query) }
                 }
-                launchString(result) { engine.getSearchSuggestions(query) }
             }
             else -> result.notImplemented()
         }

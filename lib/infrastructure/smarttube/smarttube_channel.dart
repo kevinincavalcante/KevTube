@@ -248,7 +248,24 @@ class SmartTubeChannel {
     return _decodeJson(raw, NewPipeSearchResp.fromJson);
   }
 
-  /// Fast direct autocomplete suggestions via `suggestqueries.google.com`.
+  /// Returns the signed-in Google account's YouTube search history
+  /// (via TV OAuth2 `clients1.google.com` or Web cookies), or `[]` when
+  /// signed out. Never falls back to anonymous trending queries.
+  static Future<List<String>> getAccountSearchHistory() async {
+    try {
+      final raw = await _channel.invokeMethod<String>('getAccountSearchHistory');
+      if (raw == null) return [];
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      return decoded
+          .map((s) => s.toString())
+          .where((s) => s.trim().isNotEmpty)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Fast direct autocomplete suggestions via signed-in suggest / `suggestqueries.google.com`.
   static Future<List<String>> getSearchSuggestions(String query) async {
     final raw = await _channel.invokeMethod<String>(
       'getSearchSuggestions',
