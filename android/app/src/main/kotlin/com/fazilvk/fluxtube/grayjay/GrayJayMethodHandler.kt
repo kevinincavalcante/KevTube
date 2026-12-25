@@ -143,6 +143,10 @@ class GrayJayMethodHandler(private val activity: Activity) : MethodChannel.Metho
                 val subscribe = call.argument<Boolean>("subscribe") ?: true
                 launchBool(result) { accountClient.setSubscribed(channelId, subscribe) }
             }
+            "getNotifications" -> {
+                val ctoken = call.argument<String>("ctoken")
+                launchString(result) { accountClient.getNotifications(ctoken) }
+            }
             "getLastError" -> result.success(engine.getLastError())
             else -> result.notImplemented()
         }

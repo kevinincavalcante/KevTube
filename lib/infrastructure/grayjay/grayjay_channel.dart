@@ -9,6 +9,71 @@ import 'package:fluxtube/domain/trending/models/newpipe/newpipe_trending_resp.da
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_comments_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
 
+/// A single YouTube inbox notification item returned by
+/// `notification/get_notification_menu` (via Web cookies + `SAPISIDHASH`).
+class YouTubeNotificationItem {
+  const YouTubeNotificationItem({
+    required this.text,
+    this.time = '',
+    this.avatar,
+    this.thumb,
+    this.unread = false,
+    this.comment = false,
+    this.mention = false,
+    this.videoId,
+    this.postChannelId,
+    this.postId,
+  });
+
+  final String text;
+  final String time;
+  final String? avatar;
+  final String? thumb;
+  final bool unread;
+  final bool comment;
+  final bool mention;
+  final String? videoId;
+  final String? postChannelId;
+  final String? postId;
+
+  factory YouTubeNotificationItem.fromJson(Map<String, dynamic> json) =>
+      YouTubeNotificationItem(
+        text: (json['text'] as String?) ?? '',
+        time: (json['time'] as String?) ?? '',
+        avatar: json['avatar'] as String?,
+        thumb: json['thumb'] as String?,
+        unread: json['unread'] == true,
+        comment: json['comment'] == true,
+        mention: json['mention'] == true,
+        videoId: json['videoId'] as String?,
+        postChannelId: json['postChannelId'] as String?,
+        postId: json['postId'] as String?,
+      );
+}
+
+class YouTubeNotificationsPage {
+  const YouTubeNotificationsPage({
+    this.needsWebLogin = false,
+    this.items = const [],
+    this.nextToken,
+  });
+
+  final bool needsWebLogin;
+  final List<YouTubeNotificationItem> items;
+  final String? nextToken;
+
+  factory YouTubeNotificationsPage.fromJson(Map<String, dynamic> json) =>
+      YouTubeNotificationsPage(
+        needsWebLogin: json['needsWebLogin'] == true,
+        items: (json['items'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(YouTubeNotificationItem.fromJson)
+            .where((e) => e.text.isNotEmpty)
+            .toList(),
+        nextToken: json['nextToken'] as String?,
+      );
+}
+
 /// Platform channel for communicating with the embedded GrayJay YouTube plugin
 /// (QuickJS) on Android, including optional YouTube WebView login.
 class GrayJayChannel {
@@ -96,6 +161,23 @@ class GrayJayChannel {
       'getAuthenticatedPlaylist',
       {'id': playlistId},
     );
+  }
+
+  /// Fetches YouTube's official notification inbox using Web cookies +
+  /// `SAPISIDHASH` (OAuth2 TV is refused this endpoint by YouTube).
+  static Future<YouTubeNotificationsPage> getNotifications({
+    String? ctoken,
+  }) async {
+    if (!Platform.isAndroid) {
+      return const YouTubeNotificationsPage(needsWebLogin: true);
+    }
+    final raw = await _channel.invokeMethod<String>(
+      'getNotifications',
+      {if (ctoken != null && ctoken.isNotEmpty) 'ctoken': ctoken},
+    );
+    if (raw == null) return const YouTubeNotificationsPage();
+    final json = jsonDecode(raw) as Map<String, dynamic>;
+    return YouTubeNotificationsPage.fromJson(json);
   }
 
   /// Adds or removes [videoId] in a YouTube account playlist (e.g. `WL` or

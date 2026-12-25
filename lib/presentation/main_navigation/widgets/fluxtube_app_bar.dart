@@ -6,6 +6,7 @@ import 'package:fluxtube/core/app_mode.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/di/injectable.dart';
 import 'package:fluxtube/core/kev_theme.dart';
+import 'package:fluxtube/presentation/notifications/screen_notifications.dart';
 import 'package:fluxtube/presentation/search/screen_search.dart';
 import 'package:fluxtube/presentation/settings/screen_settings.dart';
 import 'package:fluxtube/presentation/shared/kev_dock.dart';
@@ -89,6 +90,16 @@ class FluxTubeAppBar extends StatelessWidget implements PreferredSizeWidget {
                 ),
               ),
               const Spacer(),
+              KevChromeButton(
+                icon: Icons.notifications_outlined,
+                tooltip: 'Notificações',
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const ScreenNotifications(),
+                  ),
+                ),
+              ),
+              AppSpacing.width8,
               KevChromeButton(
                 icon: Icons.search_rounded,
                 tooltip: 'Buscar vídeos',

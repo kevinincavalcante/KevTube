@@ -167,6 +167,153 @@ class GrayJayAccountClient(
         return true
     }
 
+    /**
+     * Fetches YouTube's official notification inbox using Web cookies +
+     * `SAPISIDHASH` (the TV OAuth2 client is refused this endpoint),
+     * matching MeeTube's `MobileNotificationsActivity`.
+     */
+    fun getNotifications(ctoken: String? = null): String {
+        if (!authStore.isLoggedIn()) {
+            return gson.toJson(
+                JsonObject().apply {
+                    addProperty("needsWebLogin", true)
+                    add("items", JsonArray())
+                },
+            )
+        }
+        val body = baseContext().apply {
+            if (ctoken.isNullOrBlank()) {
+                addProperty(
+                    "notificationsMenuRequestType",
+                    "NOTIFICATIONS_MENU_REQUEST_TYPE_INBOX",
+                )
+            } else {
+                addProperty("ctoken", ctoken)
+            }
+        }
+        val root = postInnerTube("notification/get_notification_menu", body)
+        val items = JsonArray()
+        var nextToken: String? = null
+
+        fun walk(node: JsonElement?) {
+            if (node == null || node.isJsonNull) return
+            if (node.isJsonArray) {
+                for (el in node.asJsonArray) walk(el)
+                return
+            }
+            if (!node.isJsonObject) return
+            val obj = node.asJsonObject
+            val renderer = obj.get("notificationRenderer")?.takeIf { it.isJsonObject }?.asJsonObject
+            if (renderer != null) {
+                parseNotification(renderer)?.let { items.add(it) }
+                return
+            }
+            if (nextToken == null && obj.has("ctoken") && obj.get("ctoken").isJsonPrimitive) {
+                val candidate = obj.get("ctoken").asString.trim()
+                if (candidate.isNotEmpty() && candidate != ctoken) {
+                    nextToken = candidate
+                }
+            }
+            for ((_, v) in obj.entrySet()) walk(v)
+        }
+
+        walk(root)
+        return gson.toJson(
+            JsonObject().apply {
+                addProperty("needsWebLogin", false)
+                add("items", items)
+                if (!nextToken.isNullOrBlank()) addProperty("nextToken", nextToken)
+            },
+        )
+    }
+
+    private fun parseNotification(renderer: JsonObject): JsonObject? {
+        val message = readText(renderer.get("shortMessage")) ?: return null
+        val timeText = readText(renderer.get("sentTimeText")).orEmpty()
+        val avatar = bestThumbnail(renderer.getAsJsonObject("thumbnail"))
+        val thumb = bestThumbnail(renderer.getAsJsonObject("videoThumbnail"))
+        val unread = renderer.get("read")?.takeIf { it.isJsonPrimitive }?.asBoolean == false
+
+        val endpoint = renderer.getAsJsonObject("navigationEndpoint")
+        var videoId: String? = null
+        var postChannelId: String? = null
+        var postId: String? = null
+        var isComment = false
+        var webUrl = ""
+
+        if (endpoint != null) {
+            val watch = endpoint.getAsJsonObject("watchEndpoint")
+                ?: endpoint.getAsJsonObject("reelWatchEndpoint")
+            if (watch != null) {
+                videoId = watch.get("videoId")?.takeIf { it.isJsonPrimitive }?.asString
+            }
+            val inbox = endpoint.getAsJsonObject("getCommentsFromInboxCommand")
+            if (inbox != null) {
+                isComment = true
+                if (videoId.isNullOrBlank()) {
+                    videoId = inbox.get("videoId")?.takeIf { it.isJsonPrimitive }?.asString
+                }
+                if (videoId.isNullOrBlank()) {
+                    postChannelId = inbox.get("externalChannelId")?.takeIf { it.isJsonPrimitive }?.asString
+                    postId = inbox.get("postId")?.takeIf { it.isJsonPrimitive }?.asString
+                }
+            }
+            webUrl = endpoint.getAsJsonObject("commandMetadata")
+                ?.getAsJsonObject("webCommandMetadata")
+                ?.get("url")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+        }
+
+        val lower = message.lowercase(Locale.ROOT)
+        val isMention = lower.contains("mentioned you") ||
+            lower.contains("mencionou você") ||
+            lower.contains("mencionou voce") ||
+            lower.contains("@you") ||
+            lower.contains("@você")
+        isComment = isComment || isMention ||
+            webUrl.contains("lc=") ||
+            lower.contains("comment") ||
+            lower.contains("coment") ||
+            lower.contains("replied") ||
+            lower.contains("respond")
+
+        if (videoId.isNullOrBlank() && postChannelId.isNullOrBlank()) {
+            val commMatch = Regex("^/channel/(UC[\\w-]{22})/(?:community|posts)\\?lb=([\\w-]+)").find(webUrl)
+            if (commMatch != null) {
+                postChannelId = commMatch.groupValues[1]
+                postId = commMatch.groupValues[2]
+            } else if (webUrl.startsWith("/post/")) {
+                val postMatch = Regex("^/post/([\\w-]+)").find(webUrl)
+                val browseParams = endpoint?.getAsJsonObject("browseEndpoint")
+                    ?.get("params")?.takeIf { it.isJsonPrimitive }?.asString
+                if (postMatch != null && !browseParams.isNullOrBlank()) {
+                    runCatching {
+                        val decoded = java.net.URLDecoder.decode(browseParams, "UTF-8")
+                        val bytes = android.util.Base64.decode(decoded, android.util.Base64.URL_SAFE)
+                        val asText = String(bytes, Charsets.ISO_8859_1)
+                        val ch = Regex("UC[\\w-]{22}").find(asText)?.value
+                        if (ch != null) {
+                            postChannelId = ch
+                            postId = postMatch.groupValues[1]
+                        }
+                    }
+                }
+            }
+        }
+
+        return JsonObject().apply {
+            addProperty("text", message)
+            addProperty("time", timeText)
+            if (!avatar.isNullOrBlank()) addProperty("avatar", avatar)
+            if (!thumb.isNullOrBlank()) addProperty("thumb", thumb)
+            addProperty("unread", unread)
+            addProperty("comment", isComment)
+            addProperty("mention", isMention)
+            if (!videoId.isNullOrBlank()) addProperty("videoId", videoId)
+            if (!postChannelId.isNullOrBlank()) addProperty("postChannelId", postChannelId)
+            if (!postId.isNullOrBlank()) addProperty("postId", postId)
+        }
+    }
+
     private fun postInnerTube(endpoint: String, bodyJson: JsonObject): JsonObject {
         if (!authStore.isLoggedIn()) {
             throw IOException("Not logged in via FUTO")
@@ -332,7 +479,7 @@ class GrayJayAccountClient(
                 bestUrl = u
             }
         }
-        return bestUrl
+        return bestUrl?.let { if (it.startsWith("//")) "https:$it" else it }
     }
 
     private fun parseDurationText(text: String?): Int? {
