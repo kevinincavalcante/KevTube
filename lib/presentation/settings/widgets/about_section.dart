@@ -29,7 +29,7 @@ class AboutSection extends StatelessWidget {
         SettingsActionTile(
           icon: Icons.translate_rounded,
           title: locals.translators,
-          onTap: () => context.goNamed('translators'),
+          onTap: () => context.pushNamed('translators'),
         ),
         const _CheckForUpdatesTile(),
         BlocBuilder<SettingsBloc, SettingsState>(
@@ -37,7 +37,7 @@ class AboutSection extends StatelessWidget {
             icon: CupertinoIcons.info,
             title: locals.version,
             subtitle: state.version ?? "",
-            onLongPress: () => context.goNamed('debug'),
+            onLongPress: () => context.pushNamed('debug'),
           ),
         ),
       ],

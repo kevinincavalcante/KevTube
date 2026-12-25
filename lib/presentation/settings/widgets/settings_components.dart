@@ -1,12 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/constants.dart';
+import 'package:fluxtube/core/kev_theme.dart';
 
-/// Shared building blocks for the Settings screen, matching the Kinetic
-/// Obsidian design system's "surface-container card" treatment (see
-/// REDESIGN.md) — a titled section is a rounded `surfaceContainer` card
-/// housing a column of icon-leading tiles, replacing the old flat
-/// `ListTile`-in-a-`Column` layout.
+/// Shared building blocks for the Settings screens, aligned with the unified
+/// [KevTheme] surface-container card treatment (`#171717` + subtle 1px border).
 class SettingsSectionCard extends StatelessWidget {
   const SettingsSectionCard({
     super.key,
@@ -20,6 +18,7 @@ class SettingsSectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -27,16 +26,27 @@ class SettingsSectionCard extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(left: AppSpacing.xs, bottom: AppSpacing.sm),
           child: Text(
-            title,
+            title.toUpperCase(),
             style: theme.textTheme.labelSmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.7,
+              fontSize: 11,
             ),
           ),
         ),
         Container(
           decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainer,
-            borderRadius: AppRadius.borderLg,
+            color: isDark
+                ? KevTheme.surface
+                : theme.colorScheme.surfaceContainerLow,
+            borderRadius: KevTheme.borderCard,
+            border: Border.all(
+              color: isDark
+                  ? KevTheme.borderSubtle
+                  : Colors.black.withValues(alpha: 0.06),
+              width: 1,
+            ),
           ),
           clipBehavior: Clip.antiAlias,
           child: Column(
@@ -48,7 +58,9 @@ class SettingsSectionCard extends StatelessWidget {
                     height: 1,
                     thickness: 1,
                     indent: AppSpacing.lg + AppIconSize.xl + AppSpacing.md,
-                    color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
+                    color: isDark
+                        ? KevTheme.borderSubtle
+                        : theme.colorScheme.outlineVariant.withValues(alpha: 0.35),
                   ),
               ],
             ],

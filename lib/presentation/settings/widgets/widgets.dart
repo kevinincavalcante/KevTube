@@ -1,4 +1,5 @@
 export 'about_section.dart';
+export 'account_tiles.dart';
 export 'backup_section.dart';
 export 'common_section.dart';
 export 'distraction_section.dart';

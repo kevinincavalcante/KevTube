@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/constants.dart';
+import 'package:fluxtube/core/kev_theme.dart';
 import 'package:fluxtube/generated/l10n.dart';
 
 /// Replaces the Stitch mock's fake account header (name/handle/"Premium
@@ -28,11 +29,20 @@ class SettingsProfileHeader extends StatelessWidget {
       builder: (context, state) {
         final hasMultipleProfiles = state.profiles.length > 1;
 
+        final isDark = theme.brightness == Brightness.dark;
         return Container(
           padding: const EdgeInsets.all(AppSpacing.lg),
           decoration: BoxDecoration(
-            color: scheme.surfaceContainer,
-            borderRadius: AppRadius.borderLg,
+            color: isDark
+                ? KevTheme.surface
+                : scheme.surfaceContainerLow,
+            borderRadius: KevTheme.borderCard,
+            border: Border.all(
+              color: isDark
+                  ? KevTheme.borderSubtle
+                  : Colors.black.withValues(alpha: 0.06),
+              width: 1,
+            ),
           ),
           child: Row(
             children: [

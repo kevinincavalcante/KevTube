@@ -2,16 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/settings/settings_bloc.dart';
 import 'package:fluxtube/core/app_mode.dart';
-import 'package:fluxtube/core/enums.dart';
+import 'package:fluxtube/core/locals.dart';
 import 'package:fluxtube/core/model/language_model.dart';
 import 'package:fluxtube/core/model/region_model.dart';
 import 'package:fluxtube/core/regions.dart';
-import 'package:fluxtube/core/locals.dart';
 import 'package:fluxtube/generated/l10n.dart';
-import 'package:fluxtube/presentation/settings/widgets/new_video_notification_tile.dart';
 import 'package:fluxtube/presentation/settings/widgets/settings_components.dart';
 import 'package:go_router/go_router.dart';
 
+/// Appearance & general app behavior: theme, startup mode, language, region,
+/// and external link handling.
 class CommonSettingsSection extends StatelessWidget {
   const CommonSettingsSection({super.key});
 
@@ -32,28 +32,8 @@ class CommonSettingsSection extends StatelessWidget {
         );
 
         return SettingsSectionCard(
-          title: locals.commonSettingsTitle,
+          title: 'Aparência e Geral',
           children: [
-            SettingsActionTile(
-              icon: Icons.language,
-              title: locals.language,
-              subtitle: language.name,
-              onTap: () => context.goNamed('languages'),
-            ),
-            SettingsActionTile(
-              icon: Icons.flag_outlined,
-              title: locals.region,
-              subtitle: region.name,
-              onTap: () => context.goNamed('regions'),
-            ),
-            // Only relevant for services that use them (not NewPipe / GrayJay).
-            if (!isOnDeviceYouTubeService(state.ytService))
-              SettingsActionTile(
-                icon: Icons.web_stories_outlined,
-                title: locals.instances,
-                subtitle: state.instance,
-                onTap: () => context.goNamed('instances'),
-              ),
             SettingsActionTile(
               icon: Icons.dark_mode_outlined,
               title: locals.theme,
@@ -97,7 +77,27 @@ class CommonSettingsSection extends StatelessWidget {
                 ),
               ),
             ),
-            const NewVideoNotificationTile(),
+            SettingsActionTile(
+              icon: Icons.language,
+              title: locals.language,
+              subtitle: language.name,
+              onTap: () => context.pushNamed('languages'),
+            ),
+            SettingsActionTile(
+              icon: Icons.flag_outlined,
+              title: locals.region,
+              subtitle: region.name,
+              onTap: () => context.pushNamed('regions'),
+            ),
+            SettingsSwitchTile(
+              icon: Icons.open_in_browser_outlined,
+              title: locals.openInBrowser,
+              subtitle: locals.openLinksExternally,
+              value: state.openLinksInBrowser,
+              onChanged: (_) => context
+                  .read<SettingsBloc>()
+                  .add(SettingsEvent.toggleOpenLinksInBrowser()),
+            ),
           ],
         );
       },
