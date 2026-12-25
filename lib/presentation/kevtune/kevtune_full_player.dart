@@ -16,12 +16,24 @@ class KevTuneFullPlayer extends StatefulWidget {
   const KevTuneFullPlayer({super.key});
 
   static Future<void> show(BuildContext context) {
+    // The modal route strips the top system-bar padding when useSafeArea is
+    // false (MediaQuery.removePadding(removeTop: true)), which parked the
+    // "Voltar para capa" handle behind the status bar. Restate the ambient
+    // padding captured before pushing, as the route's own docs recommend.
+    final ambient = MediaQuery.of(context);
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: false,
       backgroundColor: Colors.transparent,
-      builder: (_) => const KevTuneFullPlayer(),
+      builder: (sheetContext) => MediaQuery(
+        data: MediaQuery.of(sheetContext).copyWith(
+          padding: MediaQuery.of(sheetContext).padding.copyWith(
+            top: ambient.padding.top,
+          ),
+        ),
+        child: const KevTuneFullPlayer(),
+      ),
     );
   }
 

@@ -4,6 +4,8 @@
 
 ###### KevTune
 
+- Fixed the full player's "Voltar para capa" handle sitting behind the status bar whenever the Lyrics or Up Next panel was open: the modal route strips the top system-bar padding when useSafeArea is false, so the ambient status-bar inset is now restated into the player (Flutter's own recommended approach), pushing the handle and the first queue rows into the visible area.
+
 - Artist (and album/playlist) pages got the MeetTube treatment: the section chips from YouTube Music (Tudo / Álbuns / Singles e EPs / Vídeos...) now render as a filter row under the header and browse the artist in place; a MeetTube-style "Find in songs" field filters the song rows live as you type; the header action row is now circular (shuffle glass / accent play disc / search / save) like MeetTube's; and every song shelf shows "Ver tudo" (Show all) when YouTube exposes a "more" endpoint, opening that section as a full page.
 
 - Network-death recovery, MeetTube-style: when the connection drops mid-track (or a track is started offline), the engine now keeps retrying its own resolve every 15s instead of showing "Sem conexão DNS — toque em play", and resumes automatically from where the track cut off the moment the network is back — however long the outage lasts. The full player shows a gentle "Sem internet. A música volta sozinha…" notice with a spinner while waiting; hard errors stay only for genuinely unplayable tracks.
