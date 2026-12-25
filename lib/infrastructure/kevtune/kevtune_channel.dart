@@ -111,16 +111,35 @@ class KevTuneChannel {
     String browseId, {
     String? params,
   }) async {
+    final page = await browsePage(browseId, params: params);
+    return page.shelves;
+  }
+
+  /// Fetches page 1 of a playlist/album/artist page plus an optional
+  /// continuation token for InterTune-style incremental scrolling.
+  static Future<KevTuneBrowsePage> browsePage(
+    String browseId, {
+    String? params,
+  }) async {
     final raw = await _channel.invokeMethod<String>('browse', {
       'browseId': browseId,
       if (params != null) 'params': params,
     });
-    if (raw == null) return const [];
+    if (raw == null) return const KevTuneBrowsePage();
     final json = jsonDecode(raw) as Map<String, dynamic>;
-    return (json['shelves'] as List<dynamic>? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .map(KevTuneShelf.fromJson)
-        .toList();
+    return KevTuneBrowsePage.fromJson(json);
+  }
+
+  /// Fetches the next incremental chunk of playlist items.
+  static Future<KevTuneContinuationPage> browseContinuation(
+    String continuation,
+  ) async {
+    final raw = await _channel.invokeMethod<String>('browseContinuation', {
+      'continuation': continuation,
+    });
+    if (raw == null) return const KevTuneContinuationPage();
+    final json = jsonDecode(raw) as Map<String, dynamic>;
+    return KevTuneContinuationPage.fromJson(json);
   }
 
   static Future<List<KevTuneShelf>> search(

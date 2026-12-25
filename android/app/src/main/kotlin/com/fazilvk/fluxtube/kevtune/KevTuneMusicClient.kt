@@ -57,7 +57,13 @@ class KevTuneMusicClient(
         .followRedirects(true)
         .build()
 
-    private val pageCache = ConcurrentHashMap<String, Pair<Long, JsonArray>>()
+    private data class CachedPage(
+        val timestampMs: Long,
+        val shelves: JsonArray,
+        val continuation: String?,
+    )
+
+    private val pageCache = ConcurrentHashMap<String, CachedPage>()
 
     @Volatile
     private var cachedVisitor: String? = prefs.getString(KEY_VISITOR, null)
@@ -154,9 +160,16 @@ class KevTuneMusicClient(
         val cacheKey = "$browseId|${params.orEmpty()}|$webSigned"
         val cacheable = shouldCache(browseId)
         if (cacheable) {
-            pageCache[cacheKey]?.let { (ts, cached) ->
-                if (System.currentTimeMillis() - ts < PAGE_TTL_MS) {
-                    return gson.toJson(JsonObject().apply { add("shelves", cached) })
+            pageCache[cacheKey]?.let { cached ->
+                if (System.currentTimeMillis() - cached.timestampMs < PAGE_TTL_MS) {
+                    return gson.toJson(
+                        JsonObject().apply {
+                            add("shelves", cached.shelves)
+                            if (!cached.continuation.isNullOrBlank()) {
+                                addProperty("continuation", cached.continuation)
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -171,10 +184,13 @@ class KevTuneMusicClient(
             }
             throw err
         }
-        val extraRows = if (browseId.startsWith("VL")) {
-            fetchRestOfPlaylist(response)
+        // InterTune-style incremental pagination: return page 1 immediately
+        // plus the continuation token instead of blocking on up to 25 serial
+        // HTTP round-trips before the first frame renders.
+        val nextContinuation = if (browseId.startsWith("VL")) {
+            extractPlaylistContinuation(response)
         } else {
-            JsonArray()
+            null
         }
         if (browseId.startsWith("FEmusic_library") || browseId.startsWith("FEmusic_liked")) {
             runCatching { fetchRestOfLibrary(response) }
@@ -194,7 +210,7 @@ class KevTuneMusicClient(
             shelves.add(header)
         }
 
-        walkShelves(response.get("contents"), shelves, extraRows)
+        walkShelves(response.get("contents"), shelves, null)
 
         // Fallback for private TV playlists when WEB_REMIX anonymous returns no tracks.
         val hasTracks = shelves.any {
@@ -211,10 +227,55 @@ class KevTuneMusicClient(
 
         if (cacheable) {
             val now = System.currentTimeMillis()
-            pageCache.entries.removeIf { now - it.value.first >= PAGE_TTL_MS }
-            pageCache[cacheKey] = now to shelves
+            pageCache.entries.removeIf { now - it.value.timestampMs >= PAGE_TTL_MS }
+            pageCache[cacheKey] = CachedPage(now, shelves, nextContinuation)
         }
-        return gson.toJson(JsonObject().apply { add("shelves", shelves) })
+        return gson.toJson(
+            JsonObject().apply {
+                add("shelves", shelves)
+                if (!nextContinuation.isNullOrBlank()) {
+                    addProperty("continuation", nextContinuation)
+                }
+            },
+        )
+    }
+
+    /**
+     * Fetches one incremental page of playlist items using the [continuation]
+     * token returned by [browse] or a previous [browseContinuation] call.
+     */
+    fun browseContinuation(continuation: String): String {
+        val body = JsonObject().apply { addProperty("continuation", continuation) }
+        val response = post("browse", body)
+        val items = JsonArray()
+        val actionRows = findFirst(
+            response.get("onResponseReceivedActions"),
+            "appendContinuationItemsAction",
+        )?.getAsJsonArray("continuationItems")
+        val legacyShelf = findFirst(
+            response.get("continuationContents"),
+            "musicPlaylistShelfContinuation",
+            "musicShelfContinuation",
+        )
+        val rows = actionRows ?: legacyShelf?.getAsJsonArray("contents")
+        parseItems(rows, items)
+
+        val nextToken = (
+            extractContinuationFromRows(rows)
+                ?: legacyShelf?.getAsJsonArray("continuations")
+                    ?.firstOrNull()?.asObj()
+                    ?.getAsJsonObject("nextContinuationData")
+                    ?.str("continuation")
+            )?.takeIf { it.isNotBlank() && it != continuation }
+
+        return gson.toJson(
+            JsonObject().apply {
+                add("items", items)
+                if (!nextToken.isNullOrBlank()) {
+                    addProperty("continuation", nextToken)
+                }
+            },
+        )
     }
 
     private fun fetchTvPlaylistAsShelves(playlistId: String): JsonObject? {
@@ -980,21 +1041,23 @@ class KevTuneMusicClient(
 
     // --- Playlist & Library continuations ------------------------------------
 
-    private fun fetchRestOfPlaylist(response: JsonObject): JsonArray {
-        val out = JsonArray()
-        val shelf = findFirst(response.get("contents"), "musicPlaylistShelfRenderer") ?: return out
-        var rows = shelf.getAsJsonArray("contents") ?: return out
-        for (page in 0 until 25) {
-            val last = if (rows.size() > 0) rows[rows.size() - 1].asObj() else null
-            val token = last?.objAt("continuationItemRenderer", "continuationEndpoint", "continuationCommand")
-                ?.str("token") ?: return out
-            val nextResp = post("browse", JsonObject().apply { addProperty("continuation", token) })
-            val more = findFirst(nextResp.get("onResponseReceivedActions"), "appendContinuationItemsAction")
-                ?.getAsJsonArray("continuationItems") ?: return out
-            parseItems(more, out)
-            rows = more
-        }
-        return out
+    private fun extractPlaylistContinuation(response: JsonObject): String? {
+        val shelf = findFirst(response.get("contents"), "musicPlaylistShelfRenderer") ?: return null
+        val rows = shelf.getAsJsonArray("contents")
+        return extractContinuationFromRows(rows)
+            ?: shelf.getAsJsonArray("continuations")
+                ?.firstOrNull()?.asObj()
+                ?.getAsJsonObject("nextContinuationData")
+                ?.str("continuation")
+                ?.takeIf { it.isNotBlank() }
+    }
+
+    private fun extractContinuationFromRows(rows: JsonArray?): String? {
+        if (rows == null || rows.size() == 0) return null
+        val last = rows[rows.size() - 1].asObj() ?: return null
+        return last.objAt("continuationItemRenderer", "continuationEndpoint", "continuationCommand")
+            ?.str("token")
+            ?.takeIf { it.isNotBlank() }
     }
 
     private fun fetchRestOfLibrary(response: JsonObject) {

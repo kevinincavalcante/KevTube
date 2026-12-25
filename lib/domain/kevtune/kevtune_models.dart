@@ -217,6 +217,44 @@ class KevTuneHomePage {
       );
 }
 
+class KevTuneBrowsePage {
+  const KevTuneBrowsePage({
+    this.shelves = const [],
+    this.continuation,
+  });
+
+  final List<KevTuneShelf> shelves;
+  final String? continuation;
+
+  factory KevTuneBrowsePage.fromJson(Map<String, dynamic> json) =>
+      KevTuneBrowsePage(
+        shelves: (json['shelves'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(KevTuneShelf.fromJson)
+            .toList(),
+        continuation: json['continuation'] as String?,
+      );
+}
+
+class KevTuneContinuationPage {
+  const KevTuneContinuationPage({
+    this.items = const [],
+    this.continuation,
+  });
+
+  final List<KevTuneItem> items;
+  final String? continuation;
+
+  factory KevTuneContinuationPage.fromJson(Map<String, dynamic> json) =>
+      KevTuneContinuationPage(
+        items: (json['items'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(KevTuneItem.fromJson)
+            .toList(),
+        continuation: json['continuation'] as String?,
+      );
+}
+
 class KevTuneLibraryResult {
   const KevTuneLibraryResult({
     required this.mode,

@@ -52,6 +52,11 @@ class KevTuneMethodHandler(
                 val params = call.argument<String>("params")
                 launchString(result) { client.browse(browseId, params) }
             }
+            "browseContinuation" -> {
+                val continuation = call.argument<String>("continuation")
+                    ?: return result.error("MISSING_ARG", "continuation is required", null)
+                launchString(result) { client.browseContinuation(continuation) }
+            }
             "search" -> {
                 val query = call.argument<String>("query").orEmpty()
                 if (query.isBlank()) {
