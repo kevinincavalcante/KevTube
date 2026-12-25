@@ -11,6 +11,20 @@ const int _kCacheWidthCard = 720;
 // Related-video thumbnails (~120dp × 3× = 360px): 320px covers it.
 const int _kCacheWidthSmall = 320;
 
+/// Normalizes YouTube image/avatar URLs before passing them to
+/// [CachedNetworkImage]: `/youtubei/v1/search` returns channel avatars as
+/// protocol-relative URLs (`//yt3.ggpht.com/...` or
+/// `//yt3.googleusercontent.com/...`), which fail in Dart without an `https:`
+/// scheme.
+String normalizeImageUrl(String url) {
+  final trimmed = url.trim();
+  if (trimmed.startsWith('//')) return 'https:$trimmed';
+  if (trimmed.startsWith('http://')) {
+    return 'https://${trimmed.substring(7)}';
+  }
+  return trimmed;
+}
+
 /// Drop-in replacement for CachedNetworkImage that caps the in-memory decode
 /// size so we don't store full 1280×720 bitmaps for 100×56 thumbnails.
 ///
@@ -55,7 +69,7 @@ class ThumbnailImage extends StatelessWidget {
     final bg = isDark ? AppColors.surfaceVariantDark : AppColors.surfaceVariant;
 
     return CachedNetworkImage(
-      imageUrl: url,
+      imageUrl: normalizeImageUrl(url),
       fit: fit,
       width: width,
       height: height,
@@ -85,7 +99,11 @@ CachedNetworkImageProvider cachedAvatarProvider(
   int logicalDiameter = 40,
 }) {
   final px = (logicalDiameter * 3).clamp(48, 240);
-  return CachedNetworkImageProvider(url, maxWidth: px, maxHeight: px);
+  return CachedNetworkImageProvider(
+    normalizeImageUrl(url),
+    maxWidth: px,
+    maxHeight: px,
+  );
 }
 
 /// Memory-capped provider for thumbnail images used in [DecorationImage].
@@ -94,5 +112,5 @@ CachedNetworkImageProvider cachedThumbnailProvider(
   bool small = false,
 }) {
   final w = small ? _kCacheWidthSmall : _kCacheWidthCard;
-  return CachedNetworkImageProvider(url, maxWidth: w);
+  return CachedNetworkImageProvider(normalizeImageUrl(url), maxWidth: w);
 }

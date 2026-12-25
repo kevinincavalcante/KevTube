@@ -546,7 +546,7 @@ class SmartTubeEngine(private val appContext: Context) {
             "channel" -> JsonObject().apply {
                 putStr("url", "https://www.youtube.com/channel/${item.id}")
                 putStr("name", item.title)
-                putStr("thumbnailUrl", item.thumbnail)
+                putStr("thumbnailUrl", normalizeImageUrl(item.thumbnail))
                 putStr("type", "CHANNEL")
                 putNum(
                     "subscriberCount",
@@ -557,7 +557,7 @@ class SmartTubeEngine(private val appContext: Context) {
                 val listId = item.playlistId ?: item.id
                 putStr("url", "https://www.youtube.com/playlist?list=$listId")
                 putStr("name", item.title)
-                putStr("thumbnailUrl", item.thumbnail)
+                putStr("thumbnailUrl", normalizeImageUrl(item.thumbnail))
                 putStr("type", "PLAYLIST")
                 putStr("uploaderName", item.author)
                 putNum("streamCount", item.videoCountText?.let(::parseCount))
@@ -575,14 +575,14 @@ class SmartTubeEngine(private val appContext: Context) {
                         },
                     )
                     putStr("name", item.title)
-                    putStr("thumbnailUrl", item.thumbnail)
+                    putStr("thumbnailUrl", normalizeImageUrl(item.thumbnail))
                     putStr("type", "STREAM")
                     putStr("uploaderName", item.author)
                     putStr(
                         "uploaderUrl",
                         item.channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" },
                     )
-                    putStr("uploaderAvatarUrl", item.authorThumbnail)
+                    putStr("uploaderAvatarUrl", normalizeImageUrl(item.authorThumbnail))
                     putNum("duration", parseDurationText(item.duration) ?: -1)
                     putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
                     putDate("uploadDate", item.published)
@@ -1990,6 +1990,15 @@ internal fun normalizePlayerUrl(raw: String?): String? {
     }
     val host = absolute.removePrefix("https://").substringBefore('/')
     return if (host == "www.youtube.com" || host == "youtube.com") absolute else null
+}
+
+private fun normalizeImageUrl(raw: String?): String? {
+    val candidate = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return when {
+        candidate.startsWith("//") -> "https:$candidate"
+        candidate.startsWith("http://") -> "https://${candidate.removePrefix("http://")}"
+        else -> candidate
+    }
 }
 
 private fun JsonObject.putStr(name: String, value: String?) {

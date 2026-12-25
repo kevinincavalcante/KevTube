@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:fluxtube/widgets/thumbnail_image.dart';
@@ -145,10 +146,31 @@ class SubscribeRowWidget extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final formattedSubCount = formatCount(subcount ?? '0');
+    final normalizedAvatar =
+        (uploaderUrl != null && uploaderUrl!.trim().isNotEmpty)
+            ? normalizeImageUrl(uploaderUrl!)
+            : '';
+    final diameter = radius * 2;
+    final cachePx = (diameter * 3).clamp(48, 240).toInt();
+    final fallbackAvatar = Container(
+      width: diameter,
+      height: diameter,
+      color: colorScheme.surfaceContainerHighest,
+      alignment: Alignment.center,
+      child: Text(
+        (uploader != null && uploader!.trim().isNotEmpty)
+            ? uploader!.trim().characters.first.toUpperCase()
+            : '?',
+        style: theme.textTheme.titleSmall?.copyWith(
+          color: colorScheme.onSurfaceVariant,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
 
     return Row(
       children: [
-        if (uploaderUrl != null && uploaderUrl != "")
+        if (normalizedAvatar.isNotEmpty)
           Container(
             decoration: BoxDecoration(
               shape: BoxShape.circle,
@@ -157,28 +179,25 @@ class SubscribeRowWidget extends StatelessWidget {
               ),
             ),
             padding: const EdgeInsets.all(1.5),
-            child: CircleAvatar(
-              radius: radius,
-              backgroundImage: cachedAvatarProvider(
-                uploaderUrl!,
-                logicalDiameter: (radius * 2).toInt(),
+            child: ClipOval(
+              child: CachedNetworkImage(
+                imageUrl: normalizedAvatar,
+                width: diameter,
+                height: diameter,
+                fit: BoxFit.cover,
+                memCacheWidth: cachePx,
+                memCacheHeight: cachePx,
+                placeholder: (_, __) => Container(
+                  width: diameter,
+                  height: diameter,
+                  color: colorScheme.surfaceContainerHighest,
+                ),
+                errorWidget: (_, __, ___) => fallbackAvatar,
               ),
             ),
           )
         else
-          CircleAvatar(
-            radius: radius,
-            backgroundColor: colorScheme.surfaceContainerHighest,
-            child: Text(
-              (uploader != null && uploader!.trim().isNotEmpty)
-                  ? uploader!.trim().characters.first.toUpperCase()
-                  : '?',
-              style: theme.textTheme.titleSmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
+          ClipOval(child: fallbackAvatar),
         spacing ?? AppSpacing.width12,
         Expanded(
           child: subcount == null || subcount == '-1'
