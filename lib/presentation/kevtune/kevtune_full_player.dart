@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/player/kevtune_player_controller.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
+import 'package:fluxtube/presentation/kevtune/kevtune_detail_page.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_widgets.dart';
 
 /// Full-screen KEVTUNE player closely inspired by MeeTune's `meetune_player.jpg`:
@@ -381,16 +382,44 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
                                   ),
                                 ),
                                 const SizedBox(height: 2),
-                                Text(
-                                  track.displayArtist,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.78),
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w500,
+                                // MeetTube behavior: tapping the artist in the
+                                // player opens the artist page (over the player,
+                                // back returns to it).
+                                if ((track.artistId ?? '').isNotEmpty)
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => KevTuneDetailPage(
+                                            browseId: track.artistId!,
+                                            titleHint: track.displayArtist,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                    child: Text(
+                                      track.displayArtist,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: Colors.white.withValues(alpha: 0.78),
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  Text(
+                                    track.displayArtist,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.white.withValues(alpha: 0.78),
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w500,
+                                    ),
                                   ),
-                                ),
                               ],
                             ),
                           ),

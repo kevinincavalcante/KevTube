@@ -4,6 +4,8 @@
 
 ###### KevTune
 
+- MeetTube behavior: tapping the artist name in the full player now opens the artist's page (pushed over the player — back returns to the music), using the artist browseId YouTube already ships with the track's byline; when a track has no artist link, the name stays plain text.
+
 - Fixed the full player's "Voltar para capa" handle sitting behind the status bar whenever the Lyrics or Up Next panel was open: the modal route strips the top system-bar padding when useSafeArea is false, so the ambient status-bar inset is now restated into the player (Flutter's own recommended approach), pushing the handle and the first queue rows into the visible area.
 
 - Artist (and album/playlist) pages got the MeetTube treatment: the section chips from YouTube Music (Tudo / Álbuns / Singles e EPs / Vídeos...) now render as a filter row under the header and browse the artist in place; a MeetTube-style "Find in songs" field filters the song rows live as you type; the header action row is now circular (shuffle glass / accent play disc / search / save) like MeetTube's; and every song shelf shows "Ver tudo" (Show all) when YouTube exposes a "more" endpoint, opening that section as a full page.
