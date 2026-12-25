@@ -45,6 +45,8 @@ class KevTunePlayerController extends ChangeNotifier {
   final Map<String, KevTuneLyrics> _lyricsCache = {};
   final Set<String> _fetchingLyrics = {};
   final Set<String> _fetchingRadioFor = {};
+  int? _pendingShuffleIndex;
+  String? _lastPreloadedVideoId;
 
   List<KevTuneItem> get queue => List.unmodifiable(_queue);
   int get currentIndex => _currentIndex;
@@ -163,6 +165,7 @@ class KevTunePlayerController extends ChangeNotifier {
     _audioCodec = null;
     _audioBitrateKbps = 0;
     _audioSampleRateHz = 0;
+    _pendingShuffleIndex = null;
     _isBuffering = true;
     _isPlaying = false;
     notifyListeners();
@@ -180,6 +183,41 @@ class KevTunePlayerController extends ChangeNotifier {
     if (autoRadio && (_queue.length <= 2 || _currentIndex >= _queue.length - 1)) {
       unawaited(_loadRadioFor(vid, item.playlistId));
     }
+    unawaited(_schedulePreloadNext());
+  }
+
+  int? _resolveNextIndex({bool pickShuffleIfMissing = false}) {
+    if (_queue.isEmpty || _repeat == KevTuneRepeatMode.one) return null;
+    if (_shuffle && _queue.length > 1) {
+      final pending = _pendingShuffleIndex;
+      if (pending != null &&
+          pending >= 0 &&
+          pending < _queue.length &&
+          pending != _currentIndex) {
+        return pending;
+      }
+      if (!pickShuffleIfMissing) return null;
+      final rng = Random();
+      int nextIdx;
+      do {
+        nextIdx = rng.nextInt(_queue.length);
+      } while (nextIdx == _currentIndex);
+      _pendingShuffleIndex = nextIdx;
+      return nextIdx;
+    }
+    if (_currentIndex + 1 < _queue.length) return _currentIndex + 1;
+    if (_repeat == KevTuneRepeatMode.all) return 0;
+    return null;
+  }
+
+  Future<void> _schedulePreloadNext() async {
+    final nextIdx = _resolveNextIndex(pickShuffleIfMissing: true);
+    final nextVid = (nextIdx != null && nextIdx < _queue.length)
+        ? _queue[nextIdx].videoId
+        : null;
+    if (nextVid == _lastPreloadedVideoId) return;
+    _lastPreloadedVideoId = nextVid;
+    await KevTuneChannel.preload(nextVid);
   }
 
   Future<void> _loadRadioFor(String videoId, String? playlistId) async {
@@ -197,7 +235,10 @@ class KevTunePlayerController extends ChangeNotifier {
           added = true;
         }
       }
-      if (added) notifyListeners();
+      if (added) {
+        notifyListeners();
+        unawaited(_schedulePreloadNext());
+      }
     } catch (_) {
       // Radio is best-effort.
     } finally {
@@ -292,6 +333,8 @@ class KevTunePlayerController extends ChangeNotifier {
   }
 
   Future<void> stop() async {
+    _pendingShuffleIndex = null;
+    _lastPreloadedVideoId = null;
     await KevTuneChannel.stop();
     _queue.clear();
     _currentIndex = -1;
@@ -317,7 +360,10 @@ class KevTunePlayerController extends ChangeNotifier {
 
   void toggleShuffle() {
     _shuffle = !_shuffle;
+    _pendingShuffleIndex = null;
+    _lastPreloadedVideoId = null;
     notifyListeners();
+    unawaited(_schedulePreloadNext());
   }
 
   Future<void> cycleRepeat() async {
@@ -328,23 +374,14 @@ class KevTunePlayerController extends ChangeNotifier {
     };
     await KevTuneChannel.setLooping(_repeat == KevTuneRepeatMode.one);
     notifyListeners();
+    unawaited(_schedulePreloadNext());
   }
 
   Future<void> skipNext() async {
     if (_queue.isEmpty) return;
-    int nextIdx;
-    if (_shuffle && _queue.length > 1) {
-      final rng = Random();
-      do {
-        nextIdx = rng.nextInt(_queue.length);
-      } while (nextIdx == _currentIndex);
-    } else if (_currentIndex + 1 < _queue.length) {
-      nextIdx = _currentIndex + 1;
-    } else if (_repeat == KevTuneRepeatMode.all) {
-      nextIdx = 0;
-    } else {
-      return;
-    }
+    final nextIdx = _resolveNextIndex(pickShuffleIfMissing: true);
+    if (nextIdx == null) return;
+    _pendingShuffleIndex = null;
     await playItem(_queue[nextIdx], queueContext: _queue, autoRadio: true);
   }
 

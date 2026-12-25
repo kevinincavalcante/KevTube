@@ -220,6 +220,16 @@ class KevTuneChannel {
     await _channel.invokeMethod<bool>('play', {'videoId': videoId});
   }
 
+  /// Read-ahead preload of the next track into the native disk cache so track
+  /// transitions start instantly (MeeTube-style `MeeTuneSongCache`).
+  static Future<void> preload(String? videoId) async {
+    try {
+      await _channel.invokeMethod<bool>('preload', {'videoId': videoId});
+    } catch (_) {
+      // Best-effort optimization.
+    }
+  }
+
   static Future<void> resume() async {
     await _channel.invokeMethod<bool>('resume');
   }

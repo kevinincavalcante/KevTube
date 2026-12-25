@@ -107,6 +107,11 @@ class KevTuneMethodHandler(
                 audioPlayer.playVideo(videoId)
                 result.success(true)
             }
+            "preload" -> {
+                val videoId = call.argument<String>("videoId")
+                audioPlayer.preloadNext(videoId)
+                result.success(true)
+            }
             "resume" -> {
                 audioPlayer.resume()
                 result.success(true)

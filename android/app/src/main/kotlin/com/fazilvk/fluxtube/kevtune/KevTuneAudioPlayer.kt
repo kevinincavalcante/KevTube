@@ -11,8 +11,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheKeyFactory
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -28,6 +31,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Dedicated audio-only Media3 ExoPlayer for KEVTUNE music playback.
@@ -41,26 +46,55 @@ class KevTuneAudioPlayer(
     private val channel: MethodChannel,
     private val scope: CoroutineScope,
 ) {
+    private data class ResolvedAudio(
+        val videoId: String,
+        val url: String,
+        val userAgent: String,
+        val codec: String?,
+        val bitrateKbps: Int,
+        val sampleRate: Int,
+        val contentLength: Long,
+        val resolvedAtMs: Long,
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-        .setUserAgent(DEFAULT_UA)
-        .setAllowCrossProtocolRedirects(true)
-        .setConnectTimeoutMs(15_000)
-        .setReadTimeoutMs(20_000)
-        .setDefaultRequestProperties(
-            mapOf(
-                "Origin" to "https://www.youtube.com",
-                "Referer" to "https://www.youtube.com/",
-                "Accept-Encoding" to "identity",
-            ),
-        )
+    private val sharedCache by lazy { NewPipeSharedExoPlayer.cache(appContext) }
 
-    private val dataSourceFactory = CacheDataSource.Factory()
-        .setCache(NewPipeSharedExoPlayer.cache(appContext))
-        .setUpstreamDataSourceFactory(YouTubeChunkedHttpDataSource.Factory(httpDataSourceFactory))
-        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    /**
+     * Stable cache key matching MeeTube's `Media3PlayerCache.buildStableKey`:
+     * keys `googlevideo.com` streams by video id, itag, lmt, and xtags (plus
+     * `sq`/`range` when present) so preloaded bytes are always reused even
+     * when ExoPlayer opens a freshly signed URL or different CDN host.
+     */
+    private val stableCacheKeyFactory = CacheKeyFactory { dataSpec: DataSpec ->
+        buildStableCacheKey(dataSpec.uri) ?: dataSpec.key ?: dataSpec.uri.toString()
+    }
 
-    private val mediaSourceFactory = ProgressiveMediaSource.Factory(dataSourceFactory)
+    private fun buildDataSourceFactory(userAgent: String): CacheDataSource.Factory {
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(userAgent)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+            .setDefaultRequestProperties(
+                mapOf(
+                    "Origin" to "https://www.youtube.com",
+                    "Referer" to "https://www.youtube.com/",
+                    "Accept-Encoding" to "identity",
+                ),
+            )
+        return CacheDataSource.Factory()
+            .setCache(sharedCache)
+            .setCacheKeyFactory(stableCacheKeyFactory)
+            .setUpstreamDataSourceFactory(YouTubeChunkedHttpDataSource.Factory(httpFactory))
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    private val preloadedStreams = ConcurrentHashMap<String, ResolvedAudio>()
+
+    @Volatile
+    private var preloadTargetId: String? = null
+    private var preloadJob: Job? = null
 
     @Volatile
     private var activeVideoId: String? = null
@@ -185,6 +219,8 @@ class KevTuneAudioPlayer(
         if (!isRetry) {
             playerErrorRetriedFor = null
             pendingResumePositionMs = 0L
+        } else {
+            preloadedStreams.remove(videoId)
         }
         resolveJob?.cancel()
         emitLog("playVideo($videoId, isRetry=$isRetry)")
@@ -201,6 +237,18 @@ class KevTuneAudioPlayer(
                     "durationMs" to 0L,
                 ),
             )
+        }
+
+        // Fast path: MeeTube-style transition. If the track was already
+        // pre-resolved (and likely pre-cached on disk), skip InnerTube
+        // completely and start ExoPlayer immediately.
+        if (!isRetry) {
+            val cached = getFreshPreloaded(videoId)
+            if (cached != null) {
+                emitLog("playVideo($videoId) hit preloaded stream cache")
+                applyAudio(cached)
+                return
+            }
         }
 
         resolveJob = scope.launch(Dispatchers.IO) {
@@ -232,8 +280,100 @@ class KevTuneAudioPlayer(
         }
     }
 
+    /**
+     * MeeTube-style read-ahead (`MeeTuneSongCache`): a few seconds into the
+     * active song, resolves the next queued track and downloads it into the
+     * shared disk cache in 2 MB ranged chunks keyed by video id + itag so the
+     * transition plays straight from storage with no gap or stutter.
+     */
+    fun preloadNext(videoId: String?) {
+        val cleanId = videoId?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanId == null) {
+            preloadTargetId = null
+            preloadJob?.cancel()
+            preloadJob = null
+            return
+        }
+        if (cleanId == activeVideoId) return
+        if (cleanId == preloadTargetId && preloadJob?.isActive == true) return
+        preloadTargetId = cleanId
+        preloadJob?.cancel()
+        preloadJob = scope.launch(Dispatchers.IO) {
+            try {
+                // Let the active song get full bandwidth during its startup.
+                delay(PRELOAD_DELAY_MS)
+                if (preloadTargetId != cleanId || activeVideoId == cleanId) return@launch
+                val resolved = getFreshPreloaded(cleanId) ?: run {
+                    val raw = engine.getStreamInfo(cleanId, fast = true)
+                    if (preloadTargetId != cleanId) return@launch
+                    selectBestAudio(cleanId, raw).also { cachePreloaded(it) }
+                }
+                emitLog("preloadNext($cleanId) resolved; caching bytes")
+                downloadIntoCache(cleanId, resolved)
+            } catch (e: Exception) {
+                Log.d(TAG, "preloadNext($cleanId) skipped: ${e.message}")
+            }
+        }
+    }
+
+    private fun downloadIntoCache(videoId: String, resolved: ResolvedAudio) {
+        val uri = Uri.parse(resolved.url)
+        val dataSource = buildDataSourceFactory(resolved.userAgent).createDataSourceForDownloading()
+        val total = resolved.contentLength
+        if (total > 0L) {
+            var at = 0L
+            while (at < total) {
+                if (preloadTargetId != videoId || activeVideoId == videoId) return
+                val len = minOf(PRELOAD_CHUNK_BYTES, total - at)
+                val spec = DataSpec.Builder()
+                    .setUri(uri)
+                    .setPosition(at)
+                    .setLength(len)
+                    .build()
+                CacheWriter(dataSource, spec, null, null).cache()
+                at += len
+            }
+            emitLog("preloadNext($videoId) cached ${total / 1024} KB")
+        } else {
+            // Unknown content length: warm the initial 2 MB so playback starts instantly.
+            if (preloadTargetId != videoId || activeVideoId == videoId) return
+            val spec = DataSpec.Builder()
+                .setUri(uri)
+                .setPosition(0L)
+                .setLength(PRELOAD_CHUNK_BYTES)
+                .build()
+            CacheWriter(dataSource, spec, null, null).cache()
+            emitLog("preloadNext($videoId) warmed initial 2 MB")
+        }
+    }
+
+    private fun getFreshPreloaded(videoId: String): ResolvedAudio? {
+        val entry = preloadedStreams[videoId] ?: return null
+        if (System.currentTimeMillis() - entry.resolvedAtMs >= PRELOAD_STREAM_TTL_MS) {
+            preloadedStreams.remove(videoId)
+            return null
+        }
+        return entry
+    }
+
+    private fun cachePreloaded(resolved: ResolvedAudio) {
+        val now = System.currentTimeMillis()
+        preloadedStreams.entries.removeIf { now - it.value.resolvedAtMs >= PRELOAD_STREAM_TTL_MS }
+        if (preloadedStreams.size >= MAX_PRELOADED_STREAMS) {
+            val oldest = preloadedStreams.entries.minByOrNull { it.value.resolvedAtMs }?.key
+            if (oldest != null) preloadedStreams.remove(oldest)
+        }
+        preloadedStreams[resolved.videoId] = resolved
+    }
+
     /** Parse + source application shared by the fresh resolve and the network-recovery loop. */
-    private suspend fun applyResolvedStream(videoId: String, raw: String) {
+    private fun applyResolvedStream(videoId: String, raw: String) {
+        val resolved = selectBestAudio(videoId, raw)
+        cachePreloaded(resolved)
+        applyAudio(resolved)
+    }
+
+    private fun selectBestAudio(videoId: String, raw: String): ResolvedAudio {
         val root = JsonParser.parseString(raw).asJsonObject
         val audioArr = root.getAsJsonArray("audioStreams")
 
@@ -242,6 +382,7 @@ class KevTuneAudioPlayer(
         var bestCodec: String? = null
         var bestBitrateKbps = 0
         var bestSampleRate = 0
+        var bestContentLength = 0L
         if (audioArr != null) {
             for (el in audioArr) {
                 if (!el.isJsonObject) continue
@@ -263,6 +404,12 @@ class KevTuneAudioPlayer(
                     ?: obj.get("audioSampleRate")
                         ?.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull()
                     ?: 0
+                val contentLength = obj.get("contentLength")
+                    ?.takeIf { it.isJsonPrimitive }?.asString?.toLongOrNull()
+                    ?: obj.get("fileSize")
+                        ?.takeIf { it.isJsonPrimitive }?.asString?.toLongOrNull()
+                    ?: Uri.parse(url).getQueryParameter("clen")?.toLongOrNull()
+                    ?: 0L
                 // Slight preference for AAC/M4A compatibility at comparable bitrate,
                 // otherwise highest bitrate (Opus/WebM works great on Media3).
                 val score = bitrate + if (mime.contains("mp4")) 5_000 else 0
@@ -277,6 +424,7 @@ class KevTuneAudioPlayer(
                     }
                     bestBitrateKbps = if (bitrate > 0) (bitrate / 1000) else 0
                     bestSampleRate = sampleRate
+                    bestContentLength = contentLength
                 }
             }
         }
@@ -286,21 +434,38 @@ class KevTuneAudioPlayer(
             bestUrl = muxed?.firstOrNull()
                 ?.takeIf { it.isJsonObject }?.asJsonObject
                 ?.get("url")?.takeIf { it.isJsonPrimitive }?.asString
+            if (bestContentLength <= 0L && !bestUrl.isNullOrBlank()) {
+                bestContentLength = Uri.parse(bestUrl).getQueryParameter("clen")?.toLongOrNull() ?: 0L
+            }
         }
         if (bestUrl.isNullOrBlank()) {
             throw IllegalStateException("No playable audio stream for $videoId")
         }
 
-        activeFormatCodec = bestCodec
-        activeFormatBitrateKbps = bestBitrateKbps
-        activeFormatSampleRate = bestSampleRate
-
         val registeredUa = StreamClientRegistry.get(videoId)?.second ?: DEFAULT_UA
+        return ResolvedAudio(
+            videoId = videoId,
+            url = bestUrl,
+            userAgent = registeredUa,
+            codec = bestCodec,
+            bitrateKbps = bestBitrateKbps,
+            sampleRate = bestSampleRate,
+            contentLength = bestContentLength,
+            resolvedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    private fun applyAudio(resolved: ResolvedAudio) {
+        val videoId = resolved.videoId
+        activeFormatCodec = resolved.codec
+        activeFormatBitrateKbps = resolved.bitrateKbps
+        activeFormatSampleRate = resolved.sampleRate
+
         mainHandler.post {
             if (activeVideoId != videoId) return@post
-            httpDataSourceFactory.setUserAgent(registeredUa)
             val exo = ensurePlayer()
-            val source = mediaSourceFactory.createMediaSource(MediaItem.fromUri(Uri.parse(bestUrl)))
+            val mediaSourceFactory = ProgressiveMediaSource.Factory(buildDataSourceFactory(resolved.userAgent))
+            val source = mediaSourceFactory.createMediaSource(MediaItem.fromUri(Uri.parse(resolved.url)))
             // A network-death recovery resumes where the track cut off; a
             // fresh request starts from the top.
             val resumeAt = pendingResumePositionMs
@@ -311,6 +476,36 @@ class KevTuneAudioPlayer(
             scheduleUpdates()
             emitState()
         }
+    }
+
+    private fun buildStableCacheKey(uri: Uri): String? {
+        var host = uri.host?.lowercase(Locale.ROOT) ?: return null
+        if (host.endsWith(".")) host = host.dropLast(1)
+        if (host != "googlevideo.com" && !host.endsWith(".googlevideo.com")) return null
+
+        val id = uri.getQueryParameter("id") ?: return null
+        val itag = uri.getQueryParameter("itag") ?: return null
+        val lmt = uri.getQueryParameter("lmt").orEmpty()
+        val xtags = uri.getQueryParameter("xtags").orEmpty()
+        var key = "yt.$id.$itag.$lmt.$xtags"
+
+        val sq = uri.getQueryParameter("sq") ?: run {
+            val segments = uri.pathSegments
+            val idx = segments.indexOf("sq")
+            if (idx >= 0 && idx + 1 < segments.size && segments[idx + 1].all(Char::isDigit)) {
+                segments[idx + 1]
+            } else {
+                null
+            }
+        }
+        if (sq != null) key += ".sq$sq"
+
+        val range = uri.getQueryParameter("range") ?: run {
+            val segments = uri.pathSegments
+            val idx = segments.indexOf("range")
+            if (idx >= 0 && idx + 1 < segments.size) segments[idx + 1] else null
+        }
+        return if (range == null) key else "$key.range$range"
     }
 
     /**
@@ -449,6 +644,8 @@ class KevTuneAudioPlayer(
 
     fun stop() {
         resolveJob?.cancel()
+        preloadJob?.cancel()
+        preloadTargetId = null
         activeVideoId = null
         mainHandler.post {
             mainHandler.removeCallbacks(positionRunnable)
@@ -510,6 +707,8 @@ class KevTuneAudioPlayer(
 
     fun release() {
         resolveJob?.cancel()
+        preloadJob?.cancel()
+        preloadTargetId = null
         mainHandler.removeCallbacks(positionRunnable)
         mainHandler.post {
             player?.release()
@@ -519,6 +718,10 @@ class KevTuneAudioPlayer(
 
     companion object {
         private const val TAG = "KevTuneAudioPlayer"
+        private const val PRELOAD_DELAY_MS = 3_000L
+        private const val PRELOAD_CHUNK_BYTES = 2L * 1024L * 1024L
+        private const val PRELOAD_STREAM_TTL_MS = 20 * 60_000L
+        private const val MAX_PRELOADED_STREAMS = 8
         private const val DEFAULT_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
