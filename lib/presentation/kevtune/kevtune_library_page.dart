@@ -121,7 +121,7 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
       child: ListView(
         padding: EdgeInsets.only(top: topPad, bottom: bottomPad),
         children: [
-          _buildAuthBanner(context),
+          if (_mode != 'web') _buildAuthBanner(context),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.all(AppSpacing.lg),
@@ -197,13 +197,6 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
     final scheme = Theme.of(context).colorScheme;
     final (IconData icon, Color color, String title, String subtitle, bool showWebBtn) =
         switch (_mode) {
-      'web' => (
-          Icons.verified_rounded,
-          Colors.greenAccent,
-          'Sincronização completa ativa',
-          'Conectado via cookies do YouTube Music (WEB_REMIX).',
-          false,
-        ),
       'tv' => (
           Icons.tv_rounded,
           Colors.amberAccent,

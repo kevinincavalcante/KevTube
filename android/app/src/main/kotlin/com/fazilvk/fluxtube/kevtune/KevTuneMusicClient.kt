@@ -293,39 +293,105 @@ class KevTuneMusicClient(
         val shelves = JsonArray()
 
         if (web) {
-            // Pull playlists + liked + history + library landing from YT Music.
-            val endpoints = listOf(
-                "FEmusic_library_landing" to null,
+            // Pull dedicated Library shelves from YT Music without the raw
+            // `FEmusic_library_landing` shelf (which has no title, duplicates
+            // playlists, and mixes regular YouTube profiles with artists).
+            val librarySections = listOf(
                 "FEmusic_liked_playlists" to "Playlists",
-                "FEmusic_liked_albums" to "Albums",
-                "FEmusic_library_corpus_track_artists" to "Artists",
-                "FEmusic_history" to "History",
+                "FEmusic_liked_albums" to "Álbuns",
             )
-            for ((id, fallbackTitle) in endpoints) {
+            for ((id, fallbackTitle) in librarySections) {
+                runCatching {
+                    val root = JsonParser.parseString(browse(id, null)).asJsonObject
+                    val arr = root.getAsJsonArray("shelves") ?: return@runCatching
+                    val seenIds = mutableSetOf<String>()
+                    for (el in arr) {
+                        val shelf = el.asObj() ?: continue
+                        if (shelf.bool("header")) continue
+                        if (shelf.str("title").isNullOrBlank()) {
+                            shelf.addProperty("title", fallbackTitle)
+                        }
+                        val rawItems = shelf.getAsJsonArray("items") ?: continue
+                        val filtered = JsonArray()
+                        for (itEl in rawItems) {
+                            val itObj = itEl.asObj() ?: continue
+                            val browseId = itObj.str("browseId")
+                            if (isHiddenVideoPlaylist(browseId, itObj.str("title"))) continue
+                            val dedupeKey = browseId?.removePrefix("VL")?.trim().orEmpty()
+                            if (dedupeKey.isNotEmpty() && !seenIds.add(dedupeKey)) continue
+                            filtered.add(itObj)
+                        }
+                        if (filtered.size() > 0) {
+                            shelf.add("items", filtered)
+                            shelves.add(shelf)
+                        }
+                    }
+                }.onFailure { Log.w(TAG, "WEB_REMIX library($id) failed: ${it.message}") }
+            }
+
+            // Artists: merge followed artists (`corpus_artists`) and library
+            // track artists (`corpus_track_artists`), excluding regular YouTube
+            // user channels/profiles (`MUSIC_PAGE_TYPE_USER_CHANNEL`, "Perfil • @...").
+            val artistItems = JsonArray()
+            val seenArtists = mutableSetOf<String>()
+            val artistSources = listOf(
+                "FEmusic_library_corpus_artists" to true,
+                "FEmusic_library_corpus_track_artists" to false,
+            )
+            for ((id, requireArtistPageType) in artistSources) {
                 runCatching {
                     val root = JsonParser.parseString(browse(id, null)).asJsonObject
                     val arr = root.getAsJsonArray("shelves") ?: return@runCatching
                     for (el in arr) {
                         val shelf = el.asObj() ?: continue
                         if (shelf.bool("header")) continue
-                        if (shelf.str("title").isNullOrBlank() && fallbackTitle != null) {
-                            shelf.addProperty("title", fallbackTitle)
-                        }
-                        if ((shelf.getAsJsonArray("items")?.size() ?: 0) > 0) {
-                            val filtered = JsonArray()
-                            for (itEl in shelf.getAsJsonArray("items")) {
-                                val itObj = itEl.asObj() ?: continue
-                                if (isHiddenVideoPlaylist(itObj.str("browseId"), itObj.str("title"))) continue
-                                filtered.add(itObj)
-                            }
-                            if (filtered.size() > 0) {
-                                shelf.add("items", filtered)
-                                shelves.add(shelf)
-                            }
+                        val rawItems = shelf.getAsJsonArray("items") ?: continue
+                        for (itEl in rawItems) {
+                            val itObj = itEl.asObj() ?: continue
+                            if (isNonArtistUserChannel(itObj)) continue
+                            val pageType = itObj.str("pageType")?.uppercase(Locale.ROOT).orEmpty()
+                            if (requireArtistPageType && !pageType.contains("ARTIST")) continue
+                            val browseId = itObj.str("browseId") ?: continue
+                            val dedupeKey = browseId.removePrefix("MPLA").trim()
+                            if (dedupeKey.isNotEmpty() && !seenArtists.add(dedupeKey)) continue
+                            artistItems.add(itObj)
                         }
                     }
                 }.onFailure { Log.w(TAG, "WEB_REMIX library($id) failed: ${it.message}") }
             }
+            if (artistItems.size() > 0) {
+                shelves.add(
+                    JsonObject().apply {
+                        addProperty("title", "Artistas")
+                        add("items", artistItems)
+                    },
+                )
+            }
+
+            // History
+            runCatching {
+                val root = JsonParser.parseString(browse("FEmusic_history", null)).asJsonObject
+                val arr = root.getAsJsonArray("shelves") ?: return@runCatching
+                for (el in arr) {
+                    val shelf = el.asObj() ?: continue
+                    if (shelf.bool("header")) continue
+                    if (shelf.str("title").isNullOrBlank()) {
+                        shelf.addProperty("title", "Histórico")
+                    }
+                    val rawItems = shelf.getAsJsonArray("items") ?: continue
+                    val filtered = JsonArray()
+                    for (itEl in rawItems) {
+                        val itObj = itEl.asObj() ?: continue
+                        if (isHiddenVideoPlaylist(itObj.str("browseId"), itObj.str("title"))) continue
+                        filtered.add(itObj)
+                    }
+                    if (filtered.size() > 0) {
+                        shelf.add("items", filtered)
+                        shelves.add(shelf)
+                    }
+                }
+            }.onFailure { Log.w(TAG, "WEB_REMIX library(FEmusic_history) failed: ${it.message}") }
+
             return gson.toJson(
                 JsonObject().apply {
                     addProperty("mode", "web")
@@ -1336,6 +1402,7 @@ class KevTuneMusicClient(
                 "browseEndpointContextSupportedConfigs",
                 "browseEndpointContextMusicConfig",
             )?.str("pageType").orEmpty()
+            if (pageType.isNotEmpty()) item.addProperty("pageType", pageType)
             item.addProperty("round", pageType.contains("ARTIST") || pageType.contains("USER_CHANNEL"))
         }
     }
@@ -1419,6 +1486,21 @@ class KevTuneMusicClient(
         if (o == null) return null
         for (k in keys) o.getAsJsonObject(k)?.let { return it }
         return null
+    }
+
+    private fun isNonArtistUserChannel(item: JsonObject): Boolean {
+        val pageType = item.str("pageType")?.uppercase(Locale.ROOT).orEmpty()
+        if (pageType.contains("USER_CHANNEL") || pageType.contains("PROFILE")) {
+            return true
+        }
+        val subtitle = item.str("subtitle")?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (subtitle.isEmpty()) return false
+        return subtitle.startsWith("perfil •") ||
+            subtitle.startsWith("profile •") ||
+            subtitle == "perfil" ||
+            subtitle == "profile" ||
+            subtitle.contains("• @") ||
+            subtitle.startsWith("@")
     }
 
     private fun isHiddenVideoPlaylist(browseId: String?, title: String?): Boolean {
