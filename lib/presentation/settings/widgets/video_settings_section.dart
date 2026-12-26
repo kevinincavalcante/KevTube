@@ -7,6 +7,7 @@ import 'package:fluxtube/application/settings/comment_translation_cubit.dart';
 import 'package:fluxtube/application/settings/settings_bloc.dart';
 import 'package:fluxtube/core/enums.dart';
 import 'package:fluxtube/core/services/comment_translation_service.dart';
+import 'package:fluxtube/core/services/network_quality_service.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/presentation/settings/widgets/new_video_notification_tile.dart';
 import 'package:fluxtube/presentation/settings/widgets/settings_components.dart';
@@ -134,6 +135,7 @@ class VideoSettingsSection extends StatelessWidget {
                     SettingsEvent.getDefaultQuality(quality: quality.toString())),
               ),
             ),
+            const _NetworkQualityTiles(),
             SettingsActionTile(
               icon: Icons.aspect_ratio_outlined,
               title: locals.videoFit,
@@ -369,6 +371,76 @@ class YouTubeProviderSettingsSection extends StatelessWidget {
                 subtitle: state.instance,
                 onTap: () => context.pushNamed('instances'),
               ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Connection-aware quality pickers: Wi-Fi vs Mobile Data (each supports
+/// Automático or an explicit resolution cap).
+class _NetworkQualityTiles extends StatefulWidget {
+  const _NetworkQualityTiles();
+
+  @override
+  State<_NetworkQualityTiles> createState() => _NetworkQualityTilesState();
+}
+
+class _NetworkQualityTilesState extends State<_NetworkQualityTiles> {
+  final _service = NetworkQualityService();
+
+  @override
+  void initState() {
+    super.initState();
+    _service.ensureLoaded();
+  }
+
+  List<DropdownMenuItem<String>> _items(List<String> options) => [
+        for (final opt in options)
+          DropdownMenuItem(
+            value: opt,
+            child: Text(opt == 'auto' ? 'Automático' : opt),
+          ),
+      ];
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: _service,
+      builder: (context, _) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SettingsActionTile(
+              icon: Icons.wifi_rounded,
+              title: 'Qualidade no Wi-Fi',
+              subtitle: 'Usada ao assistir em redes Wi-Fi',
+              trailing: DropdownButton<String>(
+                value: _service.wifiQuality,
+                underline: const SizedBox.shrink(),
+                dropdownColor: scheme.surfaceContainerHigh,
+                items: _items(NetworkQualityService.wifiOptions),
+                onChanged: (v) {
+                  if (v != null) _service.setWifiQuality(v);
+                },
+              ),
+            ),
+            SettingsActionTile(
+              icon: Icons.signal_cellular_alt_rounded,
+              title: 'Qualidade em Dados Móveis',
+              subtitle: 'Economize dados fora do Wi-Fi',
+              trailing: DropdownButton<String>(
+                value: _service.mobileQuality,
+                underline: const SizedBox.shrink(),
+                dropdownColor: scheme.surfaceContainerHigh,
+                items: _items(NetworkQualityService.mobileOptions),
+                onChanged: (v) {
+                  if (v != null) _service.setMobileQuality(v);
+                },
+              ),
+            ),
           ],
         );
       },

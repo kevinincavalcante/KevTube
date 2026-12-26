@@ -22,6 +22,7 @@ import 'package:fluxtube/presentation/routes/bloc_observer.dart';
 import 'package:fluxtube/presentation/watch/widgets/global_pip_overlay.dart';
 import 'package:fluxtube/core/services/audio_handler_service.dart';
 import 'package:fluxtube/core/services/log_collector.dart';
+import 'package:fluxtube/core/services/network_quality_service.dart';
 import 'package:fluxtube/core/services/subscription_notifier.dart';
 
 import 'core/di/injectable.dart';
@@ -44,6 +45,8 @@ void main() async {
   Bloc.observer = AppBlocObserver();
   await SettingImpl.initializeDB();
   await initAppMode();
+  await NetworkQualityService().ensureLoaded();
+  NetworkQualityService().refreshNetworkType();
   // Initialize GetIt and register dependencies
   configureInjection();
 

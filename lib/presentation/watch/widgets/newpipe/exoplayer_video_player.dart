@@ -11,6 +11,7 @@ import 'package:fluxtube/core/player/global_player_controller.dart';
 import 'package:fluxtube/core/services/audio_handler_service.dart';
 import 'package:fluxtube/core/services/exoplayer_notification_bridge.dart';
 import 'package:fluxtube/core/services/log_collector.dart';
+import 'package:fluxtube/core/services/network_quality_service.dart';
 import 'package:fluxtube/core/services/pip_service.dart';
 import 'package:fluxtube/domain/saved/models/local_store.dart';
 import 'package:fluxtube/domain/sponsorblock/models/sponsor_segment.dart';
@@ -317,9 +318,12 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   }
 
   String _initialQuality() {
+    NetworkQualityService().refreshNetworkType();
+    final target =
+        NetworkQualityService().effectiveQualitySync(widget.defaultQuality);
     return NewPipeStreamHelper.findBestMatchingQuality(
           _qualities,
-          widget.defaultQuality,
+          target,
         )?.label ??
         'Auto';
   }

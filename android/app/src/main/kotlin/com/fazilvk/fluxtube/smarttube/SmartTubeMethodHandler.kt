@@ -1,6 +1,9 @@
 package com.fazilvk.fluxtube.smarttube
 
 import android.app.Activity
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import io.flutter.plugin.common.MethodCall
@@ -17,7 +20,8 @@ import kotlinx.coroutines.launch
  * GrayJay engine (see NewPipeChannel routing on the Dart side).
  */
 class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandler {
-    internal val engine = SmartTubeEngine(activity.applicationContext)
+    private val appContext = activity.applicationContext
+    internal val engine = SmartTubeEngine(appContext)
     internal val accountClient = SmartTubeAccountClient(engine.tvAuth)
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -31,6 +35,7 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "isAvailable" -> result.success(true)
+            "getNetworkType" -> result.success(currentNetworkType())
             "getTvAuthStatus" -> result.success(engine.tvAuth.isLoggedIn())
             "startTvLogin" -> launchString(result) { engine.tvAuth.startDeviceAuth() }
             "pollTvLogin" -> {
@@ -188,6 +193,23 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
                 }
             }
             else -> result.notImplemented()
+        }
+    }
+
+    private fun currentNetworkType(): String {
+        return try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return "other"
+            val network = cm.activeNetwork ?: return "offline"
+            val caps = cm.getNetworkCapabilities(network) ?: return "other"
+            when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+                else -> "other"
+            }
+        } catch (_: Exception) {
+            "other"
         }
     }
 
