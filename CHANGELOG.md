@@ -2,6 +2,12 @@
 
 ### v0.10.3
 
+###### KevTune
+
+- The full player's More sheet, MeetTube-style: the playback speed lost its two oversized chip rows for one compact scrollable pill row, and a "Ir para" section (after a divider, with the name as detail) opens the album and the artist pages straight from the playing song - same as MeeTune's Open album / Open artist rows.
+
+### v0.10.3
+
 ###### KevTube
 
 - Fixed the subscriptions screen blinking like a refresh loop while the signed-in account's channels were being pulled: the import no longer fires a bloc event per channel (each one flashed the full-screen skeleton and triggered a Home feed re-fetch); all missing channels are resolved (capped at 200 per pass instead of 25, so a large account catches up in one pass instead of drip-feeding 25 per visit) and the list swaps in a single emission. The skeleton also only shows while there is nothing to display yet, instead of on every list update.

@@ -77,38 +77,56 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Velocidade de reprodução',
                 style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 16,
+                  color: Colors.white.withValues(alpha: 0.65),
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                  letterSpacing: 0.3,
                 ),
               ),
-              AppSpacing.height12,
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final s in speeds)
-                    ChoiceChip(
-                      label: Text('${s}x'),
-                      selected: (player.speed - s).abs() < 0.01,
-                      selectedColor: Colors.white,
-                      labelStyle: TextStyle(
-                        color: (player.speed - s).abs() < 0.01
-                            ? Colors.black
-                            : Colors.white,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      onSelected: (_) {
+              AppSpacing.height8,
+              // One compact scrollable row: the old two big chip rows ate
+              // half the sheet before the actions even started.
+              SizedBox(
+                height: 34,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: speeds.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (context, index) {
+                    final s = speeds[index];
+                    final selected = (player.speed - s).abs() < 0.01;
+                    return InkWell(
+                      borderRadius: AppRadius.borderFull,
+                      onTap: () {
                         player.setSpeed(s);
                         Navigator.pop(ctx);
                       },
-                    ),
-                ],
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.08),
+                          borderRadius: AppRadius.borderFull,
+                        ),
+                        child: Text(
+                          '${s}x',
+                          style: TextStyle(
+                            color: selected ? Colors.black : Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ),
-              AppSpacing.height12,
+              AppSpacing.height8,
               if (player.currentTrack != null)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -180,7 +198,83 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
                     );
                   },
                 ),
+              AppSpacing.height8,
+              const Divider(color: Colors.white12, height: 1),
+              AppSpacing.height4,
+              // MeetTube's Open album / Open artist, with the name as detail.
+              if ((player.currentTrack?.albumId ?? '').isNotEmpty)
+                ListTile(
+                  visualDensity: VisualDensity.compact,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.album_rounded,
+                    color: Colors.white,
+                  ),
+                  title: const Text(
+                    'Ir para o álbum',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                  subtitle: Text(
+                    player.currentTrack!.album ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white54,
+                      fontSize: 12,
+                    ),
+                  ),
+                  onTap: () {
+                    final track = player.currentTrack!;
+                    Navigator.pop(ctx);
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => KevTuneDetailPage(
+                          browseId: track.albumId!,
+                          titleHint: track.album,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              if ((player.currentTrack?.artistId ?? '').isNotEmpty)
+                ListTile(
+                  visualDensity: VisualDensity.compact,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.person_rounded,
+                    color: Colors.white,
+                  ),
+                  title: const Text(
+                    'Ir para o artista',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                  subtitle: Text(
+                    player.currentTrack!.displayArtist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white54,
+                      fontSize: 12,
+                    ),
+                  ),
+                  onTap: () {
+                    final track = player.currentTrack!;
+                    Navigator.pop(ctx);
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => KevTuneDetailPage(
+                          browseId: track.artistId!,
+                          titleHint: track.displayArtist,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              AppSpacing.height4,
+              const Divider(color: Colors.white12, height: 1),
+              AppSpacing.height4,
               ListTile(
+                visualDensity: VisualDensity.compact,
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.stop_circle_outlined, color: Colors.white70),
                 title: const Text('Parar e limpar fila', style: TextStyle(color: Colors.white)),
