@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -486,104 +487,10 @@ class _ScreenShortsState extends State<ScreenShorts> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => DraggableScrollableSheet(
-        initialChildSize: 0.6,
-        minChildSize: 0.3,
-        maxChildSize: 0.9,
-        builder: (context, scrollController) => Container(
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerLow,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: Column(
-            children: [
-              // Handle bar
-              Container(
-                width: 40,
-                height: 4,
-                margin: const EdgeInsets.symmetric(vertical: 12),
-                decoration: BoxDecoration(
-                  color: Theme.of(context)
-                      .colorScheme
-                      .onSurfaceVariant
-                      .withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              // Header
-              Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      locals.comments,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(CupertinoIcons.xmark),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              // Comments list
-              Expanded(
-                child: BlocBuilder<WatchBloc, WatchState>(
-                  builder: (context, watchState) {
-                    // Determine the correct status and comments based on service
-                    final isLoading =
-                        watchState.fetchCommentsStatus == ApiStatus.loading ||
-                            watchState.fetchNewPipeCommentsStatus ==
-                                ApiStatus.loading ||
-                            watchState.fetchInvidiousCommentsStatus ==
-                                ApiStatus.loading;
-
-                    if (isLoading) {
-                      return Center(child: cIndicator(context));
-                    }
-
-                    // Get comments from the appropriate source
-                    final pipedComments = watchState.comments.comments;
-                    final newPipeComments =
-                        watchState.newPipeComments.comments ?? [];
-                    final invidiousComments =
-                        watchState.invidiousComments.comments ?? [];
-
-                    // Use whichever has data
-                    final hasComments = pipedComments.isNotEmpty ||
-                        newPipeComments.isNotEmpty ||
-                        invidiousComments.isNotEmpty;
-
-                    if (!hasComments) {
-                      return Center(
-                        child: Text(
-                          locals.noCommentsFound,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      );
-                    }
-
-                    // Build unified comment list
-                    return _ShortsCommentsList(
-                      scrollController: scrollController,
-                      theme: theme,
-                      locals: locals,
-                      watchState: watchState,
-                      videoId: short.id,
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
+      builder: (context) => _ShortsCommentsSheet(
+        short: short,
+        theme: theme,
+        locals: locals,
       ),
     );
   }
@@ -1683,6 +1590,258 @@ class _NativeShortPlayerState extends State<_NativeShortPlayer> {
 }
 
 /// Stateful widget for comments list with scroll-based pagination
+class _ShortsCommentsSheet extends StatefulWidget {
+  const _ShortsCommentsSheet({
+    required this.short,
+    required this.theme,
+    required this.locals,
+  });
+
+  final ShortItem short;
+  final ThemeData theme;
+  final S locals;
+
+  @override
+  State<_ShortsCommentsSheet> createState() => _ShortsCommentsSheetState();
+}
+
+class _ShortsCommentsSheetState extends State<_ShortsCommentsSheet> {
+  final TextEditingController _inputController = TextEditingController();
+  final List<NewPipeComment> _postedComments = [];
+  bool _sending = false;
+
+  @override
+  void dispose() {
+    _inputController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submitComment() async {
+    final text = _inputController.text.trim();
+    if (text.isEmpty || _sending) return;
+    setState(() => _sending = true);
+    try {
+      final created = await SmartTubeChannel.createComment(
+        videoId: widget.short.id,
+        text: text,
+      );
+      if (!mounted) return;
+      _inputController.clear();
+      FocusScope.of(context).unfocus();
+      final item = created ??
+          NewPipeComment(
+            id: 'local_${DateTime.now().millisecondsSinceEpoch}',
+            text: text,
+            authorName: 'Você',
+            uploadDate: 'Agora',
+            likeCount: 0,
+            replyCount: 0,
+          );
+      setState(() {
+        _postedComments.insert(0, item);
+        _sending = false;
+      });
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Comentário publicado!'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+      final msg = e.toString().contains('COMMENT_AUTH_REQUIRED')
+          ? 'Entre com sua conta YouTube (OAuth2) para comentar.'
+          : 'Não foi possível enviar o comentário.';
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = widget.theme;
+    final locals = widget.locals;
+    final settingsState = context.watch<SettingsBloc>().state;
+    final canCompose = Platform.isAndroid &&
+        isOnDeviceYouTubeService(settingsState.ytService);
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: DraggableScrollableSheet(
+        initialChildSize: 0.62,
+        minChildSize: 0.35,
+        maxChildSize: 0.92,
+        expand: false,
+        builder: (context, scrollController) => Container(
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerLow,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            children: [
+              // Handle bar
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.symmetric(vertical: 12),
+                decoration: BoxDecoration(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurfaceVariant
+                      .withValues(alpha: 0.4),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              // Header
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      locals.comments,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(CupertinoIcons.xmark),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              // Comments list
+              Expanded(
+                child: BlocBuilder<WatchBloc, WatchState>(
+                  builder: (context, watchState) {
+                    final isLoading =
+                        watchState.fetchCommentsStatus == ApiStatus.loading ||
+                            watchState.fetchNewPipeCommentsStatus ==
+                                ApiStatus.loading ||
+                            watchState.fetchInvidiousCommentsStatus ==
+                                ApiStatus.loading;
+
+                    if (isLoading && _postedComments.isEmpty) {
+                      return Center(child: cIndicator(context));
+                    }
+
+                    final pipedComments = watchState.comments.comments;
+                    final newPipeComments =
+                        watchState.newPipeComments.comments ?? [];
+                    final invidiousComments =
+                        watchState.invidiousComments.comments ?? [];
+
+                    final hasComments = _postedComments.isNotEmpty ||
+                        pipedComments.isNotEmpty ||
+                        newPipeComments.isNotEmpty ||
+                        invidiousComments.isNotEmpty;
+
+                    if (!hasComments) {
+                      return Center(
+                        child: Text(
+                          locals.noCommentsFound,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      );
+                    }
+
+                    return _ShortsCommentsList(
+                      scrollController: scrollController,
+                      theme: theme,
+                      locals: locals,
+                      watchState: watchState,
+                      videoId: widget.short.id,
+                      postedComments: _postedComments,
+                    );
+                  },
+                ),
+              ),
+              if (canCompose) ...[
+                const Divider(height: 1, color: KevTheme.borderSubtle),
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _inputController,
+                            enabled: !_sending,
+                            minLines: 1,
+                            maxLines: 3,
+                            textInputAction: TextInputAction.send,
+                            onSubmitted: (_) => _submitComment(),
+                            style: const TextStyle(fontSize: 14),
+                            decoration: InputDecoration(
+                              hintText: 'Adicionar comentário…',
+                              isDense: true,
+                              filled: true,
+                              fillColor: KevTheme.surfaceElevated,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(22),
+                                borderSide: const BorderSide(
+                                    color: KevTheme.borderSubtle),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(22),
+                                borderSide: const BorderSide(
+                                    color: KevTheme.borderSubtle),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(22),
+                                borderSide:
+                                    const BorderSide(color: KevTheme.accent),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        IconButton(
+                          onPressed: _sending ? null : _submitComment,
+                          icon: _sending
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.send_rounded),
+                          color: KevTheme.accent,
+                          tooltip: 'Enviar',
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ShortsCommentsList extends StatefulWidget {
   const _ShortsCommentsList({
     required this.scrollController,
@@ -1690,6 +1849,7 @@ class _ShortsCommentsList extends StatefulWidget {
     required this.locals,
     required this.watchState,
     required this.videoId,
+    this.postedComments = const [],
   });
 
   final ScrollController scrollController;
@@ -1697,6 +1857,7 @@ class _ShortsCommentsList extends StatefulWidget {
   final S locals;
   final WatchState watchState;
   final String videoId;
+  final List<NewPipeComment> postedComments;
 
   @override
   State<_ShortsCommentsList> createState() => _ShortsCommentsListState();
@@ -1816,7 +1977,15 @@ class _ShortsCommentsListState extends State<_ShortsCommentsList> {
     final state = widget.watchState;
 
     if (isOnDeviceYouTubeService(settingsState.ytService)) {
-      final comments = state.newPipeComments.comments ?? [];
+      final serverComments = state.newPipeComments.comments ?? [];
+      final postedIds = widget.postedComments
+          .map((c) => c.id)
+          .whereType<String>()
+          .toSet();
+      final comments = [
+        ...widget.postedComments,
+        ...serverComments.where((c) => c.id == null || !postedIds.contains(c.id)),
+      ];
       final isLoadingMore =
           state.fetchMoreNewPipeCommentsStatus == ApiStatus.loading;
       final hasMore = !state.isMoreNewPipeCommentsFetchCompleted;
