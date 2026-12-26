@@ -227,6 +227,27 @@ class GrayJayChannel {
     }
   }
 
+  /// Sends a live chat message using Web cookies + `SAPISIDHASH` (matching
+  /// MeeTube's `LiveChatSheet`). Returns `{ok, needsWebLogin?, error?}`.
+  static Future<Map<String, dynamic>> sendLiveChatMessage({
+    required String videoId,
+    required String message,
+  }) async {
+    if (!Platform.isAndroid) {
+      return {'ok': false, 'error': 'Disponível apenas no Android'};
+    }
+    try {
+      final raw = await _channel.invokeMethod<String>(
+        'sendLiveChatMessage',
+        {'videoId': videoId, 'message': message},
+      );
+      if (raw == null) return {'ok': false, 'error': 'Resposta vazia'};
+      return jsonDecode(raw) as Map<String, dynamic>;
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+  }
+
   /// Adds or removes [videoId] in a YouTube account playlist (e.g. `WL` or
   /// a user `PL...` playlist) via authenticated InnerTube.
   static Future<bool> editPlaylistVideo({

@@ -340,6 +340,74 @@ class GrayJayAccountClient(
         }.getOrDefault(false)
     }
 
+    /**
+     * Sends a message into a live stream's chat using Web cookies +
+     * `SAPISIDHASH` (same auth mechanism as MeeTube's `LiveChatSheet`).
+     */
+    fun sendLiveChatMessage(videoId: String, text: String): String {
+        val clean = text.trim()
+        if (clean.isEmpty()) {
+            return gson.toJson(JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("error", "Mensagem vazia")
+            })
+        }
+        if (!authStore.isLoggedIn()) {
+            return gson.toJson(JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("needsWebLogin", true)
+                addProperty("error", "Conecte sua conta Web (YouTube) para enviar no chat")
+            })
+        }
+        return runCatching {
+            val nextBody = baseContext().apply {
+                addProperty("videoId", videoId)
+            }
+            val nextRoot = postInnerTube("next", nextBody)
+            val liveChatCont = findFirstObject(nextRoot, "liveChatRenderer")
+                ?.getAsJsonArray("continuations")
+                ?.firstOrNull()?.asJsonObject
+                ?.let {
+                    it.getAsJsonObject("reloadContinuationData")?.get("continuation")?.asString
+                        ?: it.getAsJsonObject("invalidationContinuationData")?.get("continuation")?.asString
+                        ?: it.getAsJsonObject("timedContinuationData")?.get("continuation")?.asString
+                }
+                ?: throw IOException("Chat ao vivo indisponível para este vídeo")
+
+            val chatBody = baseContext().apply {
+                addProperty("continuation", liveChatCont)
+            }
+            val chatRoot = postInnerTube("live_chat/get_live_chat", chatBody)
+            val sendParams = findFirstObject(chatRoot, "sendLiveChatMessageEndpoint")
+                ?.get("params")?.takeIf { it.isJsonPrimitive }?.asString
+                ?: throw IOException("Não é possível enviar mensagens neste chat agora")
+
+            val sendBody = baseContext().apply {
+                addProperty("params", sendParams)
+                addProperty("clientMessageId", java.util.UUID.randomUUID().toString())
+                add(
+                    "richMessage",
+                    JsonObject().apply {
+                        add(
+                            "textSegments",
+                            JsonArray().apply {
+                                add(JsonObject().apply { addProperty("text", clean.take(200)) })
+                            },
+                        )
+                    },
+                )
+            }
+            postInnerTube("live_chat/send_message", sendBody)
+            gson.toJson(JsonObject().apply { addProperty("ok", true) })
+        }.getOrElse { err ->
+            Log.w(TAG, "sendLiveChatMessage($videoId) failed: ${err.message}")
+            gson.toJson(JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("error", err.message ?: "Falha ao enviar mensagem")
+            })
+        }
+    }
+
     private fun postInnerTube(endpoint: String, bodyJson: JsonObject): JsonObject {
         if (!authStore.isLoggedIn()) {
             throw IOException("Not logged in via FUTO")

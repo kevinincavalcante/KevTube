@@ -151,6 +151,12 @@ class GrayJayMethodHandler(private val activity: Activity) : MethodChannel.Metho
                 val recordParams = call.argument<String>("recordParams")
                 launchBool(result) { accountClient.markNotificationRead(recordParams) }
             }
+            "sendLiveChatMessage" -> {
+                val videoId = call.argument<String>("videoId")
+                    ?: return missingArg(result, "Video ID is required")
+                val message = call.argument<String>("message").orEmpty()
+                launchString(result) { accountClient.sendLiveChatMessage(videoId, message) }
+            }
             "getLastError" -> result.success(engine.getLastError())
             else -> result.notImplemented()
         }

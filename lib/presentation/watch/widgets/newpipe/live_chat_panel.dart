@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:fluxtube/core/kev_theme.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_live_chat_resp.dart';
 import 'package:fluxtube/core/services/log_collector.dart';
+import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 import 'package:fluxtube/widgets/thumbnail_image.dart';
 
@@ -130,12 +132,14 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
   static const _maxMessages = 250;
 
   final _scrollController = ScrollController();
+  final _inputController = TextEditingController();
   final _messages = <LiveChatMessage>[];
   String? _nextKey;
   Timer? _timer;
   bool _loading = true;
   bool _error = false;
   bool _stickBottom = true;
+  bool _sending = false;
 
   @override
   void initState() {
@@ -149,7 +153,53 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
     _timer?.cancel();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
+    _inputController.dispose();
     super.dispose();
+  }
+
+  Future<void> _sendMessage() async {
+    final text = _inputController.text.trim();
+    if (text.isEmpty || _sending) return;
+    setState(() => _sending = true);
+    final res = await GrayJayChannel.sendLiveChatMessage(
+      videoId: widget.videoId,
+      message: text,
+    );
+    if (!mounted) return;
+    setState(() => _sending = false);
+
+    if (res['ok'] == true) {
+      _inputController.clear();
+      _stickBottom = true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Mensagem enviada!'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      unawaited(_poll());
+      return;
+    }
+
+    if (res['needsWebLogin'] == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Entre na conta Google (Web) para enviar no chat.'),
+          action: SnackBarAction(
+            label: 'Entrar',
+            onPressed: () {
+              GrayJayChannel.startLogin();
+            },
+          ),
+        ),
+      );
+      return;
+    }
+
+    final error = (res['error'] as String?) ?? 'Falha ao enviar mensagem.';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(error)),
+    );
   }
 
   void _onScroll() {
@@ -250,72 +300,123 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
         Localizations.localeOf(context).languageCode);
     final theme = Theme.of(context);
 
+    Widget body;
     if (_loading && _messages.isEmpty) {
-      return SizedBox(
-        height: MediaQuery.sizeOf(context).height * 0.62,
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const CircularProgressIndicator(),
-              const SizedBox(height: 12),
-              Text(
-                strings.connecting,
-                style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (_error && _messages.isEmpty) {
-      return SizedBox(
-        height: MediaQuery.sizeOf(context).height * 0.62,
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.wifi_off,
-                  size: 36, color: theme.colorScheme.onSurfaceVariant),
-              const SizedBox(height: 12),
-              Text(
-                strings.loadFailed,
-                style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 8),
-              TextButton(onPressed: _start, child: Text(strings.retry)),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (!_loading && !_error && _messages.isEmpty) {
-      return SizedBox(
-        height: MediaQuery.sizeOf(context).height * 0.62,
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(
-              strings.noMessagesYet,
-              textAlign: TextAlign.center,
+      body = Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 12),
+            Text(
+              strings.connecting,
               style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
             ),
+          ],
+        ),
+      );
+    } else if (_error && _messages.isEmpty) {
+      body = Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.wifi_off,
+                size: 36, color: theme.colorScheme.onSurfaceVariant),
+            const SizedBox(height: 12),
+            Text(
+              strings.loadFailed,
+              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 8),
+            TextButton(onPressed: _start, child: Text(strings.retry)),
+          ],
+        ),
+      );
+    } else if (!_loading && !_error && _messages.isEmpty) {
+      body = Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            strings.noMessagesYet,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
           ),
         ),
       );
-    }
-
-    return SizedBox(
-      height: MediaQuery.sizeOf(context).height * 0.62,
-      child: ListView.builder(
+    } else {
+      body = ListView.builder(
         controller: _scrollController,
         padding: const EdgeInsets.only(top: 4, bottom: 12),
         itemCount: _messages.length,
         itemBuilder: (context, index) {
           return _LiveChatTile(message: _messages[index]);
         },
+      );
+    }
+
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.62,
+      child: Column(
+        children: [
+          Expanded(child: body),
+          const Divider(height: 1, color: KevTheme.borderSubtle),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _inputController,
+                    maxLength: 200,
+                    maxLines: 1,
+                    enabled: !_sending,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _sendMessage(),
+                    style: const TextStyle(fontSize: 14),
+                    decoration: InputDecoration(
+                      hintText: 'Enviar mensagem no chat…',
+                      counterText: '',
+                      isDense: true,
+                      filled: true,
+                      fillColor: KevTheme.surfaceElevated,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(22),
+                        borderSide:
+                            const BorderSide(color: KevTheme.borderSubtle),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(22),
+                        borderSide:
+                            const BorderSide(color: KevTheme.borderSubtle),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(22),
+                        borderSide: const BorderSide(color: KevTheme.accent),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  onPressed: _sending ? null : _sendMessage,
+                  icon: _sending
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.send_rounded),
+                  color: KevTheme.accent,
+                  tooltip: 'Enviar',
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
