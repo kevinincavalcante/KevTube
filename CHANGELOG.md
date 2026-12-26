@@ -8,6 +8,12 @@
 
 ### v0.10.3
 
+###### KevTune
+
+- Favorite artists, InterTune-style: a heart on the artist page's action row (filled in the accent color when bookmarked) stores the artist locally, and the Library gets an "Artistas" row of round avatars that renders from the stored metadata and opens each artist page directly.
+
+### v0.10.3
+
 ###### KevTube
 
 - Fixed the subscriptions screen blinking like a refresh loop while the signed-in account's channels were being pulled: the import no longer fires a bloc event per channel (each one flashed the full-screen skeleton and triggered a Home feed re-fetch); all missing channels are resolved (capped at 200 per pass instead of 25, so a large account catches up in one pass instead of drip-feeding 25 per visit) and the list swaps in a single emission. The skeleton also only shows while there is nothing to display yet, instead of on every list update.

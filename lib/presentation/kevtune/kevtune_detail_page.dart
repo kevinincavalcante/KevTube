@@ -4,6 +4,7 @@ import 'package:fluxtube/application/settings/settings_bloc.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/player/kevtune_player_controller.dart';
 import 'package:fluxtube/core/services/futo_account_sync_service.dart';
+import 'package:fluxtube/core/services/kevtune_artist_favorites.dart';
 import 'package:fluxtube/core/services/kevtune_download_service.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
@@ -49,11 +50,68 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
   bool _showFind = false;
   String _findQuery = '';
 
+  /// InterTune's bookmarked heart: true when this artist is locally favorited.
+  bool _artistFavorited = false;
+
+  /// Artist pages carry a UC browse id; albums are MPRE, playlists VL/mood.
+  bool get _isArtistPage => widget.browseId.startsWith('UC');
+
   @override
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
     _load();
+    _loadArtistFavoriteState();
+  }
+
+  Future<void> _loadArtistFavoriteState() async {
+    if (!_isArtistPage) return;
+    await KevTuneArtistFavorites.instance.ensureLoaded();
+    if (!mounted) return;
+    setState(() {
+      _artistFavorited = KevTuneArtistFavorites.instance
+          .isFavorite(widget.browseId);
+    });
+  }
+
+  Future<void> _toggleArtistFavorite() async {
+    final favorites = KevTuneArtistFavorites.instance;
+    await favorites.toggle(
+      widget.browseId,
+      displayTitleForFavorite(),
+      displayArtForFavorite(),
+    );
+    if (!mounted) return;
+    setState(() {
+      _artistFavorited = favorites.isFavorite(widget.browseId);
+    });
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            _artistFavorited
+                ? 'Adicionado aos artistas da biblioteca.'
+                : 'Removido dos artistas da biblioteca.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  /// Metadata stored with the favorite: the loaded header wins over the
+  /// navigation hints when the browse response has arrived.
+  String displayTitleForFavorite() {
+    final head = _headerItem;
+    return (head?.title ?? widget.titleHint ?? '').trim().isNotEmpty
+        ? head?.title ?? widget.titleHint ?? ''
+        : widget.browseId;
+  }
+
+  String? displayArtForFavorite() {
+    final head = _headerItem;
+    final art = head?.art ?? widget.artHint;
+    return (art != null && art.isNotEmpty) ? art : null;
   }
 
   @override
@@ -535,6 +593,23 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
                                               ? KevTuneColors.accent
                                               : null,
                                           onTap: () => _toggleSave(head.saveId!),
+                                        ),
+                                      ],
+                                      // InterTune's bookmarked-artist heart:
+                                      // favorites go to the library.
+                                      if (_isArtistPage) ...[
+                                        AppSpacing.width12,
+                                        _CircleAction(
+                                          icon: _artistFavorited
+                                              ? Icons.favorite_rounded
+                                              : Icons.favorite_border_rounded,
+                                          tooltip: _artistFavorited
+                                              ? 'Remover dos favoritos'
+                                              : 'Favoritar artista',
+                                          iconColor: _artistFavorited
+                                              ? KevTuneColors.accent
+                                              : null,
+                                          onTap: _toggleArtistFavorite,
                                         ),
                                       ],
                                       if (isAlbum ||

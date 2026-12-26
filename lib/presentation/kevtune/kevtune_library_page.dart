@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/kev_theme.dart';
+import 'package:fluxtube/core/services/kevtune_artist_favorites.dart';
 import 'package:fluxtube/core/services/kevtune_download_service.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
+import 'package:fluxtube/presentation/kevtune/kevtune_detail_page.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_downloads_page.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_widgets.dart';
 
@@ -31,6 +33,7 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
   void initState() {
     super.initState();
     KevTuneDownloadService().ensureLoaded();
+    KevTuneArtistFavorites.instance.ensureLoaded();
     _load();
   }
 
@@ -126,6 +129,7 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
         padding: EdgeInsets.only(top: topPad, bottom: bottomPad),
         children: [
           if (_mode != 'web') _buildAuthBanner(context),
+          _buildFavoriteArtistsRow(context),
           _buildDownloadsEntryCard(context),
           if (_error != null)
             Padding(
@@ -195,6 +199,86 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
               ),
         ],
       ),
+    );
+  }
+
+  /// InterTune's Library > Artists: every locally favorited artist as a round
+  /// avatar row, rendered straight from the stored metadata (no network).
+  Widget _buildFavoriteArtistsRow(BuildContext context) {
+    final favorites = KevTuneArtistFavorites.instance;
+    return ListenableBuilder(
+      listenable: favorites,
+      builder: (context, _) {
+        final artists = favorites.favorites;
+        if (artists.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.md,
+                AppSpacing.lg,
+                AppSpacing.sm,
+              ),
+              child: Text(
+                'Artistas',
+                style: Theme.of(context)
+                    .textTheme
+                    .titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+            ),
+            SizedBox(
+              height: 104,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                itemCount: artists.length,
+                separatorBuilder: (_, __) => AppSpacing.width12,
+                itemBuilder: (context, index) {
+                  final artist = artists[index];
+                  return GestureDetector(
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => KevTuneDetailPage(
+                            browseId: artist.id,
+                            titleHint: artist.name,
+                            artHint: artist.art,
+                          ),
+                        ),
+                      );
+                    },
+                    child: SizedBox(
+                      width: 76,
+                      child: Column(
+                        children: [
+                          KevTuneArt(
+                            url: artist.art,
+                            width: 72,
+                            height: 72,
+                            round: true,
+                          ),
+                          AppSpacing.height4,
+                          Text(
+                            artist.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            AppSpacing.height8,
+          ],
+        );
+      },
     );
   }
 
