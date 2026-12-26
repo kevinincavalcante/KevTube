@@ -169,36 +169,134 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
     setState(() => _sending = false);
 
     if (res['ok'] == true) {
+      LogCollector().log(
+        '[LIVE_CHAT] sent ok for ${widget.videoId}',
+        tag: 'LIVE_CHAT',
+      );
       _inputController.clear();
       _stickBottom = true;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Mensagem enviada!'),
-          duration: Duration(seconds: 2),
-        ),
-      );
+      // Echo locally right away — YouTube Top Chat often omits your own message.
+      final nowUs = DateTime.now().microsecondsSinceEpoch;
+      setState(() {
+        _messages.add(
+          LiveChatMessage(
+            id: 'local_$nowUs',
+            author: 'Você',
+            text: text,
+            timestampUs: nowUs,
+          ),
+        );
+        if (_messages.length > _maxMessages) {
+          _messages.removeRange(0, _messages.length - _maxMessages);
+        }
+        _error = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollController.hasClients) {
+          _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+        }
+      });
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Mensagem enviada!'),
+            duration: Duration(seconds: 2),
+          ),
+        );
       unawaited(_poll());
       return;
     }
 
-    if (res['needsWebLogin'] == true) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Entre na conta Google (Web) para enviar no chat.'),
-          action: SnackBarAction(
-            label: 'Entrar',
-            onPressed: () {
-              GrayJayChannel.startLogin();
-            },
+    final error = (res['error'] as String?) ?? 'Falha ao enviar mensagem.';
+    final needsWebLogin = res['needsWebLogin'] == true;
+    LogCollector().log(
+      '[LIVE_CHAT] send failed (${widget.videoId}): needsWebLogin=$needsWebLogin error=$error',
+      tag: 'LIVE_CHAT',
+    );
+
+    if (needsWebLogin) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content:
+                const Text('Entre na conta Google (Web) para enviar no chat.'),
+            action: SnackBarAction(
+              label: 'Entrar',
+              onPressed: () {
+                GrayJayChannel.startLogin();
+              },
+            ),
           ),
-        ),
-      );
+        );
       return;
     }
 
-    final error = (res['error'] as String?) ?? 'Falha ao enviar mensagem.';
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(error)),
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(error),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+  }
+
+  Widget _buildComposer() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 4, 0, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _inputController,
+              maxLength: 200,
+              maxLines: 1,
+              enabled: !_sending,
+              textInputAction: TextInputAction.send,
+              onSubmitted: (_) => _sendMessage(),
+              style: const TextStyle(fontSize: 14),
+              decoration: InputDecoration(
+                hintText: 'Enviar mensagem no chat…',
+                counterText: '',
+                isDense: true,
+                filled: true,
+                fillColor: KevTheme.surfaceElevated,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(22),
+                  borderSide: const BorderSide(color: KevTheme.borderSubtle),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(22),
+                  borderSide: const BorderSide(color: KevTheme.borderSubtle),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(22),
+                  borderSide: const BorderSide(color: KevTheme.accent),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          IconButton(
+            onPressed: _sending ? null : _sendMessage,
+            icon: _sending
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.send_rounded),
+            color: KevTheme.accent,
+            tooltip: 'Enviar',
+          ),
+        ],
+      ),
     );
   }
 
@@ -354,68 +452,19 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
       );
     }
 
+    // Keep composer pinned at the TOP so it is always visible without
+    // scrolling past the video info + chat feed, and size the panel to fit
+    // comfortably below the player on typical phone screens.
+    final panelHeight =
+        (MediaQuery.sizeOf(context).height * 0.44).clamp(280.0, 420.0);
+
     return SizedBox(
-      height: MediaQuery.sizeOf(context).height * 0.62,
+      height: panelHeight,
       child: Column(
         children: [
-          Expanded(child: body),
+          _buildComposer(),
           const Divider(height: 1, color: KevTheme.borderSubtle),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _inputController,
-                    maxLength: 200,
-                    maxLines: 1,
-                    enabled: !_sending,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => _sendMessage(),
-                    style: const TextStyle(fontSize: 14),
-                    decoration: InputDecoration(
-                      hintText: 'Enviar mensagem no chat…',
-                      counterText: '',
-                      isDense: true,
-                      filled: true,
-                      fillColor: KevTheme.surfaceElevated,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(22),
-                        borderSide:
-                            const BorderSide(color: KevTheme.borderSubtle),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(22),
-                        borderSide:
-                            const BorderSide(color: KevTheme.borderSubtle),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(22),
-                        borderSide: const BorderSide(color: KevTheme.accent),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                IconButton(
-                  onPressed: _sending ? null : _sendMessage,
-                  icon: _sending
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.send_rounded),
-                  color: KevTheme.accent,
-                  tooltip: 'Enviar',
-                ),
-              ],
-            ),
-          ),
+          Expanded(child: body),
         ],
       ),
     );

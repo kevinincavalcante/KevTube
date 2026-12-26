@@ -363,26 +363,55 @@ class GrayJayAccountClient(
             val nextBody = baseContext().apply {
                 addProperty("videoId", videoId)
             }
-            val nextRoot = postInnerTube("next", nextBody)
-            val liveChatCont = findFirstObject(nextRoot, "liveChatRenderer")
-                ?.getAsJsonArray("continuations")
-                ?.firstOrNull()?.asJsonObject
-                ?.let {
-                    it.getAsJsonObject("reloadContinuationData")?.get("continuation")?.asString
-                        ?: it.getAsJsonObject("invalidationContinuationData")?.get("continuation")?.asString
-                        ?: it.getAsJsonObject("timedContinuationData")?.get("continuation")?.asString
-                }
-                ?: throw IOException("Chat ao vivo indisponível para este vídeo")
+            val nextRoot = postInnerTubeWithRetry("next", nextBody)
+            val visitorData = nextRoot.getAsJsonObject("responseContext")
+                ?.get("visitorData")?.takeIf { it.isJsonPrimitive }?.asString
 
-            val chatBody = baseContext().apply {
-                addProperty("continuation", liveChatCont)
-            }
-            val chatRoot = postInnerTube("live_chat/get_live_chat", chatBody)
-            val sendParams = findFirstObject(chatRoot, "sendLiveChatMessageEndpoint")
+            var sendParams = findFirstObject(nextRoot, "sendLiveChatMessageEndpoint")
                 ?.get("params")?.takeIf { it.isJsonPrimitive }?.asString
-                ?: throw IOException("Não é possível enviar mensagens neste chat agora")
+
+            if (sendParams.isNullOrBlank()) {
+                val liveChatCont = findFirstObject(nextRoot, "liveChatRenderer")
+                    ?.getAsJsonArray("continuations")
+                    ?.firstOrNull()?.asJsonObject
+                    ?.let {
+                        it.getAsJsonObject("reloadContinuationData")?.get("continuation")?.asString
+                            ?: it.getAsJsonObject("invalidationContinuationData")?.get("continuation")?.asString
+                            ?: it.getAsJsonObject("timedContinuationData")?.get("continuation")?.asString
+                    }
+                if (!liveChatCont.isNullOrBlank()) {
+                    val chatBody = baseContext().apply {
+                        if (!visitorData.isNullOrBlank()) {
+                            getAsJsonObject("context")?.getAsJsonObject("client")
+                                ?.addProperty("visitorData", visitorData)
+                        }
+                        addProperty("continuation", liveChatCont)
+                    }
+                    val chatRoot = postInnerTubeWithRetry(
+                        "live_chat/get_live_chat",
+                        chatBody,
+                        visitorData = visitorData,
+                    )
+                    sendParams = findFirstObject(chatRoot, "sendLiveChatMessageEndpoint")
+                        ?.get("params")?.takeIf { it.isJsonPrimitive }?.asString
+                }
+            }
+
+            if (sendParams.isNullOrBlank()) {
+                // Fallback: fetch the popout live_chat HTML (with Web cookies)
+                // and read sendLiveChatMessageEndpoint.params directly.
+                sendParams = fetchLiveChatSendParamsFromPage(videoId)
+            }
+
+            if (sendParams.isNullOrBlank()) {
+                throw IOException("Sessão Web não liberou envio neste chat (verifique se está logado ou se o chat está ativo)")
+            }
 
             val sendBody = baseContext().apply {
+                if (!visitorData.isNullOrBlank()) {
+                    getAsJsonObject("context")?.getAsJsonObject("client")
+                        ?.addProperty("visitorData", visitorData)
+                }
                 addProperty("params", sendParams)
                 addProperty("clientMessageId", java.util.UUID.randomUUID().toString())
                 add(
@@ -397,18 +426,91 @@ class GrayJayAccountClient(
                     },
                 )
             }
-            postInnerTube("live_chat/send_message", sendBody)
+            postInnerTubeWithRetry(
+                "live_chat/send_message",
+                sendBody,
+                visitorData = visitorData,
+            )
             gson.toJson(JsonObject().apply { addProperty("ok", true) })
         }.getOrElse { err ->
-            Log.w(TAG, "sendLiveChatMessage($videoId) failed: ${err.message}")
+            val msg = err.message ?: "Falha ao enviar mensagem"
+            val needsWebLogin = msg.contains("Not logged in", ignoreCase = true) ||
+                msg.contains("HTTP 401") ||
+                msg.contains("HTTP 403") ||
+                msg.contains("Cookies Web ausentes", ignoreCase = true)
+            Log.w(TAG, "sendLiveChatMessage($videoId) failed: $msg")
             gson.toJson(JsonObject().apply {
                 addProperty("ok", false)
-                addProperty("error", err.message ?: "Falha ao enviar mensagem")
+                if (needsWebLogin) addProperty("needsWebLogin", true)
+                addProperty("error", msg)
             })
         }
     }
 
-    private fun postInnerTube(endpoint: String, bodyJson: JsonObject): JsonObject {
+    private fun fetchLiveChatSendParamsFromPage(videoId: String): String? {
+        return runCatching {
+            val url = "https://www.youtube.com/live_chat?is_popout=1&v=$videoId"
+            val headersBuilder = Headers.Builder()
+                .add("User-Agent", DESKTOP_UA)
+                .add("Accept-Language", "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7")
+                .add("Referer", "https://www.youtube.com/watch?v=$videoId")
+            authStore.attachCookiesAndAuth(
+                clientId = "account",
+                url = url,
+                useAuth = false,
+                headersBuilder = headersBuilder,
+                existingHeaderNames = setOf("referer"),
+            )
+            if (headersBuilder["Cookie"].isNullOrBlank()) {
+                throw IOException("Cookies Web ausentes — entre na conta Google (Web)")
+            }
+            val request = Request.Builder()
+                .url(url)
+                .headers(headersBuilder.build())
+                .get()
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("live_chat page HTTP ${response.code}")
+                }
+                val html = response.body?.string().orEmpty()
+                val match = Regex("\"sendLiveChatMessageEndpoint\"\\s*:\\s*\\{\\s*\"params\"\\s*:\\s*\"([^\"]+)\"")
+                    .find(html)
+                match?.groupValues?.getOrNull(1)
+            }
+        }.onFailure {
+            Log.w(TAG, "fetchLiveChatSendParamsFromPage($videoId) failed: ${it.message}")
+        }.getOrNull()
+    }
+
+    private fun postInnerTubeWithRetry(
+        endpoint: String,
+        bodyJson: JsonObject,
+        visitorData: String? = null,
+    ): JsonObject {
+        var lastError: Throwable? = null
+        for (attempt in 0..1) {
+            try {
+                return postInnerTube(endpoint, bodyJson, visitorData = visitorData)
+            } catch (e: IOException) {
+                lastError = e
+                val msg = e.message.orEmpty()
+                val retryable = msg.contains("HTTP 500") ||
+                    msg.contains("HTTP 502") ||
+                    msg.contains("HTTP 503") ||
+                    msg.contains("HTTP 504")
+                if (!retryable || attempt == 1) throw e
+                Thread.sleep(600L)
+            }
+        }
+        throw lastError ?: IOException("InnerTube $endpoint failed")
+    }
+
+    private fun postInnerTube(
+        endpoint: String,
+        bodyJson: JsonObject,
+        visitorData: String? = null,
+    ): JsonObject {
         if (!authStore.isLoggedIn()) {
             throw IOException("Not logged in via FUTO")
         }
@@ -422,6 +524,9 @@ class GrayJayAccountClient(
             .add("X-Goog-AuthUser", "0")
             .add("X-YouTube-Client-Name", "1")
             .add("X-YouTube-Client-Version", CLIENT_VERSION)
+        if (!visitorData.isNullOrBlank()) {
+            headersBuilder.add("X-Goog-Visitor-Id", visitorData)
+        }
 
         authStore.attachCookiesAndAuth(
             clientId = "account",
