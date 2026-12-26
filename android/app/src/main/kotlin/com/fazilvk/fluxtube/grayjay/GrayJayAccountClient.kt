@@ -394,6 +394,18 @@ class GrayJayAccountClient(
                     )
                     sendParams = findFirstObject(chatRoot, "sendLiveChatMessageEndpoint")
                         ?.get("params")?.takeIf { it.isJsonPrimitive }?.asString
+                    if (sendParams.isNullOrBlank()) {
+                        val chatText = chatRoot.toString().lowercase(Locale.US)
+                        val restricted = findFirstObject(chatRoot, "liveChatRestrictedParticipationRenderer") != null ||
+                            chatText.contains("members-only") ||
+                            chatText.contains("only members") ||
+                            chatText.contains("apenas para membros") ||
+                            chatText.contains("somente membros") ||
+                            chatText.contains("sponsoronly")
+                        if (restricted) {
+                            throw IOException("Este chat é exclusivo para membros do canal.")
+                        }
+                    }
                 }
             }
 
@@ -476,9 +488,21 @@ class GrayJayAccountClient(
                 val html = response.body?.string().orEmpty()
                 val match = Regex("\"sendLiveChatMessageEndpoint\"\\s*:\\s*\\{\\s*\"params\"\\s*:\\s*\"([^\"]+)\"")
                     .find(html)
-                match?.groupValues?.getOrNull(1)
+                val found = match?.groupValues?.getOrNull(1)
+                if (found.isNullOrBlank()) {
+                    val lower = html.lowercase(Locale.US)
+                    if (lower.contains("members-only") ||
+                        lower.contains("apenas para membros") ||
+                        lower.contains("somente membros") ||
+                        lower.contains("only members")
+                    ) {
+                        throw IOException("Este chat é exclusivo para membros do canal.")
+                    }
+                }
+                found
             }
         }.onFailure {
+            if (it.message?.contains("exclusivo para membros") == true) throw it
             Log.w(TAG, "fetchLiveChatSendParamsFromPage($videoId) failed: ${it.message}")
         }.getOrNull()
     }
