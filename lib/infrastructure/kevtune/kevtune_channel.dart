@@ -28,12 +28,16 @@ class KevTuneChannel {
   // resumes on its own; the UI shows a gentle "waiting" notice meanwhile.
   static void Function(String? videoId, String message)? onPlaybackWaiting;
   static void Function(String message)? onDebugLog;
+  static void Function(String rawJson)? onDownloadsChanged;
+  static void Function(String? videoId, String message)? onDownloadError;
 
   static void ensureCallbacksRegistered() {
     if (_handlerRegistered) return;
     _handlerRegistered = true;
     _channel.setMethodCallHandler((call) async {
-      final args = call.arguments as Map<dynamic, dynamic>?;
+      final args = call.arguments is Map
+          ? call.arguments as Map<dynamic, dynamic>
+          : null;
       switch (call.method) {
         case 'onPlaybackState':
           onPlaybackState?.call(
@@ -61,6 +65,14 @@ class KevTuneChannel {
         case 'onDebugLog':
           final msg = args?['message'] as String?;
           if (msg != null && msg.isNotEmpty) onDebugLog?.call(msg);
+        case 'onDownloadsChanged':
+          final raw = call.arguments as String?;
+          if (raw != null && raw.isNotEmpty) onDownloadsChanged?.call(raw);
+        case 'onDownloadError':
+          onDownloadError?.call(
+            args?['videoId'] as String?,
+            (args?['message'] as String?) ?? 'Download error',
+          );
       }
     });
   }
@@ -229,6 +241,35 @@ class KevTuneChannel {
           'playlistId': playlistId,
           'save': save,
         }) ??
+        false;
+  }
+
+  // --- Offline downloads ---
+
+  static Future<KevTuneDownloadsState> getDownloads() async {
+    ensureCallbacksRegistered();
+    final raw = await _channel.invokeMethod<String>('getDownloads');
+    if (raw == null) return const KevTuneDownloadsState();
+    return KevTuneDownloadsState.fromJson(
+      jsonDecode(raw) as Map<String, dynamic>,
+    );
+  }
+
+  static Future<int> enqueueDownloads(List<Map<String, dynamic>> tracks) async {
+    ensureCallbacksRegistered();
+    return await _channel.invokeMethod<int>(
+          'enqueueDownloads',
+          {'tracksJson': jsonEncode(tracks)},
+        ) ??
+        0;
+  }
+
+  static Future<bool> removeDownload(String videoId) async {
+    ensureCallbacksRegistered();
+    return await _channel.invokeMethod<bool>(
+          'removeDownload',
+          {'videoId': videoId},
+        ) ??
         false;
   }
 

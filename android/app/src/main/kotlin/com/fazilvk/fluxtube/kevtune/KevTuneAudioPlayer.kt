@@ -12,6 +12,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheKeyFactory
@@ -45,6 +46,7 @@ class KevTuneAudioPlayer(
     private val engine: SmartTubeEngine,
     private val channel: MethodChannel,
     private val scope: CoroutineScope,
+    private val downloadStore: KevTuneDownloadStore? = null,
 ) {
     private data class ResolvedAudio(
         val videoId: String,
@@ -239,6 +241,31 @@ class KevTuneAudioPlayer(
             )
         }
 
+        // Offline-first fast path: play permanently downloaded file with zero
+        // network requests (survives airplane mode & LRU cache eviction).
+        val localFile = downloadStore?.localAudioFile(videoId)
+        if (localFile != null) {
+            val rec = downloadStore?.getRecord(videoId)
+            activeFormatCodec = rec?.codec
+            activeFormatBitrateKbps = rec?.bitrateKbps ?: 0
+            activeFormatSampleRate = rec?.sampleRate ?: 0
+            emitLog("playVideo($videoId) playing from offline download (${localFile.name})")
+            mainHandler.post {
+                if (activeVideoId != videoId) return@post
+                val exo = ensurePlayer()
+                val localFactory = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(appContext))
+                val source = localFactory.createMediaSource(MediaItem.fromUri(Uri.fromFile(localFile)))
+                val resumeAt = pendingResumePositionMs
+                pendingResumePositionMs = 0L
+                exo.setMediaSource(source, resumeAt.coerceAtLeast(0L))
+                exo.playWhenReady = true
+                exo.prepare()
+                scheduleUpdates()
+                emitState()
+            }
+            return
+        }
+
         // Fast path: MeeTube-style transition. If the track was already
         // pre-resolved (and likely pre-cached on disk), skip InnerTube
         // completely and start ExoPlayer immediately.
@@ -295,6 +322,7 @@ class KevTuneAudioPlayer(
             return
         }
         if (cleanId == activeVideoId) return
+        if (downloadStore?.localAudioFile(cleanId) != null) return
         if (cleanId == preloadTargetId && preloadJob?.isActive == true) return
         preloadTargetId = cleanId
         preloadJob?.cancel()

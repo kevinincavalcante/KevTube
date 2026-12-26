@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/player/kevtune_player_controller.dart';
+import 'package:fluxtube/core/services/kevtune_download_service.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_detail_page.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_widgets.dart';
@@ -120,6 +121,63 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
                     final current = player.currentTrack!;
                     Navigator.pop(ctx);
                     addKevTuneTrackToPlaylist(context, current);
+                  },
+                ),
+              if (player.currentTrack != null &&
+                  player.currentTrack!.videoId != null)
+                Builder(
+                  builder: (_) {
+                    final current = player.currentTrack!;
+                    final dl = KevTuneDownloadService();
+                    final downloaded = dl.isDownloaded(current.videoId);
+                    final downloading = dl.isDownloading(current.videoId);
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        downloaded
+                            ? Icons.delete_outline_rounded
+                            : Icons.download_rounded,
+                        color: downloaded ? Colors.redAccent : Colors.white,
+                      ),
+                      title: Text(
+                        downloaded
+                            ? 'Remover download'
+                            : (downloading ? 'Baixando...' : 'Baixar música'),
+                        style: TextStyle(
+                          color: downloaded ? Colors.redAccent : Colors.white,
+                        ),
+                      ),
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        if (downloaded) {
+                          await dl.removeDownload(current.videoId!);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context)
+                              ..clearSnackBars()
+                              ..showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Download de "${current.title}" removido.',
+                                  ),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                          }
+                        } else if (!downloading) {
+                          await dl.downloadTrack(current);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context)
+                              ..clearSnackBars()
+                              ..showSnackBar(
+                                SnackBar(
+                                  content: Text('Baixando "${current.title}"...'),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                          }
+                        }
+                      },
+                    );
                   },
                 ),
               ListTile(
@@ -423,6 +481,73 @@ class _KevTuneFullPlayerState extends State<KevTuneFullPlayer> {
                               ],
                             ),
                           ),
+                        ),
+                        AppSpacing.width8,
+                        ListenableBuilder(
+                          listenable: KevTuneDownloadService(),
+                          builder: (context, _) {
+                            final dl = KevTuneDownloadService();
+                            dl.ensureLoaded();
+                            final vid = track.videoId;
+                            final downloaded = dl.isDownloaded(vid);
+                            final downloading = dl.isDownloading(vid);
+                            if (downloading) {
+                              return const SizedBox(
+                                width: 42,
+                                height: 42,
+                                child: Center(
+                                  child: SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+                            return _GlassIconCircle(
+                              icon: downloaded
+                                  ? Icons.download_done_rounded
+                                  : Icons.download_rounded,
+                              iconColor: downloaded
+                                  ? KevTuneColors.accent
+                                  : Colors.white,
+                              onTap: () async {
+                                if (vid == null || vid.isEmpty) return;
+                                if (downloaded) {
+                                  await dl.removeDownload(vid);
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context)
+                                      ..clearSnackBars()
+                                      ..showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Download de "${track.title}" removido.',
+                                          ),
+                                          behavior: SnackBarBehavior.floating,
+                                        ),
+                                      );
+                                  }
+                                } else {
+                                  await dl.downloadTrack(track);
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context)
+                                      ..clearSnackBars()
+                                      ..showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Baixando "${track.title}"...',
+                                          ),
+                                          behavior: SnackBarBehavior.floating,
+                                        ),
+                                      );
+                                  }
+                                }
+                              },
+                            );
+                          },
                         ),
                         AppSpacing.width8,
                         _GlassIconCircle(

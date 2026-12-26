@@ -4,6 +4,7 @@ import 'package:fluxtube/application/settings/settings_bloc.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/player/kevtune_player_controller.dart';
 import 'package:fluxtube/core/services/futo_account_sync_service.dart';
+import 'package:fluxtube/core/services/kevtune_download_service.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_widgets.dart';
@@ -534,6 +535,90 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
                                               ? KevTuneColors.accent
                                               : null,
                                           onTap: () => _toggleSave(head.saveId!),
+                                        ),
+                                      ],
+                                      if (isAlbum ||
+                                          widget.browseId.startsWith('VL')) ...[
+                                        AppSpacing.width12,
+                                        ListenableBuilder(
+                                          listenable: KevTuneDownloadService(),
+                                          builder: (context, _) {
+                                            final dl = KevTuneDownloadService();
+                                            dl.ensureLoaded();
+                                            final allDone =
+                                                dl.areAllDownloaded(tracks);
+                                            final downloading =
+                                                dl.isAnyDownloading(tracks);
+                                            if (downloading) {
+                                              return const SizedBox(
+                                                width: 44,
+                                                height: 44,
+                                                child: Center(
+                                                  child: SizedBox(
+                                                    width: 20,
+                                                    height: 20,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color:
+                                                          KevTuneColors.accent,
+                                                    ),
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                            return _CircleAction(
+                                              icon: allDone
+                                                  ? Icons.download_done_rounded
+                                                  : Icons.download_rounded,
+                                              tooltip: allDone
+                                                  ? 'Remover downloads'
+                                                  : (isAlbum
+                                                      ? 'Baixar álbum'
+                                                      : 'Baixar playlist'),
+                                              iconColor: allDone
+                                                  ? KevTuneColors.accent
+                                                  : null,
+                                              onTap: () async {
+                                                if (allDone) {
+                                                  await dl.removeTracks(tracks);
+                                                  if (context.mounted) {
+                                                    ScaffoldMessenger.of(context)
+                                                      ..clearSnackBars()
+                                                      ..showSnackBar(
+                                                        SnackBar(
+                                                          content: Text(
+                                                            'Downloads de "$displayTitle" removidos.',
+                                                          ),
+                                                          behavior:
+                                                              SnackBarBehavior
+                                                                  .floating,
+                                                        ),
+                                                      );
+                                                  }
+                                                } else {
+                                                  final count = await dl
+                                                      .downloadTracks(tracks);
+                                                  if (context.mounted) {
+                                                    ScaffoldMessenger.of(context)
+                                                      ..clearSnackBars()
+                                                      ..showSnackBar(
+                                                        SnackBar(
+                                                          content: Text(
+                                                            count > 0
+                                                                ? 'Baixando $count ${count == 1 ? 'música' : 'músicas'}...'
+                                                                : 'Todas as músicas carregadas já estão baixadas.',
+                                                          ),
+                                                          behavior:
+                                                              SnackBarBehavior
+                                                                  .floating,
+                                                        ),
+                                                      );
+                                                  }
+                                                }
+                                              },
+                                            );
+                                          },
                                         ),
                                       ],
                                     ],

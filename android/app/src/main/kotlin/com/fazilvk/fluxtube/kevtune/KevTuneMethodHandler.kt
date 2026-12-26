@@ -29,11 +29,18 @@ class KevTuneMethodHandler(
         tvAuth = engine.tvAuth,
         tvAccountClient = accountClient,
     )
+    private val downloadStore = KevTuneDownloadStore(
+        appContext = appContext,
+        engine = engine,
+        channel = channel,
+        scope = scope,
+    )
     private val audioPlayer = KevTuneAudioPlayer(
         appContext = appContext,
         engine = engine,
         channel = channel,
         scope = scope,
+        downloadStore = downloadStore,
     )
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -104,6 +111,20 @@ class KevTuneMethodHandler(
                     ?: return result.error("MISSING_ARG", "playlistId is required", null)
                 val save = call.argument<Boolean>("save") ?: true
                 launchBool(result) { client.savePlaylist(playlistId, save) }
+            }
+            // --- Offline downloads ---
+            "getDownloads" -> {
+                launchString(result) { downloadStore.listDownloadsJson() }
+            }
+            "enqueueDownloads" -> {
+                val tracksJson = call.argument<String>("tracksJson") ?: "[]"
+                val added = downloadStore.enqueue(tracksJson)
+                result.success(added)
+            }
+            "removeDownload" -> {
+                val videoId = call.argument<String>("videoId")
+                    ?: return result.error("MISSING_ARG", "videoId is required", null)
+                launchBool(result) { downloadStore.remove(videoId) }
             }
             // --- Audio player controls ---
             "play" -> {

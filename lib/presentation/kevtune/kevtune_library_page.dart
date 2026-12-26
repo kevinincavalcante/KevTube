@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:fluxtube/core/constants.dart';
+import 'package:fluxtube/core/kev_theme.dart';
+import 'package:fluxtube/core/services/kevtune_download_service.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
+import 'package:fluxtube/presentation/kevtune/kevtune_downloads_page.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_widgets.dart';
 
 /// Hybrid Option B Library:
@@ -27,6 +30,7 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
   @override
   void initState() {
     super.initState();
+    KevTuneDownloadService().ensureLoaded();
     _load();
   }
 
@@ -122,6 +126,7 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
         padding: EdgeInsets.only(top: topPad, bottom: bottomPad),
         children: [
           if (_mode != 'web') _buildAuthBanner(context),
+          _buildDownloadsEntryCard(context),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.all(AppSpacing.lg),
@@ -190,6 +195,110 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
               ),
         ],
       ),
+    );
+  }
+
+  Widget _buildDownloadsEntryCard(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
+    final dl = KevTuneDownloadService();
+
+    return ListenableBuilder(
+      listenable: dl,
+      builder: (context, _) {
+        final count = dl.count;
+        final active = dl.activeIds.length;
+        final subtitle = active > 0
+            ? 'Baixando $active ${active == 1 ? 'música' : 'músicas'}...'
+            : count == 0
+                ? 'Ouça suas músicas offline'
+                : [
+                    '$count ${count == 1 ? 'música' : 'músicas'} offline',
+                    if (dl.totalSizeLabel.isNotEmpty) dl.totalSizeLabel,
+                  ].join('  ·  ');
+
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            AppSpacing.sm,
+            AppSpacing.lg,
+            AppSpacing.sm,
+          ),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: KevTheme.borderCard,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const KevTuneDownloadsPage(),
+                ),
+              ),
+              child: Ink(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? KevTheme.surface
+                      : scheme.surfaceContainerLow,
+                  borderRadius: KevTheme.borderCard,
+                  border: Border.all(
+                    color: isDark
+                        ? KevTheme.borderSubtle
+                        : Colors.black.withValues(alpha: 0.06),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        gradient: KevTheme.musicBrandGradient,
+                      ),
+                      child: const Icon(
+                        Icons.download_for_offline_rounded,
+                        color: Colors.white,
+                        size: 26,
+                      ),
+                    ),
+                    AppSpacing.width12,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Downloads',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15.5,
+                              color: isDark ? KevTheme.textPrimary : Colors.black,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 

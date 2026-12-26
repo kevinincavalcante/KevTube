@@ -262,6 +262,90 @@ class KevTuneContinuationPage {
       );
 }
 
+class KevTuneDownloadItem {
+  const KevTuneDownloadItem({
+    required this.videoId,
+    required this.title,
+    required this.artist,
+    this.album,
+    this.art,
+    this.duration,
+    this.sizeBytes = 0,
+    this.codec,
+    this.bitrateKbps = 0,
+    this.sampleRate = 0,
+    this.downloadedAtMs = 0,
+  });
+
+  final String videoId;
+  final String title;
+  final String artist;
+  final String? album;
+  final String? art;
+  final String? duration;
+  final int sizeBytes;
+  final String? codec;
+  final int bitrateKbps;
+  final int sampleRate;
+  final int downloadedAtMs;
+
+  KevTuneItem toKevTuneItem() => KevTuneItem(
+        videoId: videoId,
+        title: title,
+        subtitle: artist,
+        artist: artist,
+        album: album,
+        art: art,
+        duration: duration,
+        kind: KevTuneItem.kindSong,
+      );
+
+  String get formattedSize {
+    if (sizeBytes <= 0) return '';
+    final mb = sizeBytes / (1024 * 1024);
+    if (mb >= 1) return '${mb.toStringAsFixed(1)} MB';
+    final kb = (sizeBytes / 1024).round();
+    return '$kb KB';
+  }
+
+  factory KevTuneDownloadItem.fromJson(Map<String, dynamic> json) =>
+      KevTuneDownloadItem(
+        videoId: (json['videoId'] as String?) ?? '',
+        title: (json['title'] as String?) ?? '',
+        artist: (json['artist'] as String?) ?? 'KEVTUNE',
+        album: json['album'] as String?,
+        art: json['art'] as String?,
+        duration: json['duration'] as String?,
+        sizeBytes: (json['sizeBytes'] as num?)?.toInt() ?? 0,
+        codec: json['codec'] as String?,
+        bitrateKbps: (json['bitrateKbps'] as num?)?.toInt() ?? 0,
+        sampleRate: (json['sampleRate'] as num?)?.toInt() ?? 0,
+        downloadedAtMs: (json['downloadedAtMs'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class KevTuneDownloadsState {
+  const KevTuneDownloadsState({
+    this.items = const [],
+    this.activeIds = const {},
+  });
+
+  final List<KevTuneDownloadItem> items;
+  final Set<String> activeIds;
+
+  factory KevTuneDownloadsState.fromJson(Map<String, dynamic> json) =>
+      KevTuneDownloadsState(
+        items: (json['items'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(KevTuneDownloadItem.fromJson)
+            .where((e) => e.videoId.isNotEmpty)
+            .toList(),
+        activeIds: (json['activeIds'] as List<dynamic>? ?? const [])
+            .map((e) => e.toString())
+            .toSet(),
+      );
+}
+
 class KevTuneLibraryResult {
   const KevTuneLibraryResult({
     required this.mode,

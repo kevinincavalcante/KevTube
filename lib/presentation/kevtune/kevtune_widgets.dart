@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +10,7 @@ import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/kev_theme.dart';
 import 'package:fluxtube/core/player/kevtune_player_controller.dart';
 import 'package:fluxtube/core/services/futo_account_sync_service.dart';
+import 'package:fluxtube/core/services/kevtune_download_service.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_detail_page.dart';
@@ -132,14 +135,24 @@ class KevTuneArt extends StatelessWidget {
 
     if (url == null || url!.isEmpty) return placeholder;
 
-    final image = CachedNetworkImage(
-      imageUrl: url!,
-      width: width,
-      height: height,
-      fit: BoxFit.cover,
-      placeholder: (_, __) => placeholder,
-      errorWidget: (_, __, ___) => placeholder,
-    );
+    final rawUrl = url!;
+    final isLocalFile = rawUrl.startsWith('/') || rawUrl.startsWith('file://');
+    final image = isLocalFile
+        ? Image.file(
+            File(rawUrl.replaceFirst(RegExp(r'^file://'), '')),
+            width: width,
+            height: height,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => placeholder,
+          )
+        : CachedNetworkImage(
+            imageUrl: rawUrl,
+            width: width,
+            height: height,
+            fit: BoxFit.cover,
+            placeholder: (_, __) => placeholder,
+            errorWidget: (_, __, ___) => placeholder,
+          );
 
     if (round) {
       return ClipOval(child: image);
@@ -401,6 +414,58 @@ void showKevTuneSongMenu(
                   onTap: () {
                     Navigator.pop(ctx);
                     addKevTuneTrackToPlaylist(context, item);
+                  },
+                ),
+                ListTile(
+                  leading: Icon(
+                    KevTuneDownloadService().isDownloaded(item.videoId)
+                        ? Icons.delete_outline_rounded
+                        : Icons.download_rounded,
+                    color: KevTuneDownloadService().isDownloaded(item.videoId)
+                        ? Colors.redAccent
+                        : Colors.white,
+                  ),
+                  title: Text(
+                    KevTuneDownloadService().isDownloaded(item.videoId)
+                        ? 'Remover download'
+                        : (KevTuneDownloadService().isDownloading(item.videoId)
+                            ? 'Baixando...'
+                            : 'Baixar música'),
+                    style: TextStyle(
+                      color: KevTuneDownloadService().isDownloaded(item.videoId)
+                          ? Colors.redAccent
+                          : Colors.white,
+                    ),
+                  ),
+                  onTap: () async {
+                    final vid = item.videoId!;
+                    final dl = KevTuneDownloadService();
+                    Navigator.pop(ctx);
+                    if (dl.isDownloaded(vid)) {
+                      await dl.removeDownload(vid);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context)
+                          ..clearSnackBars()
+                          ..showSnackBar(
+                            SnackBar(
+                              content: Text('Download de "${item.title}" removido.'),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                      }
+                    } else if (!dl.isDownloading(vid)) {
+                      await dl.downloadTrack(item);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context)
+                          ..clearSnackBars()
+                          ..showSnackBar(
+                            SnackBar(
+                              content: Text('Baixando "${item.title}"...'),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                      }
+                    }
                   },
                 ),
               ],
