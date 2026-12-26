@@ -255,11 +255,17 @@ class KevTuneChannel {
     );
   }
 
-  static Future<int> enqueueDownloads(List<Map<String, dynamic>> tracks) async {
+  static Future<int> enqueueDownloads(
+    List<Map<String, dynamic>> tracks, {
+    Map<String, dynamic>? playlist,
+  }) async {
     ensureCallbacksRegistered();
     return await _channel.invokeMethod<int>(
           'enqueueDownloads',
-          {'tracksJson': jsonEncode(tracks)},
+          {
+            'tracksJson': jsonEncode(tracks),
+            if (playlist != null) 'playlistJson': jsonEncode(playlist),
+          },
         ) ??
         0;
   }
@@ -269,6 +275,24 @@ class KevTuneChannel {
     return await _channel.invokeMethod<bool>(
           'removeDownload',
           {'videoId': videoId},
+        ) ??
+        false;
+  }
+
+  static Future<int> removeDownloads(List<String> videoIds) async {
+    ensureCallbacksRegistered();
+    return await _channel.invokeMethod<int>(
+          'removeDownloads',
+          {'videoIdsJson': jsonEncode(videoIds)},
+        ) ??
+        0;
+  }
+
+  static Future<bool> unlinkDownloadPlaylist(String playlistId) async {
+    ensureCallbacksRegistered();
+    return await _channel.invokeMethod<bool>(
+          'unlinkDownloadPlaylist',
+          {'playlistId': playlistId},
         ) ??
         false;
   }

@@ -118,13 +118,32 @@ class KevTuneMethodHandler(
             }
             "enqueueDownloads" -> {
                 val tracksJson = call.argument<String>("tracksJson") ?: "[]"
-                val added = downloadStore.enqueue(tracksJson)
+                val playlistJson = call.argument<String>("playlistJson")
+                val added = downloadStore.enqueue(tracksJson, playlistJson)
                 result.success(added)
             }
             "removeDownload" -> {
                 val videoId = call.argument<String>("videoId")
                     ?: return result.error("MISSING_ARG", "videoId is required", null)
                 launchBool(result) { downloadStore.remove(videoId) }
+            }
+            "removeDownloads" -> {
+                val videoIdsJson = call.argument<String>("videoIdsJson") ?: "[]"
+                scope.launch {
+                    try {
+                        val removed = downloadStore.removeBatch(videoIdsJson)
+                        mainHandler.post { result.success(removed) }
+                    } catch (e: Exception) {
+                        mainHandler.post {
+                            result.error("KEVTUNE_ERROR", e.message ?: "Failed to remove downloads", null)
+                        }
+                    }
+                }
+            }
+            "unlinkDownloadPlaylist" -> {
+                val playlistId = call.argument<String>("playlistId")
+                    ?: return result.error("MISSING_ARG", "playlistId is required", null)
+                launchBool(result) { downloadStore.unlinkPlaylist(playlistId) }
             }
             // --- Audio player controls ---
             "play" -> {

@@ -41,6 +41,10 @@ class KevTuneDownloadStore(
         val title: String,
         val artist: String,
         val album: String? = null,
+        val albumId: String? = null,
+        val albumArtist: String? = null,
+        val albumArtUrl: String? = null,
+        val trackNumber: Int = 0,
         val artUrl: String? = null,
         val duration: String? = null,
         val fileName: String,
@@ -52,8 +56,18 @@ class KevTuneDownloadStore(
         val downloadedAtMs: Long = System.currentTimeMillis(),
     )
 
+    data class PlaylistRecord(
+        val id: String,
+        val title: String,
+        val artUrl: String? = null,
+        val artFileName: String? = null,
+        val trackIds: List<String> = emptyList(),
+        val updatedAtMs: Long = System.currentTimeMillis(),
+    )
+
     private val dir = File(appContext.filesDir, "kevtune_downloads")
     private val indexFile = File(dir, "index.json")
+    private val playlistsFile = File(dir, "playlists.json")
     private val gson = Gson()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val http = OkHttpClient.Builder()
@@ -63,6 +77,7 @@ class KevTuneDownloadStore(
         .build()
 
     private val records = ConcurrentHashMap<String, DownloadRecord>()
+    private val playlists = ConcurrentHashMap<String, PlaylistRecord>()
     private val activeIds = ConcurrentHashMap.newKeySet<String>()
     private val pendingQueue = ArrayDeque<JsonObject>()
     private val queueLock = Any()
@@ -85,6 +100,8 @@ class KevTuneDownloadStore(
 
     fun listDownloadsJson(): String {
         val items = JsonArray()
+        val verifiedIds = LinkedHashSet<String>()
+        val localArts = HashMap<String, String>()
         val sorted = records.values.sortedByDescending { it.downloadedAtMs }
         for (rec in sorted) {
             val audioFile = File(dir, rec.fileName)
@@ -98,12 +115,20 @@ class KevTuneDownloadStore(
             } else {
                 rec.artUrl
             }
+            verifiedIds.add(rec.videoId)
+            if (!artPath.isNullOrBlank()) {
+                localArts[rec.videoId] = artPath
+            }
             items.add(
                 JsonObject().apply {
                     addProperty("videoId", rec.videoId)
                     addProperty("title", rec.title)
                     addProperty("artist", rec.artist)
                     rec.album?.let { addProperty("album", it) }
+                    rec.albumId?.let { addProperty("albumId", it) }
+                    rec.albumArtist?.let { addProperty("albumArtist", it) }
+                    rec.albumArtUrl?.let { addProperty("albumArt", it) }
+                    if (rec.trackNumber > 0) addProperty("trackNumber", rec.trackNumber)
                     artPath?.let { addProperty("art", it) }
                     rec.duration?.let { addProperty("duration", it) }
                     addProperty("sizeBytes", audioFile.length())
@@ -117,56 +142,219 @@ class KevTuneDownloadStore(
         val activeArr = JsonArray().apply {
             for (id in activeIds) add(id)
         }
+        val playlistsArr = JsonArray()
+        val sortedPlaylists = playlists.values.sortedByDescending { it.updatedAtMs }
+        for (pl in sortedPlaylists) {
+            val safeTrackIds = (pl.trackIds as List<String>?) ?: emptyList()
+            val presentIds = safeTrackIds.filter { verifiedIds.contains(it) || activeIds.contains(it) }
+            if (presentIds.isEmpty()) continue
+            val downloadedOnly = presentIds.filter { verifiedIds.contains(it) }
+            if (downloadedOnly.isEmpty()) continue
+            val coverFile = pl.artFileName?.let { File(dir, it) }
+            val plArt = when {
+                coverFile != null && coverFile.exists() && coverFile.length() > 0L -> coverFile.absolutePath
+                !pl.artUrl.isNullOrBlank() -> pl.artUrl
+                else -> downloadedOnly.firstNotNullOfOrNull { localArts[it] }
+            }
+            playlistsArr.add(
+                JsonObject().apply {
+                    addProperty("id", pl.id)
+                    addProperty("title", pl.title)
+                    plArt?.let { addProperty("art", it) }
+                    add(
+                        "trackIds",
+                        JsonArray().apply {
+                            for (tid in downloadedOnly) add(tid)
+                        },
+                    )
+                    addProperty("updatedAtMs", pl.updatedAtMs)
+                },
+            )
+        }
         return gson.toJson(
             JsonObject().apply {
                 add("items", items)
                 add("activeIds", activeArr)
+                add("playlists", playlistsArr)
             },
         )
     }
 
-    fun enqueue(tracksJson: String): Int {
+    fun enqueue(tracksJson: String, playlistJson: String? = null): Int {
         val arr = runCatching { JsonParser.parseString(tracksJson).asJsonArray }.getOrNull()
             ?: return 0
         var added = 0
+        var metadataUpdated = false
+        val incomingTrackIds = LinkedHashSet<String>()
         synchronized(queueLock) {
             for (el in arr) {
                 if (!el.isJsonObject) continue
                 val obj = el.asJsonObject
-                val vid = obj.get("videoId")?.takeIf { it.isJsonPrimitive }?.asString
-                    ?.trim()?.takeIf { it.isNotEmpty() } ?: continue
-                if (localAudioFile(vid) != null) continue
+                val vid = obj.strOrNull("videoId")?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                incomingTrackIds.add(vid)
+                val existing = records[vid]
+                if (existing != null && localAudioFile(vid) != null) {
+                    val newAlbum = existing.album ?: obj.strOrNull("album")
+                    val newAlbumId = existing.albumId ?: obj.strOrNull("albumId")
+                    val newAlbumArtist = existing.albumArtist ?: obj.strOrNull("albumArtist")
+                    val newAlbumArt = existing.albumArtUrl ?: obj.strOrNull("albumArt")
+                    val newTrackNum = if (existing.trackNumber > 0) existing.trackNumber else obj.intOrZero("trackNumber")
+                    if (newAlbum != existing.album ||
+                        newAlbumId != existing.albumId ||
+                        newAlbumArtist != existing.albumArtist ||
+                        newAlbumArt != existing.albumArtUrl ||
+                        newTrackNum != existing.trackNumber
+                    ) {
+                        records[vid] = existing.copy(
+                            album = newAlbum,
+                            albumId = newAlbumId,
+                            albumArtist = newAlbumArtist,
+                            albumArtUrl = newAlbumArt,
+                            trackNumber = newTrackNum,
+                        )
+                        metadataUpdated = true
+                    }
+                    continue
+                }
                 if (!activeIds.add(vid)) continue
                 pendingQueue.addLast(obj)
                 added++
             }
         }
-        if (added > 0) {
+        var playlistUpdated = false
+        if (!playlistJson.isNullOrBlank()) {
+            playlistUpdated = upsertPlaylist(playlistJson, incomingTrackIds)
+        }
+        if (metadataUpdated) {
+            saveIndex()
+        }
+        if (added > 0 || metadataUpdated || playlistUpdated) {
             emitState()
+        }
+        if (added > 0) {
             ensureWorker()
         }
         return added
     }
 
+    private fun upsertPlaylist(playlistJson: String, fallbackTrackIds: Set<String>): Boolean {
+        val obj = runCatching { JsonParser.parseString(playlistJson).asJsonObject }.getOrNull()
+            ?: return false
+        val id = obj.strOrNull("id")?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val title = obj.strOrNull("title")?.trim()?.takeIf { it.isNotEmpty() } ?: "Playlist"
+        val artUrl = obj.strOrNull("art")?.takeIf { it.isNotBlank() }
+        val explicitIds = LinkedHashSet<String>()
+        obj.getAsJsonArray("trackIds")?.forEach { el ->
+            el.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                explicitIds.add(it)
+            }
+        }
+        val existing = playlists[id]
+        val merged = LinkedHashSet<String>()
+        if (explicitIds.isNotEmpty()) {
+            merged.addAll(explicitIds)
+        }
+        merged.addAll(fallbackTrackIds)
+        if (existing != null) {
+            merged.addAll((existing.trackIds as List<String>?) ?: emptyList())
+        }
+        if (merged.isEmpty()) return false
+        val safeArtFile = existing?.artFileName
+        val updated = PlaylistRecord(
+            id = id,
+            title = title,
+            artUrl = artUrl ?: existing?.artUrl,
+            artFileName = safeArtFile,
+            trackIds = merged.toList(),
+            updatedAtMs = System.currentTimeMillis(),
+        )
+        playlists[id] = updated
+        savePlaylists()
+
+        if (!artUrl.isNullOrBlank() && (safeArtFile == null || !File(dir, safeArtFile).exists())) {
+            val safeName = "playlist_${id.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.jpg"
+            scope.launch(Dispatchers.IO) {
+                if (downloadCoverImage(artUrl, safeName, DEFAULT_UA)) {
+                    playlists[id]?.let { current ->
+                        playlists[id] = current.copy(artFileName = safeName)
+                        savePlaylists()
+                        emitState()
+                    }
+                }
+            }
+        }
+        return true
+    }
+
     fun remove(videoId: String): Boolean {
+        val removed = removeOneInternal(videoId)
+        if (removed) {
+            saveIndex()
+            savePlaylists()
+        }
+        emitState()
+        return removed
+    }
+
+    fun removeBatch(videoIdsJson: String): Int {
+        val arr = runCatching { JsonParser.parseString(videoIdsJson).asJsonArray }.getOrNull()
+            ?: return 0
+        var count = 0
+        for (el in arr) {
+            val vid = el.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf { it.isNotEmpty() }
+                ?: continue
+            if (removeOneInternal(vid)) count++
+        }
+        if (count > 0) {
+            saveIndex()
+            savePlaylists()
+        }
+        emitState()
+        return count
+    }
+
+    fun unlinkPlaylist(playlistId: String): Boolean {
+        val removed = playlists.remove(playlistId) ?: return false
+        removed.artFileName?.let { runCatching { File(dir, it).delete() } }
+        savePlaylists()
+        emitState()
+        return true
+    }
+
+    private fun removeOneInternal(videoId: String): Boolean {
         synchronized(queueLock) {
             activeIds.remove(videoId)
             pendingQueue.removeAll {
-                it.get("videoId")?.takeIf { p -> p.isJsonPrimitive }?.asString == videoId
+                it.strOrNull("videoId") == videoId
             }
         }
         val removed = records.remove(videoId)
         if (removed != null) {
             runCatching { File(dir, removed.fileName).delete() }
             removed.artFileName?.let { runCatching { File(dir, it).delete() } }
-            saveIndex()
         }
         // Also delete any leftover .part files for this videoId.
         dir.listFiles { f -> f.name.startsWith("${videoId}.") }?.forEach {
             runCatching { it.delete() }
         }
-        emitState()
+        prunePlaylistsRemoving(videoId)
         return removed != null
+    }
+
+    private fun prunePlaylistsRemoving(videoId: String) {
+        val keys = playlists.keys.toList()
+        for (pid in keys) {
+            val pl = playlists[pid] ?: continue
+            val currentIds = (pl.trackIds as List<String>?) ?: emptyList()
+            if (!currentIds.contains(videoId)) continue
+            val remaining = currentIds.filterNot { it == videoId }
+            if (remaining.isEmpty()) {
+                playlists.remove(pid)
+                pl.artFileName?.let { runCatching { File(dir, it).delete() } }
+            } else {
+                playlists[pid] = pl.copy(trackIds = remaining)
+            }
+        }
     }
 
     private fun ensureWorker() {
@@ -278,32 +466,26 @@ class KevTuneDownloadStore(
             partFile.delete()
         }
 
-        val artUrl = meta.get("art")?.takeIf { it.isJsonPrimitive }?.asString
+        val artUrl = meta.strOrNull("art")
         var artFileName: String? = null
         if (!artUrl.isNullOrBlank()) {
-            val coverFile = File(dir, "$videoId.jpg")
-            runCatching {
-                val req = Request.Builder().url(artUrl).header("User-Agent", ua).build()
-                http.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        resp.body?.byteStream()?.use { input ->
-                            FileOutputStream(coverFile).use { out -> input.copyTo(out) }
-                        }
-                        if (coverFile.exists() && coverFile.length() > 0L) {
-                            artFileName = coverFile.name
-                        }
-                    }
-                }
+            val coverName = "$videoId.jpg"
+            if (downloadCoverImage(artUrl, coverName, ua)) {
+                artFileName = coverName
             }
         }
 
         val rec = DownloadRecord(
             videoId = videoId,
-            title = meta.get("title")?.takeIf { it.isJsonPrimitive }?.asString ?: "Faixa",
-            artist = meta.get("artist")?.takeIf { it.isJsonPrimitive }?.asString ?: "KEVTUNE",
-            album = meta.get("album")?.takeIf { it.isJsonPrimitive }?.asString,
+            title = meta.strOrNull("title") ?: "Faixa",
+            artist = meta.strOrNull("artist") ?: "KEVTUNE",
+            album = meta.strOrNull("album"),
+            albumId = meta.strOrNull("albumId"),
+            albumArtist = meta.strOrNull("albumArtist"),
+            albumArtUrl = meta.strOrNull("albumArt"),
+            trackNumber = meta.intOrZero("trackNumber"),
             artUrl = artUrl,
-            duration = meta.get("duration")?.takeIf { it.isJsonPrimitive }?.asString,
+            duration = meta.strOrNull("duration"),
             fileName = finalFile.name,
             artFileName = artFileName,
             sizeBytes = finalFile.length(),
@@ -317,6 +499,27 @@ class KevTuneDownloadStore(
         saveIndex()
         emitState()
     }
+
+    private fun downloadCoverImage(artUrl: String, fileName: String, userAgent: String): Boolean {
+        if (!dir.exists()) dir.mkdirs()
+        val coverFile = File(dir, fileName)
+        return runCatching {
+            val req = Request.Builder().url(artUrl).header("User-Agent", userAgent).build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return false
+                resp.body?.byteStream()?.use { input ->
+                    FileOutputStream(coverFile).use { out -> input.copyTo(out) }
+                }
+                coverFile.exists() && coverFile.length() > 0L
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun JsonObject.strOrNull(key: String): String? =
+        get(key)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
+
+    private fun JsonObject.intOrZero(key: String): Int =
+        get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt ?: 0
 
     private fun downloadUrlRanged(
         url: String,
@@ -368,15 +571,28 @@ class KevTuneDownloadStore(
 
     private fun loadIndex() {
         runCatching {
-            if (!indexFile.exists()) return
-            val arr = JsonParser.parseString(indexFile.readText()).asJsonArray
-            for (el in arr) {
-                val rec = gson.fromJson(el, DownloadRecord::class.java) ?: continue
-                if (rec.videoId.isNotBlank() && File(dir, rec.fileName).exists()) {
-                    records[rec.videoId] = rec
+            if (indexFile.exists()) {
+                val arr = JsonParser.parseString(indexFile.readText()).asJsonArray
+                for (el in arr) {
+                    val rec = gson.fromJson(el, DownloadRecord::class.java) ?: continue
+                    if (rec.videoId.isNotBlank() && File(dir, rec.fileName).exists()) {
+                        records[rec.videoId] = rec
+                    }
                 }
             }
         }.onFailure { Log.w(TAG, "Failed to load download index: ${it.message}") }
+
+        runCatching {
+            if (playlistsFile.exists()) {
+                val arr = JsonParser.parseString(playlistsFile.readText()).asJsonArray
+                for (el in arr) {
+                    val pl = gson.fromJson(el, PlaylistRecord::class.java) ?: continue
+                    if (pl.id.isNotBlank()) {
+                        playlists[pl.id] = pl
+                    }
+                }
+            }
+        }.onFailure { Log.w(TAG, "Failed to load download playlists: ${it.message}") }
     }
 
     @Synchronized
@@ -388,6 +604,17 @@ class KevTuneDownloadStore(
             tmp.writeText(gson.toJson(arr))
             tmp.renameTo(indexFile)
         }.onFailure { Log.w(TAG, "Failed to save download index: ${it.message}") }
+    }
+
+    @Synchronized
+    private fun savePlaylists() {
+        runCatching {
+            if (!dir.exists()) dir.mkdirs()
+            val arr = playlists.values.sortedByDescending { it.updatedAtMs }
+            val tmp = File(dir, "playlists.json.tmp")
+            tmp.writeText(gson.toJson(arr))
+            tmp.renameTo(playlistsFile)
+        }.onFailure { Log.w(TAG, "Failed to save download playlists: ${it.message}") }
     }
 
     private fun emitState() {

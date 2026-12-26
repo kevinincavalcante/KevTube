@@ -538,15 +538,25 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
                                         ),
                                       ],
                                       if (isAlbum ||
-                                          widget.browseId.startsWith('VL')) ...[
+                                          widget.browseId.startsWith('VL') ||
+                                          widget.browseId == 'LM') ...[
                                         AppSpacing.width12,
                                         ListenableBuilder(
                                           listenable: KevTuneDownloadService(),
                                           builder: (context, _) {
                                             final dl = KevTuneDownloadService();
                                             dl.ensureLoaded();
-                                            final allDone =
+                                            final isPlaylist = !isAlbum;
+                                            final hasPlaylistGroup = isPlaylist &&
+                                                dl.playlists.any(
+                                                  (p) => p.id == widget.browseId,
+                                                );
+                                            final allTracksDone =
                                                 dl.areAllDownloaded(tracks);
+                                            final allDone = isPlaylist
+                                                ? (allTracksDone &&
+                                                    hasPlaylistGroup)
+                                                : allTracksDone;
                                             final downloading =
                                                 dl.isAnyDownloading(tracks);
                                             if (downloading) {
@@ -597,8 +607,31 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
                                                       );
                                                   }
                                                 } else {
-                                                  final count = await dl
-                                                      .downloadTracks(tracks);
+                                                  final count =
+                                                      await dl.downloadTracks(
+                                                    tracks,
+                                                    albumContext: isAlbum
+                                                        ? KevTuneAlbumDownloadContext(
+                                                            album: displayTitle,
+                                                            albumId:
+                                                                widget.browseId,
+                                                            albumArtist:
+                                                                head?.artist,
+                                                            albumArt:
+                                                                displayArt,
+                                                          )
+                                                        : null,
+                                                    playlistContext: isPlaylist
+                                                        ? KevTunePlaylistDownloadContext(
+                                                            id: widget.browseId,
+                                                            title: displayTitle
+                                                                    .isNotEmpty
+                                                                ? displayTitle
+                                                                : 'Playlist',
+                                                            art: displayArt,
+                                                          )
+                                                        : null,
+                                                  );
                                                   if (context.mounted) {
                                                     ScaffoldMessenger.of(context)
                                                       ..clearSnackBars()
@@ -607,7 +640,9 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
                                                           content: Text(
                                                             count > 0
                                                                 ? 'Baixando $count ${count == 1 ? 'música' : 'músicas'}...'
-                                                                : 'Todas as músicas carregadas já estão baixadas.',
+                                                                : (isPlaylist
+                                                                    ? 'Playlist organizada em Downloads.'
+                                                                    : 'Álbum já está em Downloads.'),
                                                           ),
                                                           behavior:
                                                               SnackBarBehavior
