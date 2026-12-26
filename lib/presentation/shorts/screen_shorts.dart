@@ -1102,6 +1102,7 @@ class _CommentTile extends StatelessWidget {
     required this.locals,
     this.replyCount,
     this.onReplyTap,
+    this.onReplyAction,
     this.isHearted = false,
     this.isPinned = false,
     this.isVerified = false,
@@ -1119,6 +1120,7 @@ class _CommentTile extends StatelessWidget {
   final S locals;
   final int? replyCount;
   final VoidCallback? onReplyTap;
+  final VoidCallback? onReplyAction;
 
   @override
   Widget build(BuildContext context) {
@@ -1249,6 +1251,28 @@ class _CommentTile extends StatelessWidget {
                         message: locals.heartedByCreator,
                         child: const Icon(CupertinoIcons.heart_fill,
                             size: 14, color: Color(0xFFFF525E)),
+                      ),
+                    ],
+                    if (onReplyAction != null) ...[
+                      const SizedBox(width: 16),
+                      InkWell(
+                        onTap: onReplyAction,
+                        borderRadius: BorderRadius.circular(12),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.reply_rounded,
+                                  size: 15, color: scheme.onSurfaceVariant),
+                              const SizedBox(width: 4),
+                              Text('Responder', style: metaStyle),
+                            ],
+                          ),
+                        ),
                       ),
                     ],
                   ],
@@ -1607,20 +1631,75 @@ class _ShortsCommentsSheet extends StatefulWidget {
 
 class _ShortsCommentsSheetState extends State<_ShortsCommentsSheet> {
   final TextEditingController _inputController = TextEditingController();
+  final FocusNode _inputFocusNode = FocusNode();
   final List<NewPipeComment> _postedComments = [];
+  final Map<String, List<NewPipeComment>> _postedRepliesByParent = {};
+  NewPipeComment? _replyTarget;
   bool _sending = false;
 
   @override
   void dispose() {
     _inputController.dispose();
+    _inputFocusNode.dispose();
     super.dispose();
+  }
+
+  void _startReply(NewPipeComment comment) {
+    final id = comment.id;
+    if (id == null || id.isEmpty || id.startsWith('local_')) return;
+    setState(() => _replyTarget = comment);
+    _inputFocusNode.requestFocus();
+  }
+
+  void _cancelReply() {
+    if (_replyTarget == null) return;
+    setState(() => _replyTarget = null);
   }
 
   Future<void> _submitComment() async {
     final text = _inputController.text.trim();
     if (text.isEmpty || _sending) return;
+    final replyTarget = _replyTarget;
     setState(() => _sending = true);
     try {
+      if (replyTarget != null &&
+          replyTarget.id != null &&
+          replyTarget.id!.isNotEmpty) {
+        final created = await SmartTubeChannel.replyToComment(
+          videoId: widget.short.id,
+          parentCommentId: replyTarget.id!,
+          text: text,
+        );
+        if (!mounted) return;
+        _inputController.clear();
+        FocusScope.of(context).unfocus();
+        final item = created ??
+            NewPipeComment(
+              id: 'local_${DateTime.now().millisecondsSinceEpoch}',
+              text: text,
+              authorName: 'Você',
+              uploadDate: 'Agora',
+              likeCount: 0,
+              replyCount: 0,
+            );
+        setState(() {
+          _postedRepliesByParent
+              .putIfAbsent(replyTarget.id!, () => [])
+              .insert(0, item);
+          _replyTarget = null;
+          _sending = false;
+        });
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Resposta publicada!'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        return;
+      }
+
       final created = await SmartTubeChannel.createComment(
         videoId: widget.short.id,
         text: text,
@@ -1652,9 +1731,12 @@ class _ShortsCommentsSheetState extends State<_ShortsCommentsSheet> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _sending = false);
-      final msg = e.toString().contains('COMMENT_AUTH_REQUIRED')
+      final raw = e.toString();
+      final msg = raw.contains('COMMENT_AUTH_REQUIRED')
           ? 'Entre com sua conta YouTube (OAuth2) para comentar.'
-          : 'Não foi possível enviar o comentário.';
+          : raw.contains('COMMENT_NOT_CACHED')
+              ? 'Recarregue os comentários para responder a este item.'
+              : 'Não foi possível enviar o comentário.';
       ScaffoldMessenger.of(context)
         ..clearSnackBars()
         ..showSnackBar(
@@ -1766,6 +1848,15 @@ class _ShortsCommentsSheetState extends State<_ShortsCommentsSheet> {
                       watchState: watchState,
                       videoId: widget.short.id,
                       postedComments: _postedComments,
+                      postedRepliesByParent: _postedRepliesByParent,
+                      onReplyAction: canCompose ? _startReply : null,
+                      onReplyPosted: (parentId, reply) {
+                        setState(() {
+                          _postedRepliesByParent
+                              .putIfAbsent(parentId, () => [])
+                              .insert(0, reply);
+                        });
+                      },
                     );
                   },
                 ),
@@ -1776,58 +1867,101 @@ class _ShortsCommentsSheetState extends State<_ShortsCommentsSheet> {
                   top: false,
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
-                    child: Row(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _inputController,
-                            enabled: !_sending,
-                            minLines: 1,
-                            maxLines: 3,
-                            textInputAction: TextInputAction.send,
-                            onSubmitted: (_) => _submitComment(),
-                            style: const TextStyle(fontSize: 14),
-                            decoration: InputDecoration(
-                              hintText: 'Adicionar comentário…',
-                              isDense: true,
-                              filled: true,
-                              fillColor: KevTheme.surfaceElevated,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(22),
-                                borderSide: const BorderSide(
-                                    color: KevTheme.borderSubtle),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(22),
-                                borderSide: const BorderSide(
-                                    color: KevTheme.borderSubtle),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(22),
-                                borderSide:
-                                    const BorderSide(color: KevTheme.accent),
-                              ),
+                        if (_replyTarget != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6, left: 4),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.reply_rounded,
+                                  size: 14,
+                                  color: KevTheme.accent,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'Respondendo a ${_replyTarget!.authorName ?? 'comentário'}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: KevTheme.accent,
+                                    ),
+                                  ),
+                                ),
+                                InkWell(
+                                  onTap: _cancelReply,
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: const Padding(
+                                    padding: EdgeInsets.all(2),
+                                    child: Icon(Icons.close_rounded, size: 16),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        IconButton(
-                          onPressed: _sending ? null : _submitComment,
-                          icon: _sending
-                              ? const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _inputController,
+                                focusNode: _inputFocusNode,
+                                enabled: !_sending,
+                                minLines: 1,
+                                maxLines: 3,
+                                textInputAction: TextInputAction.send,
+                                onSubmitted: (_) => _submitComment(),
+                                style: const TextStyle(fontSize: 14),
+                                decoration: InputDecoration(
+                                  hintText: _replyTarget != null
+                                      ? 'Escrever resposta…'
+                                      : 'Adicionar comentário…',
+                                  isDense: true,
+                                  filled: true,
+                                  fillColor: KevTheme.surfaceElevated,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
                                   ),
-                                )
-                              : const Icon(Icons.send_rounded),
-                          color: KevTheme.accent,
-                          tooltip: 'Enviar',
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(22),
+                                    borderSide: const BorderSide(
+                                        color: KevTheme.borderSubtle),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(22),
+                                    borderSide: const BorderSide(
+                                        color: KevTheme.borderSubtle),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(22),
+                                    borderSide: const BorderSide(
+                                        color: KevTheme.accent),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            IconButton(
+                              onPressed: _sending ? null : _submitComment,
+                              icon: _sending
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.send_rounded),
+                              color: KevTheme.accent,
+                              tooltip: 'Enviar',
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -1850,6 +1984,9 @@ class _ShortsCommentsList extends StatefulWidget {
     required this.watchState,
     required this.videoId,
     this.postedComments = const [],
+    this.postedRepliesByParent = const {},
+    this.onReplyAction,
+    this.onReplyPosted,
   });
 
   final ScrollController scrollController;
@@ -1858,6 +1995,9 @@ class _ShortsCommentsList extends StatefulWidget {
   final WatchState watchState;
   final String videoId;
   final List<NewPipeComment> postedComments;
+  final Map<String, List<NewPipeComment>> postedRepliesByParent;
+  final ValueChanged<NewPipeComment>? onReplyAction;
+  final void Function(String parentId, NewPipeComment reply)? onReplyPosted;
 
   @override
   State<_ShortsCommentsList> createState() => _ShortsCommentsListState();
@@ -1938,6 +2078,10 @@ class _ShortsCommentsListState extends State<_ShortsCommentsList> {
       BuildContext context, NewPipeComment parentComment) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final parentId = parentComment.id;
+    final initialExtra = parentId != null
+        ? (widget.postedRepliesByParent[parentId] ?? const <NewPipeComment>[])
+        : const <NewPipeComment>[];
 
     showModalBottomSheet(
       context: context,
@@ -1949,6 +2093,11 @@ class _ShortsCommentsListState extends State<_ShortsCommentsList> {
         isDark: isDark,
         locals: widget.locals,
         videoId: widget.videoId,
+        initialPostedReplies: initialExtra,
+        canReply: widget.onReplyAction != null,
+        onReplyPosted: widget.onReplyPosted != null && parentId != null
+            ? (reply) => widget.onReplyPosted!(parentId, reply)
+            : null,
       ),
     );
   }
@@ -2005,10 +2154,18 @@ class _ShortsCommentsListState extends State<_ShortsCommentsList> {
           }
 
           final comment = comments[index];
-          // Check if we can show replies: replyCount > 0 AND repliesPage is available
-          final canShowReplies = comment.replyCount != null &&
-              comment.replyCount! > 0 &&
-              comment.repliesPage != null;
+          final extraReplies = comment.id != null
+              ? (widget.postedRepliesByParent[comment.id!]?.length ?? 0)
+              : 0;
+          final effectiveReplyCount = (comment.replyCount ?? 0) + extraReplies;
+          final canShowReplies = (comment.replyCount != null &&
+                  comment.replyCount! > 0 &&
+                  comment.repliesPage != null) ||
+              extraReplies > 0;
+          final canReplyToThis = widget.onReplyAction != null &&
+              comment.id != null &&
+              comment.id!.isNotEmpty &&
+              !comment.id!.startsWith('local_');
           return _CommentTile(
             avatarUrl: comment.authorAvatarUrl,
             author: comment.authorName ?? widget.locals.commentAuthorNotFound,
@@ -2017,9 +2174,18 @@ class _ShortsCommentsListState extends State<_ShortsCommentsList> {
             likeCount: comment.likeCount?.toString() ?? '0',
             theme: widget.theme,
             locals: widget.locals,
-            replyCount: comment.replyCount,
+            replyCount: effectiveReplyCount,
             onReplyTap: canShowReplies
-                ? () => _showNewPipeReplies(context, comment)
+                ? () {
+                    if (comment.repliesPage != null) {
+                      _showNewPipeReplies(context, comment);
+                    } else {
+                      _showNewPipeRepliesSheet(context, comment);
+                    }
+                  }
+                : null,
+            onReplyAction: canReplyToThis
+                ? () => widget.onReplyAction!(comment)
                 : null,
             isHearted: comment.isHearted ?? false,
             isPinned: comment.isPinned ?? false,
@@ -2119,6 +2285,9 @@ class _NewPipeRepliesSheet extends StatefulWidget {
     required this.isDark,
     required this.locals,
     required this.videoId,
+    this.initialPostedReplies = const [],
+    this.canReply = false,
+    this.onReplyPosted,
   });
 
   final NewPipeComment parentComment;
@@ -2126,6 +2295,9 @@ class _NewPipeRepliesSheet extends StatefulWidget {
   final bool isDark;
   final S locals;
   final String videoId;
+  final List<NewPipeComment> initialPostedReplies;
+  final bool canReply;
+  final ValueChanged<NewPipeComment>? onReplyPosted;
 
   @override
   State<_NewPipeRepliesSheet> createState() => _NewPipeRepliesSheetState();
@@ -2133,19 +2305,84 @@ class _NewPipeRepliesSheet extends StatefulWidget {
 
 class _NewPipeRepliesSheetState extends State<_NewPipeRepliesSheet> {
   late ScrollController _scrollController;
+  final TextEditingController _replyController = TextEditingController();
+  late final List<NewPipeComment> _postedReplies;
+  bool _sending = false;
 
   @override
   void initState() {
     super.initState();
     _scrollController = ScrollController();
     _scrollController.addListener(_onScroll);
+    _postedReplies = List<NewPipeComment>.from(widget.initialPostedReplies);
   }
 
   @override
   void dispose() {
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
+    _replyController.dispose();
     super.dispose();
+  }
+
+  Future<void> _submitReply() async {
+    final parentId = widget.parentComment.id;
+    final text = _replyController.text.trim();
+    if (parentId == null ||
+        parentId.isEmpty ||
+        parentId.startsWith('local_') ||
+        text.isEmpty ||
+        _sending) {
+      return;
+    }
+    setState(() => _sending = true);
+    try {
+      final created = await SmartTubeChannel.replyToComment(
+        videoId: widget.videoId,
+        parentCommentId: parentId,
+        text: text,
+      );
+      if (!mounted) return;
+      _replyController.clear();
+      FocusScope.of(context).unfocus();
+      final item = created ??
+          NewPipeComment(
+            id: 'local_${DateTime.now().millisecondsSinceEpoch}',
+            text: text,
+            authorName: 'Você',
+            uploadDate: 'Agora',
+            likeCount: 0,
+            replyCount: 0,
+          );
+      setState(() {
+        _postedReplies.insert(0, item);
+        _sending = false;
+      });
+      widget.onReplyPosted?.call(item);
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Resposta publicada!'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+      final raw = e.toString();
+      final msg = raw.contains('COMMENT_AUTH_REQUIRED')
+          ? 'Entre com sua conta YouTube (OAuth2) para responder.'
+          : 'Não foi possível enviar a resposta.';
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    }
   }
 
   void _onScroll() {
@@ -2162,11 +2399,19 @@ class _NewPipeRepliesSheetState extends State<_NewPipeRepliesSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return DraggableScrollableSheet(
-      initialChildSize: 0.5,
-      minChildSize: 0.3,
-      maxChildSize: 0.8,
-      builder: (context, sheetScrollController) => Container(
+    final parentId = widget.parentComment.id;
+    final showComposer = widget.canReply &&
+        parentId != null &&
+        parentId.isNotEmpty &&
+        !parentId.startsWith('local_');
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: DraggableScrollableSheet(
+        initialChildSize: 0.55,
+        minChildSize: 0.35,
+        maxChildSize: 0.88,
+        expand: false,
+        builder: (context, sheetScrollController) => Container(
         decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surfaceContainerLow,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
@@ -2236,11 +2481,22 @@ class _NewPipeRepliesSheetState extends State<_NewPipeRepliesSheet> {
                         current.newPipeCommentReplies,
                 builder: (context, state) {
                   if (state.fetchNewPipeCommentRepliesStatus ==
-                      ApiStatus.loading) {
+                          ApiStatus.loading &&
+                      _postedReplies.isEmpty) {
                     return Center(child: cIndicator(context));
                   }
 
-                  final replies = state.newPipeCommentReplies.comments ?? [];
+                  final serverReplies =
+                      state.newPipeCommentReplies.comments ?? [];
+                  final postedIds = _postedReplies
+                      .map((r) => r.id)
+                      .whereType<String>()
+                      .toSet();
+                  final replies = [
+                    ..._postedReplies,
+                    ...serverReplies
+                        .where((r) => r.id == null || !postedIds.contains(r.id)),
+                  ];
                   if (replies.isEmpty) {
                     return Center(
                       child: Text(
@@ -2289,8 +2545,73 @@ class _NewPipeRepliesSheetState extends State<_NewPipeRepliesSheet> {
                 },
               ),
             ),
+            if (showComposer) ...[
+              const Divider(height: 1, color: KevTheme.borderSubtle),
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _replyController,
+                          enabled: !_sending,
+                          minLines: 1,
+                          maxLines: 3,
+                          textInputAction: TextInputAction.send,
+                          onSubmitted: (_) => _submitReply(),
+                          style: const TextStyle(fontSize: 14),
+                          decoration: InputDecoration(
+                            hintText: 'Escrever resposta…',
+                            isDense: true,
+                            filled: true,
+                            fillColor: KevTheme.surfaceElevated,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(22),
+                              borderSide: const BorderSide(
+                                  color: KevTheme.borderSubtle),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(22),
+                              borderSide: const BorderSide(
+                                  color: KevTheme.borderSubtle),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(22),
+                              borderSide:
+                                  const BorderSide(color: KevTheme.accent),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      IconButton(
+                        onPressed: _sending ? null : _submitReply,
+                        icon: _sending
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.send_rounded),
+                        color: KevTheme.accent,
+                        tooltip: 'Enviar',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
+      ),
       ),
     );
   }
