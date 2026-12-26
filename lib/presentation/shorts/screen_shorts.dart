@@ -8,9 +8,11 @@ import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/colors.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/enums.dart';
+import 'package:fluxtube/core/kev_theme.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
 import 'package:fluxtube/core/operations/time_operations.dart';
+import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/domain/watch/models/piped/comments/comment.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_comments_resp.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_stream.dart';
@@ -21,6 +23,8 @@ import 'package:fluxtube/domain/watch/playback/models/stream_quality_info.dart';
 import 'package:fluxtube/domain/watch/playback/newpipe_stream_helper.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/infrastructure/newpipe/newpipe_channel.dart';
+import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
+import 'package:fluxtube/presentation/watch/widgets/redesigned/save_options_sheet.dart';
 import 'package:fluxtube/widgets/widgets.dart';
 import 'package:go_router/go_router.dart';
 import 'package:rich_readmore/rich_readmore.dart';
@@ -103,6 +107,9 @@ class _ScreenShortsState extends State<ScreenShorts> {
   late List<_ShortVideoController> _controllers;
   int _currentIndex = 0;
 
+  /// Track which Shorts the user has liked in this session (optimistic UI).
+  final Set<String> _likedShortIds = {};
+
   /// Set when [_pauseForInactiveTab] pauses playback because the tab was
   /// switched away from, so [_resumeForActiveTab] only resumes it if we're
   /// the ones who paused it — not if the user had already paused it by
@@ -116,10 +123,14 @@ class _ScreenShortsState extends State<ScreenShorts> {
       final isAppend = oldWidget.shorts.isNotEmpty &&
           widget.shorts.length > oldWidget.shorts.length &&
           oldWidget.shorts.first.id == widget.shorts.first.id &&
-          _controllers.length == oldWidget.shorts.length;
+          _controllers.length <= widget.shorts.length;
       if (isAppend) {
         final extra = widget.shorts.length - _controllers.length;
-        _controllers.addAll(List.generate(extra, (_) => _ShortVideoController()));
+        if (extra > 0) {
+          _controllers.addAll(
+            List.generate(extra, (_) => _ShortVideoController()),
+          );
+        }
       } else {
         _rebuildForNewShortsList();
       }
@@ -274,7 +285,7 @@ class _ScreenShortsState extends State<ScreenShorts> {
 
     _loadVideo(index);
 
-    if (widget.onLoadMore != null && index >= widget.shorts.length - 2) {
+    if (widget.onLoadMore != null && index >= widget.shorts.length - 5) {
       widget.onLoadMore!.call();
     }
   }
@@ -328,10 +339,13 @@ class _ScreenShortsState extends State<ScreenShorts> {
           short: short,
           controller: controller,
           isActive: index == _currentIndex,
+          isLiked: _likedShortIds.contains(short.id),
           // Embedded as a tab, the floating nav pill covers the bottom edge.
           bottomInset: widget.showCloseButton
               ? 0
               : 60 + AppSpacing.xxl + MediaQuery.paddingOf(context).bottom,
+          onLike: () => _handleLike(short),
+          onSave: () => _handleSave(short),
           onComment: () => _handleComment(short),
           onShare: () => _handleShare(short),
           onChannelTap: () => _handleChannelTap(short),
@@ -353,6 +367,95 @@ class _ScreenShortsState extends State<ScreenShorts> {
       backgroundColor: kBlackColor,
       child: pageView,
     );
+  }
+
+  Future<void> _handleLike(ShortItem short) async {
+    final wasLiked = _likedShortIds.contains(short.id);
+    final target = !wasLiked;
+    setState(() {
+      if (target) {
+        _likedShortIds.add(short.id);
+      } else {
+        _likedShortIds.remove(short.id);
+      }
+    });
+    try {
+      final ok = await SmartTubeChannel.setLike(videoId: short.id, like: target);
+      if (!ok && mounted) {
+        setState(() {
+          if (wasLiked) {
+            _likedShortIds.add(short.id);
+          } else {
+            _likedShortIds.remove(short.id);
+          }
+        });
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Entre com sua conta YouTube (OAuth2) para curtir Shorts.'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        if (wasLiked) {
+          _likedShortIds.add(short.id);
+        } else {
+          _likedShortIds.remove(short.id);
+        }
+      });
+    }
+  }
+
+  Future<void> _handleSave(ShortItem short) async {
+    final ytService = context.read<SettingsBloc>().state.ytService;
+    final target = await SaveOptionsSheet.show(
+      context,
+      videoId: short.id,
+      videoTitle: short.title ?? '',
+      ytService: ytService,
+    );
+    if (target == null || !mounted) return;
+    String? toast;
+    switch (target.kind) {
+      case SaveTargetKind.watchLater:
+        final ok = await FutoAccountSyncService.instance.syncSaveToPlaylist(
+          videoId: short.id,
+          playlistId: 'WL',
+          add: true,
+          ytService: ytService,
+        );
+        toast = ok ? 'Salvo em Assistir mais tarde' : 'Falha ao salvar';
+      case SaveTargetKind.accountPlaylist:
+        if (target.playlistId != null) {
+          final ok = await FutoAccountSyncService.instance.syncSaveToPlaylist(
+            videoId: short.id,
+            playlistId: target.playlistId!,
+            add: true,
+            ytService: ytService,
+          );
+          toast = ok
+              ? 'Salvo em "${target.playlistTitle ?? "playlist"}"'
+              : 'Falha ao salvar na playlist';
+        }
+      case SaveTargetKind.createdPlaylist:
+        toast = 'Playlist "${target.playlistTitle ?? ""}" criada!';
+      case SaveTargetKind.deviceOnly:
+        toast = 'Salvo neste aparelho';
+    }
+    if (toast != null && mounted) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(toast),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    }
   }
 
   void _handleComment(ShortItem short) {
@@ -653,6 +756,9 @@ class _ShortVideoPage extends StatelessWidget {
   final ShortItem short;
   final _ShortVideoController controller;
   final bool isActive;
+  final bool isLiked;
+  final VoidCallback onLike;
+  final VoidCallback onSave;
   final VoidCallback onComment;
   final VoidCallback onShare;
   final VoidCallback onChannelTap;
@@ -663,7 +769,10 @@ class _ShortVideoPage extends StatelessWidget {
     required this.short,
     required this.controller,
     required this.isActive,
+    this.isLiked = false,
     this.bottomInset = 0,
+    required this.onLike,
+    required this.onSave,
     required this.onComment,
     required this.onShare,
     required this.onChannelTap,
@@ -686,6 +795,9 @@ class _ShortVideoPage extends StatelessWidget {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: controller.togglePlayPause,
+              onDoubleTap: () {
+                if (!isLiked) onLike();
+              },
               onLongPressStart: (_) => controller.startHoldSpeed(),
               onLongPressEnd: (_) => controller.endHoldSpeed(),
               onLongPressCancel: controller.endHoldSpeed,
@@ -820,22 +932,30 @@ class _ShortVideoPage extends StatelessWidget {
           bottom: 100 + bottomInset,
           child: Column(
             children: [
-              // Like count display
+              // Like button (optimistic toggle via SmartTube OAuth2)
               _ActionButton(
-                // Likes and views are read-only stats: there are no
-                // accounts to like with, so they aren't buttons.
-                icon: CupertinoIcons.hand_thumbsup_fill,
+                icon: isLiked
+                    ? Icons.thumb_up_rounded
+                    : CupertinoIcons.hand_thumbsup_fill,
+                iconColor: isLiked ? KevTheme.accent : kWhiteColor,
                 label: controller.likeCount != null
                     ? (controller.likeCount == -1
                         ? locals.like
-                        : formatCount(controller.likeCount.toString()))
+                        : formatCount(
+                            ((controller.likeCount ?? 0) + (isLiked ? 1 : 0))
+                                .toString(),
+                          ))
                     : (short.likeCount != null
                         ? (short.likeCount == -1
                             ? locals.like
-                            : formatCount(short.likeCount.toString()))
+                            : formatCount(
+                                ((short.likeCount ?? 0) + (isLiked ? 1 : 0))
+                                    .toString(),
+                              ))
                         : ''),
+                onTap: onLike,
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
               // View count display
               _ActionButton(
                 icon: CupertinoIcons.eye_fill,
@@ -845,14 +965,21 @@ class _ShortVideoPage extends StatelessWidget {
                         ? formatCount(short.viewCount.toString())
                         : ''),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
               // Comment button
               _ActionButton(
                 icon: CupertinoIcons.chat_bubble_fill,
                 label: '',
                 onTap: onComment,
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
+              // Save to playlist / Watch Later button
+              _ActionButton(
+                icon: Icons.bookmark_add_outlined,
+                label: '',
+                onTap: onSave,
+              ),
+              const SizedBox(height: 18),
               // Share button
               _ActionButton(
                 icon: CupertinoIcons.share,
@@ -1011,11 +1138,13 @@ class _VideoProgressBarState extends State<_VideoProgressBar> {
 class _ActionButton extends StatelessWidget {
   final IconData icon;
   final String label;
+  final Color iconColor;
   final VoidCallback? onTap;
 
   const _ActionButton({
     required this.icon,
     required this.label,
+    this.iconColor = kWhiteColor,
     this.onTap,
   });
 
@@ -1034,7 +1163,7 @@ class _ActionButton extends StatelessWidget {
             ),
             child: Icon(
               icon,
-              color: kWhiteColor,
+              color: iconColor,
               size: 24,
             ),
           ),

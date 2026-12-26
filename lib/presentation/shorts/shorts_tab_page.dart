@@ -198,39 +198,70 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
   }
 
   Future<void> _loadMoreGrayJay() async {
-    final token = _grayJayNextPage;
     if (_loadingMore) return;
-    if (token == null || token.isEmpty) {
-      LogCollector().log(
-        'getShorts loadMore skipped: no nextPage token (count=${_channelShorts.length})',
-        tag: 'SHORTS',
-      );
-      return;
-    }
     _loadingMore = true;
     final sw = Stopwatch()..start();
-    final isTvOAuth = token.startsWith('tv:');
-    final isSmartTube = token.startsWith('st:');
-    final engineName = isTvOAuth
-        ? 'SmartTube TV OAuth2'
-        : (isSmartTube ? 'SmartTube' : 'GrayJay');
+    final token = _grayJayNextPage;
+    final hasToken = token != null && token.isNotEmpty;
+    final isTvOAuth = hasToken && token.startsWith('tv:');
+    final isSmartTube = hasToken && token.startsWith('st:');
+    var engineName = !hasToken
+        ? 'SmartTube TV OAuth2 (re-seed)'
+        : (isTvOAuth
+            ? 'SmartTube TV OAuth2'
+            : (isSmartTube ? 'SmartTube' : 'GrayJay'));
     try {
-      final resp = isTvOAuth
-          ? await SmartTubeChannel.getTvShorts(nextPage: token)
-          : isSmartTube
-              ? await SmartTubeChannel.getShorts(nextPage: token)
-              : await GrayJayChannel.getShorts(nextPage: token);
+      NewPipeChannelResp resp;
+      if (hasToken) {
+        resp = isTvOAuth
+            ? await SmartTubeChannel.getTvShorts(nextPage: token)
+            : isSmartTube
+                ? await SmartTubeChannel.getShorts(nextPage: token)
+                : await GrayJayChannel.getShorts(nextPage: token);
+      } else {
+        // Re-seed a fresh Shorts sequence instead of stalling permanently at
+        // ~15 items when YouTube stops issuing a continuation token.
+        if (await SmartTubeChannel.getTvAuthStatus()) {
+          resp = await SmartTubeChannel.getTvShorts();
+        } else {
+          resp = await SmartTubeChannel.getShorts();
+          engineName = 'SmartTube (re-seed)';
+        }
+      }
       sw.stop();
-      final incoming = _filterValidShorts(resp.videos);
+      var incoming = _filterValidShorts(resp.videos);
       if (!mounted) return;
       final existingIds = _channelShorts.map((s) => s.id).toSet();
-      final fresh = incoming.where((s) => !existingIds.contains(s.id)).toList();
-      final nextToken = resp.nextPage == token ? null : resp.nextPage;
+      var fresh = incoming.where((s) => !existingIds.contains(s.id)).toList();
+      var nextToken = resp.nextPage == token ? null : resp.nextPage;
+
+      // If the continuation ended or yielded 0 new Shorts, re-seed once
+      // immediately so vertical scrolling stays genuinely endless.
+      if (hasToken && (fresh.isEmpty || nextToken == null || nextToken.isEmpty)) {
+        try {
+          final seedResp = (await SmartTubeChannel.getTvAuthStatus())
+              ? await SmartTubeChannel.getTvShorts()
+              : await SmartTubeChannel.getShorts();
+          final seedIncoming = _filterValidShorts(seedResp.videos);
+          final seedFresh =
+              seedIncoming.where((s) => !existingIds.contains(s.id)).toList();
+          if (seedFresh.isNotEmpty) {
+            fresh = [...fresh, ...seedFresh];
+            incoming = [...incoming, ...seedIncoming];
+            nextToken = seedResp.nextPage;
+            engineName = '$engineName + re-seed';
+          }
+        } catch (_) {
+          // Keep whatever came back from the primary call.
+        }
+      }
+
       LogCollector().log(
         '$engineName getShorts(nextPage) OK (${sw.elapsedMilliseconds}ms, '
         'received=${incoming.length}, added=${fresh.length}, hasMore=${nextToken != null})',
         tag: 'SHORTS',
       );
+      if (!mounted) return;
       setState(() {
         _grayJayNextPage = nextToken;
         if (fresh.isNotEmpty) {
@@ -243,6 +274,10 @@ class _ShortsTabPageState extends State<ShortsTabPage> {
         '$engineName getShorts(nextPage) failed (${sw.elapsedMilliseconds}ms): $e',
         tag: 'SHORTS',
       );
+      // Drop dead token so the next swipe tries a fresh seed instead of looping.
+      if (hasToken && mounted) {
+        setState(() => _grayJayNextPage = null);
+      }
     } finally {
       _loadingMore = false;
     }
