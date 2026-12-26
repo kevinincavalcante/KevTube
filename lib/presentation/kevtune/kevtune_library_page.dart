@@ -5,7 +5,6 @@ import 'package:fluxtube/core/services/kevtune_download_service.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
-import 'package:fluxtube/presentation/kevtune/kevtune_detail_page.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_downloads_page.dart';
 import 'package:fluxtube/presentation/kevtune/kevtune_widgets.dart';
 
