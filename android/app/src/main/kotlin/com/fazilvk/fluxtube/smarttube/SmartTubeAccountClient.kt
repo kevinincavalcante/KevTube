@@ -1124,18 +1124,18 @@ class SmartTubeAccountClient(
             }
         }
 
-        val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(5500)
+        val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(7000)
         val videoFutures = ArrayList<Pair<String, Future<VideoChannelMeta?>>>()
         val channelFutures = ArrayList<Pair<String, Future<ChannelMeta?>>>()
 
-        for (vid in missingVideoIds.take(18)) {
+        for (vid in missingVideoIds.take(24)) {
             videoFutures.add(
                 vid to enrichExecutor.submit<VideoChannelMeta?> {
                     runCatching { fetchVideoChannelMeta(vid) }.getOrNull()
                 },
             )
         }
-        for (cid in missingChannelIds.take(12)) {
+        for (cid in missingChannelIds.take(24)) {
             channelFutures.add(
                 cid to enrichExecutor.submit<ChannelMeta?> {
                     runCatching { fetchChannelMeta(cid) }.getOrNull()
@@ -1268,7 +1268,11 @@ class SmartTubeAccountClient(
         val body = webContext().apply {
             addProperty("browseId", channelId)
         }
-        val root = postInnerTube("browse", body, useWebClient = true)
+        val root = runCatching {
+            postInnerTube("browse", body, useWebClient = true)
+        }.getOrElse {
+            postAnonymousWebInnerTube("browse", body)
+        }
         val metadata = findFirstObject(root, "channelMetadataRenderer")
         val avatar = bestThumbnail(metadata?.getAsJsonObject("avatar"))
             ?: bestThumbnail(findFirstObject(root, "c4TabbedHeaderRenderer")?.getAsJsonObject("avatar"))

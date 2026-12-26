@@ -365,8 +365,14 @@ class _ScreenHomeState extends State<ScreenHome> {
                   return const SizedBox.shrink();
                 }
 
-                final isSubscribed = subscribeState.subscribedChannels
-                    .any((channel) => channel.id == channelId);
+                final matchedSub = subscribeState.subscribedChannels
+                    .where((channel) => channel.id == channelId)
+                    .firstOrNull;
+                final isSubscribed = matchedSub != null;
+                final effectiveAvatar = (video.uploaderAvatarUrl != null &&
+                        video.uploaderAvatarUrl!.trim().isNotEmpty)
+                    ? video.uploaderAvatarUrl
+                    : matchedSub?.avatarUrl;
 
                 final card = GestureDetector(
                   key: ValueKey('kiosk_${_selectedCategory.name}_$videoId'),
@@ -378,7 +384,7 @@ class _ScreenHomeState extends State<ScreenHome> {
                               title: video.name,
                               thumbnailUrl: video.thumbnailUrl,
                               channelName: video.uploaderName,
-                              channelThumbnailUrl: video.uploaderAvatarUrl,
+                              channelThumbnailUrl: effectiveAvatar,
                               channelId: channelId,
                               uploaderVerified: video.uploaderVerified ?? false,
                             ),
@@ -392,6 +398,7 @@ class _ScreenHomeState extends State<ScreenHome> {
                   child: NewPipeTrendingVideoInfoCardWidget(
                     channelId: channelId,
                     cardInfo: video,
+                    avatarUrlOverride: effectiveAvatar,
                     isSubscribed: isSubscribed,
                     onSubscribeTap: () {
                       if (isSubscribed) {

@@ -11,6 +11,7 @@ class NewPipeTrendingVideoInfoCardWidget extends StatelessWidget {
   const NewPipeTrendingVideoInfoCardWidget({
     super.key,
     this.cardInfo,
+    this.avatarUrlOverride,
     this.isSubscribed = false,
     this.subscribeRowVisible = true,
     this.onSubscribeTap,
@@ -19,6 +20,7 @@ class NewPipeTrendingVideoInfoCardWidget extends StatelessWidget {
 
   final String channelId;
   final NewPipeTrendingResp? cardInfo;
+  final String? avatarUrlOverride;
   final bool isSubscribed;
   final bool subscribeRowVisible;
   final VoidCallback? onSubscribeTap;
@@ -99,7 +101,10 @@ class NewPipeTrendingVideoInfoCardWidget extends StatelessWidget {
                           'avatarUrl': cardInfo?.uploaderAvatarUrl,
                         }),
                         child: SubscribeRowWidget(
-                          uploaderUrl: cardInfo?.uploaderAvatarUrl,
+                          uploaderUrl: (cardInfo?.uploaderAvatarUrl != null &&
+                                  cardInfo!.uploaderAvatarUrl!.trim().isNotEmpty)
+                              ? cardInfo!.uploaderAvatarUrl
+                              : avatarUrlOverride,
                           uploader: cardInfo?.uploaderName ?? locals.noUploaderName,
                           isVerified: cardInfo?.uploaderVerified,
                           subscribed: isSubscribed,
