@@ -1,12 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:fluxtube/application/settings/settings_bloc.dart';
-import 'package:fluxtube/application/subscribe/subscribe_bloc.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/kev_theme.dart';
-import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/core/services/kevtune_download_service.dart';
-import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
@@ -38,14 +33,6 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
     super.initState();
     KevTuneDownloadService().ensureLoaded();
     _load();
-    // Account-linked favorite artists: the heart on an artist page is the
-    // channel subscription, mirrored into the local subscriptions store by
-    // the account sync - the same store the Subscriptions screen uses.
-    final profileName =
-        context.read<SettingsBloc>().state.currentProfile;
-    BlocProvider.of<SubscribeBloc>(context)
-        .add(SubscribeEvent.getAllSubscribeList(profileName: profileName));
-    FutoAccountSyncService.instance.syncSubscriptions(context);
   }
 
   Future<void> _load() async {
@@ -140,7 +127,6 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
         padding: EdgeInsets.only(top: topPad, bottom: bottomPad),
         children: [
           if (_mode != 'web') _buildAuthBanner(context),
-          _buildFavoriteArtistsRow(context),
           _buildDownloadsEntryCard(context),
           if (_error != null)
             Padding(
@@ -210,90 +196,6 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
               ),
         ],
       ),
-    );
-  }
-
-  /// InterTune's Library > Artists, but account-linked: the rows come from the
-  /// channel subscriptions the signed-in account holds (the same state the
-  /// KevTube subscriptions screen syncs), not from a phone-only bookmark.
-  Widget _buildFavoriteArtistsRow(BuildContext context) {
-    return BlocBuilder<SubscribeBloc, SubscribeState>(
-      builder: (context, subscribeState) {
-        final artists = subscribeState.subscribedChannels
-            .where((channel) => channel.id.isNotEmpty)
-            .toList()
-          ..sort((a, b) => a.channelName
-              .toLowerCase()
-              .compareTo(b.channelName.toLowerCase()));
-        if (artists.isEmpty) return const SizedBox.shrink();
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                AppSpacing.md,
-                AppSpacing.lg,
-                AppSpacing.sm,
-              ),
-              child: Text(
-                'Artistas',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w800),
-              ),
-            ),
-            SizedBox(
-              height: 104,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-                itemCount: artists.length,
-                separatorBuilder: (_, __) => AppSpacing.width12,
-                itemBuilder: (context, index) {
-                  final artist = artists[index];
-                  return GestureDetector(
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => KevTuneDetailPage(
-                            browseId: artist.id,
-                            titleHint: artist.channelName,
-                            artHint: artist.avatarUrl,
-                          ),
-                        ),
-                      );
-                    },
-                    child: SizedBox(
-                      width: 76,
-                      child: Column(
-                        children: [
-                          KevTuneArt(
-                            url: artist.avatarUrl,
-                            width: 72,
-                            height: 72,
-                            round: true,
-                          ),
-                          AppSpacing.height4,
-                          Text(
-                            artist.channelName,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            AppSpacing.height8,
-          ],
-        );
-      },
     );
   }
 

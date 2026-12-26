@@ -10,7 +10,7 @@
 
 ###### KevTune
 
-- Favorite artists is now account-linked, matching InterTune for real: the heart on the artist page subscribes to (or unsubscribes from) the artist's channel on the signed-in YouTube Music account (InnerTube subscription/subscribe with Web cookies, TV OAuth2 fallback), the state is read from the page's own subscribe button and invalidates the page cache on toggle - so favoriting here shows up in the YouTube Music app and vice versa. The library's "Artistas" row now renders the account's channel subscriptions instead of a phone-only bookmark.
+- Favorite artists is now account-linked, matching InterTune for real: the heart on the artist page subscribes to (or unsubscribes from) the artist's channel on the signed-in YouTube Music account (InnerTube subscription/subscribe with Web cookies, TV OAuth2 fallback), the state is read from the page's own subscribe button and invalidates the page cache on toggle - so favoriting here shows up in the YouTube Music app and vice versa. The library needed no new section: its existing account-driven "Artistas" shelf already lists every followed artist.
 
 ### v0.10.3
 
