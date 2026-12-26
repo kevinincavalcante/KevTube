@@ -24,22 +24,33 @@ import 'package:fluxtube/generated/l10n.dart';
 /// 0.27.1, IN and US). Re-add them once an extractor release fixes
 /// YoutubeChartsBaseKioskExtractor.
 enum HomeCategory {
-  home(kioskId: null),
-  gaming(kioskId: 'trending_gaming'),
-  podcasts(kioskId: 'trending_podcasts_episodes'),
-  live(kioskId: 'live');
+  home(kioskId: null, tvBrowseId: null),
+  gaming(kioskId: 'trending_gaming', tvBrowseId: 'FEtopics_gaming'),
+  podcasts(kioskId: 'trending_podcasts_episodes', tvBrowseId: null),
+  live(kioskId: 'live', tvBrowseId: 'FEtopics_live'),
+  news(kioskId: null, tvBrowseId: 'FEtopics_news');
 
-  const HomeCategory({required this.kioskId});
+  const HomeCategory({required this.kioskId, required this.tvBrowseId});
 
   /// Null for [home] (not a kiosk — the existing feed logic applies), the
-  /// exact kiosk id to pass to `NewPipeChannel.getTrending` otherwise.
+  /// exact kiosk id to pass to `NewPipeChannel.getTrending` when signed out.
   final String? kioskId;
 
-  String label(S locals) => switch (this) {
+  /// YouTube TV OAuth2 `browseId` (matching MeeTube's `BrowseApiHelper`),
+  /// preferred over the anonymous NewPipe kiosk whenever signed in.
+  final String? tvBrowseId;
+
+  String label(BuildContext context, S locals) => switch (this) {
         HomeCategory.home => locals.home,
         HomeCategory.gaming => locals.categoryGaming,
         HomeCategory.podcasts => locals.categoryPodcasts,
         HomeCategory.live => locals.live,
+        HomeCategory.news => switch (
+            Localizations.localeOf(context).languageCode.toLowerCase()) {
+          'pt' => 'Notícias',
+          'es' => 'Noticias',
+          _ => 'News',
+        },
       };
 }
 
@@ -70,7 +81,7 @@ class HomeCategoryRow extends StatelessWidget {
         itemBuilder: (context, index) {
           final category = HomeCategory.values[index];
           return _CategoryChip(
-            label: category.label(locals),
+            label: category.label(context, locals),
             selected: category == selected,
             onTap: () => onSelected(category),
           );

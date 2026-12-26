@@ -337,6 +337,34 @@ class SmartTubeChannel {
     );
   }
 
+  /// Personalized YouTube TV topic feed (`FEtopics_live`, `FEtopics_gaming`,
+  /// `FEtopics_news`) authenticated via SmartTube TV OAuth2.
+  /// When [includeSubscribedLive] is true, active live streams from the
+  /// user's subscriptions come first (`subscribedLiveCount` indicates how many).
+  static Future<({List<NewPipeTrendingResp> videos, int subscribedLiveCount})>
+      getTvTopicFeed({
+    required String browseId,
+    bool includeSubscribedLive = false,
+  }) async {
+    final raw = await _channel.invokeMethod<String>(
+      'getTvTopicFeed',
+      {
+        'browseId': browseId,
+        'includeSubscribedLive': includeSubscribedLive,
+      },
+    );
+    if (raw == null) return (videos: <NewPipeTrendingResp>[], subscribedLiveCount: 0);
+    final json = jsonDecode(raw) as Map<String, dynamic>;
+    final list = json['videos'] as List<dynamic>? ?? const [];
+    final subCount = (json['subscribedLiveCount'] as num?)?.toInt() ?? 0;
+    return (
+      videos: list
+          .map((v) => NewPipeTrendingResp.fromJson(v as Map<String, dynamic>))
+          .toList(),
+      subscribedLiveCount: subCount,
+    );
+  }
+
   static Future<List<String>> getUserSubscriptions() async {
     final raw = await _channel.invokeMethod<String>('getUserSubscriptions');
     if (raw == null) return [];

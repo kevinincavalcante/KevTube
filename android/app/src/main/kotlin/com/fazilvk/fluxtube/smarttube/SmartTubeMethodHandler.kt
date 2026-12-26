@@ -51,6 +51,14 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
                 val continuation = call.argument<String>("continuation")
                 launchString(result) { accountClient.getHomeFeed(continuation) }
             }
+            "getTvTopicFeed" -> {
+                val browseId = call.argument<String>("browseId")
+                    ?: return result.error("MISSING_ARG", "browseId is required", null)
+                val includeSubscribedLive = call.argument<Boolean>("includeSubscribedLive") ?: false
+                launchString(result) {
+                    accountClient.getTopicFeed(browseId, includeSubscribedLive)
+                }
+            }
             "getTvShorts" -> {
                 val continuation = call.argument<String>("nextPage")
                 launchString(result) { accountClient.getShorts(continuation) }

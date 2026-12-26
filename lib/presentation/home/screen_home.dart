@@ -42,6 +42,7 @@ class _ScreenHomeState extends State<ScreenHome> {
   bool _kioskLoading = false;
   Object? _kioskError;
   List<NewPipeTrendingResp> _kioskVideos = [];
+  int _subscribedLiveCount = 0;
   bool _onboardingChecked = false;
 
   @override
@@ -94,16 +95,44 @@ class _ScreenHomeState extends State<ScreenHome> {
       // was false and the old list stayed on screen — no spinner, and it
       // looked like the tap did nothing until the new data landed.
       _kioskVideos = [];
+      _subscribedLiveCount = 0;
     });
 
     try {
-      final videos = await NewPipeChannel.getTrending(
-        settingsState.defaultRegion,
-        kioskId: category.kioskId,
-      );
+      List<NewPipeTrendingResp> videos = const [];
+      int subLiveCount = 0;
+
+      // Prefer authenticated YouTube TV OAuth2 topic feeds (matching MeeTube's
+      // BrowseService2 FEtopics_live / FEtopics_gaming / FEtopics_news) so the
+      // Live/News/Gaming tabs reflect the user's account instead of an
+      // anonymous region-only kiosk.
+      if (category.tvBrowseId != null &&
+          await SmartTubeChannel.getTvAuthStatus()) {
+        try {
+          final tvRes = await SmartTubeChannel.getTvTopicFeed(
+            browseId: category.tvBrowseId!,
+            includeSubscribedLive: category == HomeCategory.live,
+          );
+          videos = tvRes.videos;
+          subLiveCount = tvRes.subscribedLiveCount;
+        } catch (e) {
+          debugPrint(
+            '[HomeCategory] TV feed failed for ${category.name} (${category.tvBrowseId}): $e',
+          );
+        }
+      }
+
+      if (videos.isEmpty && category.kioskId != null) {
+        videos = await NewPipeChannel.getTrending(
+          settingsState.defaultRegion,
+          kioskId: category.kioskId,
+        );
+      }
+
       if (!mounted) return;
       setState(() {
         _kioskVideos = videos;
+        _subscribedLiveCount = subLiveCount;
         _kioskLoading = false;
       });
     } catch (e) {
@@ -293,9 +322,15 @@ class _ScreenHomeState extends State<ScreenHome> {
       return _padForNavBar(
         context,
         Center(
-          child: Text(
-            locals.noVideosFound,
-            style: Theme.of(context).textTheme.bodyLarge,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Text(
+              _selectedCategory == HomeCategory.news
+                  ? 'Conecte sua conta YouTube (TV OAuth2) para carregar o feed personalizado de Notícias.'
+                  : locals.noVideosFound,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyLarge,
+            ),
           ),
         ),
       );
@@ -310,6 +345,9 @@ class _ScreenHomeState extends State<ScreenHome> {
         context,
         BlocBuilder<SubscribeBloc, SubscribeState>(
           builder: (context, subscribeState) {
+            final showSubLiveHeaders =
+                _selectedCategory == HomeCategory.live &&
+                    _subscribedLiveCount > 0;
             return ListView.separated(
               padding: const EdgeInsets.only(top: AppSpacing.sm),
               itemCount: _kioskVideos.length,
@@ -325,7 +363,7 @@ class _ScreenHomeState extends State<ScreenHome> {
                 final isSubscribed = subscribeState.subscribedChannels
                     .any((channel) => channel.id == channelId);
 
-                return GestureDetector(
+                final card = GestureDetector(
                   key: ValueKey('kiosk_${_selectedCategory.name}_$videoId'),
                   onTap: () {
                     context.read<WatchBloc>().add(
@@ -370,6 +408,32 @@ class _ScreenHomeState extends State<ScreenHome> {
                     },
                   ),
                 );
+
+                if (showSubLiveHeaders && index == 0) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const _LiveSectionHeader(
+                        icon: Icons.sensors_rounded,
+                        label: 'Ao vivo nos seus canais',
+                      ),
+                      card,
+                    ],
+                  );
+                }
+                if (showSubLiveHeaders && index == _subscribedLiveCount) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const _LiveSectionHeader(
+                        icon: Icons.explore_outlined,
+                        label: 'Recomendadas para você',
+                      ),
+                      card,
+                    ],
+                  );
+                }
+                return card;
               },
             );
           },
@@ -759,6 +823,38 @@ class _ScreenHomeState extends State<ScreenHome> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _LiveSectionHeader extends StatelessWidget {
+  const _LiveSectionHeader({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.sm,
+        AppSpacing.lg,
+        AppSpacing.sm,
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: scheme.error),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+        ],
       ),
     );
   }

@@ -98,6 +98,71 @@ class SmartTubeAccountClient(
         return gson.toJson(out)
     }
 
+    /**
+     * Fetches a personalized YouTube TV topic feed (e.g. `FEtopics_live`,
+     * `FEtopics_gaming`, `FEtopics_news`) authenticated via TV OAuth2 — matching
+     * MeeTube's `BrowseService2.getLive()` / `getGaming()` / `getNews()`.
+     *
+     * When [includeSubscribedLive] is true, active live streams (`isLive == true`)
+     * from `FEsubscriptions` are fetched best-effort and placed at the top,
+     * returning `subscribedLiveCount` so Flutter can render a dedicated header.
+     */
+    fun getTopicFeed(browseId: String, includeSubscribedLive: Boolean = false): String {
+        val videos = JsonArray()
+        val seen = HashSet<String>()
+        var subscribedLiveCount = 0
+
+        if (includeSubscribedLive) {
+            runCatching {
+                val subsBody = tvBrowseContext().apply {
+                    addProperty("browseId", "FEsubscriptions")
+                }
+                val subsRoot = postInnerTube("browse", subsBody, useWebClient = false)
+                val allSubs = JsonArray()
+                val subsSeen = HashSet<String>()
+                collectVideos(subsRoot, allSubs, subsSeen, includeTileVideos = true)
+                for (el in allSubs) {
+                    val obj = el.asJsonObject
+                    val isLive = obj.get("isLive")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
+                    val id = obj.str("videoId")
+                    if (isLive && !id.isNullOrBlank() && seen.add(id)) {
+                        videos.add(obj)
+                        subscribedLiveCount++
+                    }
+                }
+            }.onFailure {
+                Log.w(TAG, "TV subscribed live supplement failed: ${it.message}")
+            }
+        }
+
+        val topicBody = tvBrowseContext().apply {
+            addProperty("browseId", browseId)
+        }
+        val topicRoot = postInnerTube("browse", topicBody, useWebClient = false)
+        val topicItems = JsonArray()
+        val topicSeen = HashSet<String>()
+        collectVideos(topicRoot, topicItems, topicSeen, includeTileVideos = true)
+        for (el in topicItems) {
+            val obj = el.asJsonObject
+            val id = obj.str("videoId")
+            if (!id.isNullOrBlank() && seen.add(id)) {
+                videos.add(obj)
+            }
+        }
+
+        enrichVideosWithChannelMeta(videos)
+
+        val out = JsonObject().apply {
+            add("videos", videos)
+            addProperty("subscribedLiveCount", subscribedLiveCount)
+        }
+        Log.d(
+            TAG,
+            "TV getTopicFeed($browseId) -> total=${videos.size()}, subLive=$subscribedLiveCount",
+        )
+        return gson.toJson(out)
+    }
+
     // --- Shorts ---------------------------------------------------------------
 
     /**
