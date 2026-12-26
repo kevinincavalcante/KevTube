@@ -43,6 +43,7 @@ class _ScreenHomeState extends State<ScreenHome> {
   Object? _kioskError;
   List<NewPipeTrendingResp> _kioskVideos = [];
   int _subscribedLiveCount = 0;
+  bool _tvSignedIn = false;
   bool _onboardingChecked = false;
 
   @override
@@ -101,13 +102,13 @@ class _ScreenHomeState extends State<ScreenHome> {
     try {
       List<NewPipeTrendingResp> videos = const [];
       int subLiveCount = 0;
+      final tvSignedIn = await SmartTubeChannel.getTvAuthStatus();
 
       // Prefer authenticated YouTube TV OAuth2 topic feeds (matching MeeTube's
       // BrowseService2 FEtopics_live / FEtopics_gaming / FEtopics_news) so the
       // Live/News/Gaming tabs reflect the user's account instead of an
       // anonymous region-only kiosk.
-      if (category.tvBrowseId != null &&
-          await SmartTubeChannel.getTvAuthStatus()) {
+      if (category.tvBrowseId != null && tvSignedIn) {
         try {
           final tvRes = await SmartTubeChannel.getTvTopicFeed(
             browseId: category.tvBrowseId!,
@@ -115,6 +116,9 @@ class _ScreenHomeState extends State<ScreenHome> {
           );
           videos = tvRes.videos;
           subLiveCount = tvRes.subscribedLiveCount;
+          debugPrint(
+            '[HomeCategory] TV feed ${category.tvBrowseId} OK: ${videos.length} videos (subLive=$subLiveCount)',
+          );
         } catch (e) {
           debugPrint(
             '[HomeCategory] TV feed failed for ${category.name} (${category.tvBrowseId}): $e',
@@ -133,6 +137,7 @@ class _ScreenHomeState extends State<ScreenHome> {
       setState(() {
         _kioskVideos = videos;
         _subscribedLiveCount = subLiveCount;
+        _tvSignedIn = tvSignedIn;
         _kioskLoading = false;
       });
     } catch (e) {
@@ -325,7 +330,7 @@ class _ScreenHomeState extends State<ScreenHome> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: Text(
-              _selectedCategory == HomeCategory.news
+              _selectedCategory == HomeCategory.news && !_tvSignedIn
                   ? 'Conecte sua conta YouTube (TV OAuth2) para carregar o feed personalizado de Notícias.'
                   : locals.noVideosFound,
               textAlign: TextAlign.center,

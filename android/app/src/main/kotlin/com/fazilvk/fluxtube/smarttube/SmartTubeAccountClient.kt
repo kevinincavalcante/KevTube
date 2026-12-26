@@ -112,6 +112,18 @@ class SmartTubeAccountClient(
         val seen = HashSet<String>()
         var subscribedLiveCount = 0
 
+        fun itemKey(obj: JsonObject): String? {
+            obj.str("videoId")?.takeIf { it.isNotBlank() }?.let { return it }
+            obj.str("_videoId")?.takeIf { it.isNotBlank() }?.let { return it }
+            val url = obj.str("url")?.takeIf { it.isNotBlank() } ?: return null
+            // collectVideos removes "_videoId" and leaves "url" (watch?v=ID or /shorts/ID).
+            val vIdx = url.indexOf("v=")
+            if (vIdx >= 0) {
+                return url.substring(vIdx + 2).substringBefore("&").takeIf { it.isNotBlank() }
+            }
+            return url.substringAfterLast("/").substringBefore("?").takeIf { it.isNotBlank() }
+        }
+
         if (includeSubscribedLive) {
             runCatching {
                 val subsBody = tvBrowseContext().apply {
@@ -124,7 +136,7 @@ class SmartTubeAccountClient(
                 for (el in allSubs) {
                     val obj = el.asJsonObject
                     val isLive = obj.get("isLive")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
-                    val id = obj.str("videoId")
+                    val id = itemKey(obj)
                     if (isLive && !id.isNullOrBlank() && seen.add(id)) {
                         videos.add(obj)
                         subscribedLiveCount++
@@ -144,7 +156,7 @@ class SmartTubeAccountClient(
         collectVideos(topicRoot, topicItems, topicSeen, includeTileVideos = true)
         for (el in topicItems) {
             val obj = el.asJsonObject
-            val id = obj.str("videoId")
+            val id = itemKey(obj)
             if (!id.isNullOrBlank() && seen.add(id)) {
                 videos.add(obj)
             }
