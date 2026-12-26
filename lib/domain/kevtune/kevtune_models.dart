@@ -45,12 +45,12 @@ class KevTuneItem {
     this.meta,
     this.saveId,
     this.saved = false,
+    this.subscribed = false,
     this.album,
     this.albumId,
     this.artistId,
     this.videoType,
   });
-
   static const int kindSong = 0;
   static const int kindCard = 1;
   static const int kindMood = 2;
@@ -76,6 +76,10 @@ class KevTuneItem {
   final String? albumId;
   final String? artistId;
   final String? videoType;
+
+  /// Account-linked artist subscription (from the artist page's header
+  /// subscribe button): drives the favorite heart on the artist page.
+  final bool subscribed;
 
   bool get isPlayable => videoId != null && videoId!.isNotEmpty;
 
@@ -131,6 +135,7 @@ class KevTuneItem {
         meta: json['meta'] as String?,
         saveId: json['saveId'] as String?,
         saved: json['saved'] == true,
+        subscribed: json['subscribed'] == true,
         album: json['album'] as String?,
         albumId: json['albumId'] as String?,
         artistId: json['artistId'] as String?,

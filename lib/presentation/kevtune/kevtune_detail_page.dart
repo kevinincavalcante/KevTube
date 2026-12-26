@@ -4,7 +4,6 @@ import 'package:fluxtube/application/settings/settings_bloc.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/player/kevtune_player_controller.dart';
 import 'package:fluxtube/core/services/futo_account_sync_service.dart';
-import 'package:fluxtube/core/services/kevtune_artist_favorites.dart';
 import 'package:fluxtube/core/services/kevtune_download_service.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
@@ -50,8 +49,11 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
   bool _showFind = false;
   String _findQuery = '';
 
-  /// InterTune's bookmarked heart: true when this artist is locally favorited.
+  /// InterTune semantics: the favorite heart is the account's subscription to
+  /// the artist's channel, so it mirrors YouTube Music both ways. State and
+  /// channel id come from the artist page's own subscribe button.
   bool _artistFavorited = false;
+  String? _artistChannelId;
 
   /// Artist pages carry a UC browse id; albums are MPRE, playlists VL/mood.
   bool get _isArtistPage => widget.browseId.startsWith('UC');
@@ -61,57 +63,33 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
     super.initState();
     _scrollController.addListener(_onScroll);
     _load();
-    _loadArtistFavoriteState();
   }
 
-  Future<void> _loadArtistFavoriteState() async {
-    if (!_isArtistPage) return;
-    await KevTuneArtistFavorites.instance.ensureLoaded();
-    if (!mounted) return;
-    setState(() {
-      _artistFavorited = KevTuneArtistFavorites.instance
-          .isFavorite(widget.browseId);
-    });
-  }
-
+  /// InterTune's Open-artist behavior: subscribe/unsubscribe the channel on
+  /// the signed-in account (Web cookies, TV OAuth2 fallback); optimistic and
+  /// reverted with a message when the account is missing or refuses.
   Future<void> _toggleArtistFavorite() async {
-    final favorites = KevTuneArtistFavorites.instance;
-    await favorites.toggle(
-      widget.browseId,
-      displayTitleForFavorite(),
-      displayArtForFavorite(),
-    );
-    if (!mounted) return;
-    setState(() {
-      _artistFavorited = favorites.isFavorite(widget.browseId);
-    });
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            _artistFavorited
-                ? 'Adicionado aos artistas da biblioteca.'
-                : 'Removido dos artistas da biblioteca.',
+    final channelId = _artistChannelId;
+    if (channelId == null) return;
+    final target = !_artistFavorited;
+    setState(() => _artistFavorited = target);
+    try {
+      await KevTuneChannel.subscribeChannel(channelId, target);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _artistFavorited = !target);
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Não foi possível favoritar: entre com sua conta YouTube para '
+              'favoritar artistas. (${e.toString()})',
+            ),
+            behavior: SnackBarBehavior.floating,
           ),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-  }
-
-  /// Metadata stored with the favorite: the loaded header wins over the
-  /// navigation hints when the browse response has arrived.
-  String displayTitleForFavorite() {
-    final head = _headerItem;
-    return (head?.title ?? widget.titleHint ?? '').trim().isNotEmpty
-        ? head?.title ?? widget.titleHint ?? ''
-        : widget.browseId;
-  }
-
-  String? displayArtForFavorite() {
-    final head = _headerItem;
-    final art = head?.art ?? widget.artHint;
-    return (art != null && art.isNotEmpty) ? art : null;
+        );
+    }
   }
 
   @override
@@ -179,6 +157,10 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
         _continuation =
             (nextToken != null && nextToken.isNotEmpty) ? nextToken : null;
         _saved = head?.saved ?? false;
+        if (_isArtistPage) {
+          _artistChannelId = head?.artistId ?? widget.browseId;
+          _artistFavorited = head?.subscribed ?? false;
+        }
         _loading = false;
       });
     } catch (e) {
@@ -595,9 +577,11 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
                                           onTap: () => _toggleSave(head.saveId!),
                                         ),
                                       ],
-                                      // InterTune's bookmarked-artist heart:
-                                      // favorites go to the library.
-                                      if (_isArtistPage) ...[
+                                      // InterTune semantics: favoriting an
+                                      // artist subscribes to the channel on
+                                      // the signed-in account.
+                                      if (_isArtistPage &&
+                                          _artistChannelId != null) ...[
                                         AppSpacing.width12,
                                         _CircleAction(
                                           icon: _artistFavorited

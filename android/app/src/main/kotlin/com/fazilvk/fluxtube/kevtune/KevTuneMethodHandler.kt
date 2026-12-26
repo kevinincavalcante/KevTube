@@ -112,6 +112,12 @@ class KevTuneMethodHandler(
                 val save = call.argument<Boolean>("save") ?: true
                 launchBool(result) { client.savePlaylist(playlistId, save) }
             }
+            "subscribeChannel" -> {
+                val channelId = call.argument<String>("channelId")
+                    ?: return result.error("MISSING_ARG", "channelId is required", null)
+                val subscribe = call.argument<Boolean>("subscribe") ?: true
+                launchBool(result) { client.subscribeChannel(channelId, subscribe) }
+            }
             // --- Offline downloads ---
             "getDownloads" -> {
                 launchString(result) { downloadStore.listDownloadsJson() }

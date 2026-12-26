@@ -914,6 +914,33 @@ class KevTuneMusicClient(
         return save
     }
 
+    /**
+     * InterTune semantics: favoriting an artist is the account's subscription
+     * to the artist's channel (InnerTube subscription/subscribe), so the heart
+     * mirrors YouTube Music both ways. TV OAuth2 falls back to its own
+     * subscription endpoint.
+     */
+    fun subscribeChannel(channelId: String, subscribe: Boolean): Boolean {
+        if (isWebSignedIn()) {
+            val body = JsonObject().apply {
+                add("channelIds", JsonArray().apply { add(channelId) })
+            }
+            post(
+                if (subscribe) "subscription/subscribe" else "subscription/unsubscribe",
+                body,
+            )
+            // The artist page caches its shelves for a few minutes: evict the
+            // channel's entries so the next open reads the new subscribed
+            // state straight from the account.
+            pageCache.entries.removeIf { it.key.startsWith("$channelId|") }
+            return subscribe
+        }
+        if (isTvSignedIn()) {
+            return tvAccountClient.setSubscribed(channelId, subscribe)
+        }
+        throw IOException("Sign in to favorite artists")
+    }
+
     fun isLiked(videoId: String): Boolean {
         if (!isWebSignedIn()) return false
         return runCatching {
@@ -1369,6 +1396,21 @@ class KevTuneMusicClient(
             likeBtn?.let {
                 it.objAt("target")?.str("playlistId")?.let { pid -> addProperty("saveId", pid) }
                 addProperty("saved", it.str("likeStatus") == "LIKE")
+            }
+            // Artist pages ship the channel subscription button in the header:
+            // its state and channel id drive the account-linked favorite heart.
+            val subscribeBtn = findFirst(
+                found.get("subscriptionButton"),
+                "subscribeButtonRenderer",
+            ) ?: findFirst(found, "subscribeButtonRenderer")
+            subscribeBtn?.let { btn ->
+                addProperty("subscribed", btn.bool("subscribed"))
+                val endpointIds = btn.objAt("subscribeEndpoint", "subscribeEndpoint")
+                    ?.getAsJsonArray("channelIds")
+                val channelId = endpointIds?.firstOrNull()
+                    ?.takeIf { it.isJsonPrimitive }?.asString
+                    ?: btn.str("channelId")
+                channelId?.let { addProperty("artistId", it) }
             }
         }
         return JsonObject().apply {

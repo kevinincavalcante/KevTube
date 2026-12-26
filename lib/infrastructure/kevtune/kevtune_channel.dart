@@ -143,8 +143,7 @@ class KevTuneChannel {
   }
 
   /// Fetches the next incremental chunk of playlist items.
-  static Future<KevTuneContinuationPage> browseContinuation(
-    String continuation,
+  static Future<KevTuneContinuationPage> browseContinuation(    String continuation,
   ) async {
     final raw = await _channel.invokeMethod<String>('browseContinuation', {
       'continuation': continuation,
@@ -240,6 +239,19 @@ class KevTuneChannel {
     return await _channel.invokeMethod<bool>('savePlaylist', {
           'playlistId': playlistId,
           'save': save,
+        }) ??
+        false;
+  }
+
+  /// Account-linked favorite: subscribes/unsubscribes the artist's channel on
+  /// the signed-in YouTube Music account (mirrors the YT Music app both ways).
+  static Future<bool> subscribeChannel(
+    String channelId,
+    bool subscribe,
+  ) async {
+    return await _channel.invokeMethod<bool>('subscribeChannel', {
+          'channelId': channelId,
+          'subscribe': subscribe,
         }) ??
         false;
   }

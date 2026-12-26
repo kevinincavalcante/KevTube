@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:fluxtube/application/settings/settings_bloc.dart';
+import 'package:fluxtube/application/subscribe/subscribe_bloc.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/kev_theme.dart';
-import 'package:fluxtube/core/services/kevtune_artist_favorites.dart';
+import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/core/services/kevtune_download_service.dart';
+import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
@@ -33,8 +37,15 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
   void initState() {
     super.initState();
     KevTuneDownloadService().ensureLoaded();
-    KevTuneArtistFavorites.instance.ensureLoaded();
     _load();
+    // Account-linked favorite artists: the heart on an artist page is the
+    // channel subscription, mirrored into the local subscriptions store by
+    // the account sync - the same store the Subscriptions screen uses.
+    final profileName =
+        context.read<SettingsBloc>().state.currentProfile;
+    BlocProvider.of<SubscribeBloc>(context)
+        .add(SubscribeEvent.getAllSubscribeList(profileName: profileName));
+    FutoAccountSyncService.instance.syncSubscriptions(context);
   }
 
   Future<void> _load() async {
@@ -202,14 +213,18 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
     );
   }
 
-  /// InterTune's Library > Artists: every locally favorited artist as a round
-  /// avatar row, rendered straight from the stored metadata (no network).
+  /// InterTune's Library > Artists, but account-linked: the rows come from the
+  /// channel subscriptions the signed-in account holds (the same state the
+  /// KevTube subscriptions screen syncs), not from a phone-only bookmark.
   Widget _buildFavoriteArtistsRow(BuildContext context) {
-    final favorites = KevTuneArtistFavorites.instance;
-    return ListenableBuilder(
-      listenable: favorites,
-      builder: (context, _) {
-        final artists = favorites.favorites;
+    return BlocBuilder<SubscribeBloc, SubscribeState>(
+      builder: (context, subscribeState) {
+        final artists = subscribeState.subscribedChannels
+            .where((channel) => channel.id.isNotEmpty)
+            .toList()
+          ..sort((a, b) => a.channelName
+              .toLowerCase()
+              .compareTo(b.channelName.toLowerCase()));
         if (artists.isEmpty) return const SizedBox.shrink();
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -244,8 +259,8 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
                         MaterialPageRoute(
                           builder: (_) => KevTuneDetailPage(
                             browseId: artist.id,
-                            titleHint: artist.name,
-                            artHint: artist.art,
+                            titleHint: artist.channelName,
+                            artHint: artist.avatarUrl,
                           ),
                         ),
                       );
@@ -255,14 +270,14 @@ class _KevTuneLibraryPageState extends State<KevTuneLibraryPage> {
                       child: Column(
                         children: [
                           KevTuneArt(
-                            url: artist.art,
+                            url: artist.avatarUrl,
                             width: 72,
                             height: 72,
                             round: true,
                           ),
                           AppSpacing.height4,
                           Text(
-                            artist.name,
+                            artist.channelName,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
