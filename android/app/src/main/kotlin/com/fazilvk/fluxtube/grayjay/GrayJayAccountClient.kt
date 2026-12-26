@@ -229,10 +229,14 @@ class GrayJayAccountClient(
 
     private fun parseNotification(renderer: JsonObject): JsonObject? {
         val message = readText(renderer.get("shortMessage")) ?: return null
+        val notificationId = renderer.get("notificationId")?.takeIf { it.isJsonPrimitive }?.asString
         val timeText = readText(renderer.get("sentTimeText")).orEmpty()
         val avatar = bestThumbnail(renderer.getAsJsonObject("thumbnail"))
         val thumb = bestThumbnail(renderer.getAsJsonObject("videoThumbnail"))
         val unread = renderer.get("read")?.takeIf { it.isJsonPrimitive }?.asBoolean == false
+        val recordParams = findFirstObject(renderer, "recordNotificationInteractionsEndpoint")
+            ?.get("serializedInteractionsRequest")?.takeIf { it.isJsonPrimitive }?.asString
+            ?: renderer.get("serializedRecordInteractionsRequest")?.takeIf { it.isJsonPrimitive }?.asString
 
         val endpoint = renderer.getAsJsonObject("navigationEndpoint")
         var videoId: String? = null
@@ -300,7 +304,14 @@ class GrayJayAccountClient(
             }
         }
 
+        val commentId = Regex("[?&]lc=([\\w.-]+)").find(webUrl)?.groupValues?.get(1)
+            ?: endpoint?.getAsJsonObject("getCommentsFromInboxCommand")
+                ?.get("commentId")?.takeIf { it.isJsonPrimitive }?.asString
+
         return JsonObject().apply {
+            if (!notificationId.isNullOrBlank()) addProperty("notificationId", notificationId)
+            if (!recordParams.isNullOrBlank()) addProperty("recordParams", recordParams)
+            if (!commentId.isNullOrBlank()) addProperty("commentId", commentId)
             addProperty("text", message)
             addProperty("time", timeText)
             if (!avatar.isNullOrBlank()) addProperty("avatar", avatar)
@@ -312,6 +323,21 @@ class GrayJayAccountClient(
             if (!postChannelId.isNullOrBlank()) addProperty("postChannelId", postChannelId)
             if (!postId.isNullOrBlank()) addProperty("postId", postId)
         }
+    }
+
+    /**
+     * Best-effort server-side interaction ping so YouTube marks the item read
+     * when the renderer provided a `serializedInteractionsRequest` token.
+     */
+    fun markNotificationRead(recordParams: String?): Boolean {
+        if (!authStore.isLoggedIn() || recordParams.isNullOrBlank()) return false
+        return runCatching {
+            val body = baseContext().apply {
+                addProperty("serializedRecordNotificationInteractionsRequest", recordParams)
+            }
+            postInnerTube("notification/record_interactions", body)
+            true
+        }.getOrDefault(false)
     }
 
     private fun postInnerTube(endpoint: String, bodyJson: JsonObject): JsonObject {

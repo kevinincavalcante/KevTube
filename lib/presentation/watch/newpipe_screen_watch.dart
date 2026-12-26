@@ -26,10 +26,12 @@ class NewPipeScreenWatch extends StatefulWidget {
     super.key,
     required this.id,
     required this.channelId,
+    this.openComments = false,
   });
 
   final String id;
   final String channelId;
+  final bool openComments;
 
   @override
   State<NewPipeScreenWatch> createState() => _NewPipeScreenWatchState();
@@ -43,6 +45,7 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
   // Track the video ID for which the player is shown
   String? _playerVideoId;
   String? _autoRetriedVideoId;
+  bool _openedInitialComments = false;
   void _enterAppPipAndPop() {
     GlobalPlayerController().enterPipMode();
     BlocProvider.of<WatchBloc>(context).add(WatchEvent.togglePip(value: true));
@@ -95,6 +98,7 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
       setState(() {
         _showPlayer = false;
         _playerVideoId = null;
+        _openedInitialComments = false;
       });
       _initializeVideo();
     }
@@ -261,6 +265,22 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                     current.isMoreNewPipeCommentsFetchCompleted ||
                 previous.sponsorSegments != current.sponsorSegments,
             builder: (context, state) {
+              if (widget.openComments &&
+                  !_openedInitialComments &&
+                  state.fetchNewPipeWatchInfoStatus == ApiStatus.loaded &&
+                  state.newPipeWatchResp.id == widget.id) {
+                _openedInitialComments = true;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  final watchBloc = BlocProvider.of<WatchBloc>(context);
+                  if (!watchBloc.state.isTapComments) {
+                    if (watchBloc.state.isDescriptionTapped) {
+                      watchBloc.add(WatchEvent.tapDescription());
+                    }
+                    watchBloc.add(WatchEvent.getNewPipeComments(id: widget.id));
+                  }
+                });
+              }
               return BlocBuilder<SavedBloc, SavedState>(
                 buildWhen: (previous, current) =>
                     previous.videoInfo?.id != current.videoInfo?.id ||

@@ -12,10 +12,12 @@ class ScreenWatch extends StatelessWidget {
     super.key,
     required this.id,
     required this.channelId,
+    this.openComments = false,
   });
 
   final String id;
   final String channelId;
+  final bool openComments;
 
   @override
   Widget build(BuildContext context) {
@@ -28,6 +30,7 @@ class ScreenWatch extends StatelessWidget {
         return NewPipeScreenWatch(
           id: id,
           channelId: channelId,
+          openComments: openComments,
         );
       } else if (ytService == YouTubeServices.piped.name) {
         return PipedScreenWatch(

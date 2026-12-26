@@ -13,6 +13,9 @@ import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
 /// `notification/get_notification_menu` (via Web cookies + `SAPISIDHASH`).
 class YouTubeNotificationItem {
   const YouTubeNotificationItem({
+    this.notificationId,
+    this.recordParams,
+    this.commentId,
     required this.text,
     this.time = '',
     this.avatar,
@@ -25,6 +28,9 @@ class YouTubeNotificationItem {
     this.postId,
   });
 
+  final String? notificationId;
+  final String? recordParams;
+  final String? commentId;
   final String text;
   final String time;
   final String? avatar;
@@ -36,8 +42,32 @@ class YouTubeNotificationItem {
   final String? postChannelId;
   final String? postId;
 
+  String get readKey =>
+      (notificationId != null && notificationId!.isNotEmpty)
+          ? 'id:$notificationId'
+          : 'tx:${videoId ?? postChannelId ?? ''}|$text';
+
+  YouTubeNotificationItem copyWith({bool? unread}) => YouTubeNotificationItem(
+        notificationId: notificationId,
+        recordParams: recordParams,
+        commentId: commentId,
+        text: text,
+        time: time,
+        avatar: avatar,
+        thumb: thumb,
+        unread: unread ?? this.unread,
+        comment: comment,
+        mention: mention,
+        videoId: videoId,
+        postChannelId: postChannelId,
+        postId: postId,
+      );
+
   factory YouTubeNotificationItem.fromJson(Map<String, dynamic> json) =>
       YouTubeNotificationItem(
+        notificationId: json['notificationId'] as String?,
+        recordParams: json['recordParams'] as String?,
+        commentId: json['commentId'] as String?,
         text: (json['text'] as String?) ?? '',
         time: (json['time'] as String?) ?? '',
         avatar: json['avatar'] as String?,
@@ -178,6 +208,23 @@ class GrayJayChannel {
     if (raw == null) return const YouTubeNotificationsPage();
     final json = jsonDecode(raw) as Map<String, dynamic>;
     return YouTubeNotificationsPage.fromJson(json);
+  }
+
+  /// Best-effort ping to mark a notification read on YouTube when the item
+  /// carries a `recordParams` token.
+  static Future<bool> markNotificationRead(String? recordParams) async {
+    if (!Platform.isAndroid || recordParams == null || recordParams.isEmpty) {
+      return false;
+    }
+    try {
+      return await _channel.invokeMethod<bool>(
+            'markNotificationRead',
+            {'recordParams': recordParams},
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Adds or removes [videoId] in a YouTube account playlist (e.g. `WL` or

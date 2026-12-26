@@ -5,6 +5,7 @@ import 'package:fluxtube/core/kev_theme.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/widgets/thumbnail_image.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 enum _NotificationFilter { all, comments, mentions }
 
@@ -20,10 +21,14 @@ class ScreenNotifications extends StatefulWidget {
 }
 
 class _ScreenNotificationsState extends State<ScreenNotifications> {
+  static const _readPrefsKey = 'kevtube_read_notifications';
+  static const _maxStoredReadKeys = 300;
+
   final ScrollController _scrollController = ScrollController();
 
   List<YouTubeNotificationItem> _items = const [];
   final Set<String> _seenTokens = {};
+  final Set<String> _readKeys = {};
   String? _nextToken;
   bool _loading = true;
   bool _loadingMore = false;
@@ -36,7 +41,77 @@ class _ScreenNotificationsState extends State<ScreenNotifications> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
-    _load(reset: true);
+    _init();
+  }
+
+  Future<void> _init() async {
+    await _loadReadKeys();
+    if (!mounted) return;
+    await _load(reset: true);
+  }
+
+  Future<void> _loadReadKeys() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_readPrefsKey) ?? const [];
+      _readKeys
+        ..clear()
+        ..addAll(saved);
+    } catch (_) {
+      // Best effort local read state.
+    }
+  }
+
+  Future<void> _saveReadKeys() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = _readKeys.toList();
+      final trimmed = list.length > _maxStoredReadKeys
+          ? list.sublist(list.length - _maxStoredReadKeys)
+          : list;
+      await prefs.setStringList(_readPrefsKey, trimmed);
+    } catch (_) {
+      // Best effort.
+    }
+  }
+
+  YouTubeNotificationItem _applyLocalReadState(YouTubeNotificationItem item) {
+    if (item.unread && _readKeys.contains(item.readKey)) {
+      return item.copyWith(unread: false);
+    }
+    return item;
+  }
+
+  void _markAsRead(YouTubeNotificationItem item) {
+    final key = item.readKey;
+    final changed = item.unread || !_readKeys.contains(key);
+    if (changed) {
+      _readKeys.add(key);
+      _saveReadKeys();
+      setState(() {
+        _items = _items
+            .map((e) => e.readKey == key ? e.copyWith(unread: false) : e)
+            .toList(growable: false);
+      });
+    }
+    if (item.recordParams != null && item.recordParams!.isNotEmpty) {
+      GrayJayChannel.markNotificationRead(item.recordParams);
+    }
+  }
+
+  void _markAllAsRead() {
+    final unread = _items.where((e) => e.unread).toList(growable: false);
+    if (unread.isEmpty) return;
+    for (final item in unread) {
+      _readKeys.add(item.readKey);
+      if (item.recordParams != null && item.recordParams!.isNotEmpty) {
+        GrayJayChannel.markNotificationRead(item.recordParams);
+      }
+    }
+    _saveReadKeys();
+    setState(() {
+      _items = _items.map((e) => e.copyWith(unread: false)).toList(growable: false);
+    });
   }
 
   @override
@@ -79,10 +154,11 @@ class _ScreenNotificationsState extends State<ScreenNotifications> {
       if (next != null && (next.isEmpty || !_seenTokens.add(next))) {
         next = null;
       }
+      final mapped = page.items.map(_applyLocalReadState).toList();
       setState(() {
         _needsWebLogin = page.needsWebLogin;
-        _items = reset ? page.items : [..._items, ...page.items];
-        _nextToken = page.items.isEmpty ? null : next;
+        _items = reset ? mapped : [..._items, ...mapped];
+        _nextToken = mapped.isEmpty ? null : next;
         _loading = false;
         _loadingMore = false;
       });
@@ -157,6 +233,7 @@ class _ScreenNotificationsState extends State<ScreenNotifications> {
   }
 
   void _openItem(YouTubeNotificationItem item) {
+    _markAsRead(item);
     final vid = item.videoId;
     if (vid != null && vid.isNotEmpty) {
       context.pushNamed(
@@ -166,6 +243,9 @@ class _ScreenNotificationsState extends State<ScreenNotifications> {
           'channelId': item.postChannelId?.isNotEmpty == true
               ? item.postChannelId!
               : 'unknown',
+        },
+        queryParameters: {
+          if (item.comment) 'openComments': '1',
         },
       );
       return;
@@ -192,6 +272,14 @@ class _ScreenNotificationsState extends State<ScreenNotifications> {
         ),
         backgroundColor: bg,
         surfaceTintColor: Colors.transparent,
+        actions: [
+          if (_items.any((e) => e.unread))
+            IconButton(
+              tooltip: 'Marcar todas como lidas',
+              onPressed: _markAllAsRead,
+              icon: const Icon(Icons.done_all_rounded),
+            ),
+        ],
       ),
       body: Column(
         children: [

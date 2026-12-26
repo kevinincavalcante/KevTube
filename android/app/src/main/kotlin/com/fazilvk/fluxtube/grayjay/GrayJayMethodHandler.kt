@@ -147,6 +147,10 @@ class GrayJayMethodHandler(private val activity: Activity) : MethodChannel.Metho
                 val ctoken = call.argument<String>("ctoken")
                 launchString(result) { accountClient.getNotifications(ctoken) }
             }
+            "markNotificationRead" -> {
+                val recordParams = call.argument<String>("recordParams")
+                launchBool(result) { accountClient.markNotificationRead(recordParams) }
+            }
             "getLastError" -> result.success(engine.getLastError())
             else -> result.notImplemented()
         }

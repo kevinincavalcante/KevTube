@@ -36,9 +36,12 @@ final GoRouter router = GoRouter(
           name: 'watch',
           path: 'watch/:videoId/:channelId',
           builder: (BuildContext context, GoRouterState state) {
+            final openComments =
+                state.uri.queryParameters['openComments'] == '1';
             return ScreenWatch(
               id: state.pathParameters['videoId']!,
               channelId: state.pathParameters['channelId']!,
+              openComments: openComments,
             );
           },
         ),
