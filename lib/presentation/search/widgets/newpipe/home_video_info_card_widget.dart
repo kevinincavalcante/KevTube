@@ -92,7 +92,13 @@ class NewPipeSearchVideoInfoCardWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     final locals = S.of(context);
     final bool isLive = cardInfo?.isLive ?? false;
-    final String duration = formatDuration(isLive ? -1 : cardInfo?.duration);
+    final int? rawDuration = cardInfo?.duration;
+    final bool hasDuration = !isLive && rawDuration != null && rawDuration > 0;
+    final String? durationLabel =
+        isLive ? locals.live : (hasDuration ? formatDuration(rawDuration) : null);
+    final bool hasViews = (cardInfo?.viewCount ?? -1) >= 0;
+    final String rawDate = cardInfo?.uploadDate ?? '';
+    final bool hasDate = rawDate.isNotEmpty && rawDate != locals.noUploadDate;
     final thumbnailUrl = cardInfo?.thumbnailUrl;
     return Padding(
       padding: const EdgeInsets.only(top: 5, left: 20, right: 20, bottom: 10),
@@ -121,21 +127,24 @@ class NewPipeSearchVideoInfoCardWidget extends StatelessWidget {
                       width: double.infinity,
                       height: 230,
                     ),
-                    // Duration badge (bottom right)
-                    Positioned(
-                      bottom: 8,
-                      right: 8,
-                      child: Container(
-                        color: duration == "Live"
-                            ? Theme.of(context).colorScheme.error
-                            : Colors.black87,
-                        padding: const EdgeInsets.only(right: 5, left: 5),
-                        child: Text(
-                          duration,
-                          style: const TextStyle(color: Colors.white),
+                    // Duration / Live badge (bottom right) — never render
+                    // "Live" for unknown (-1/null) duration when !isLive.
+                    if (durationLabel != null)
+                      Positioned(
+                        bottom: 8,
+                        right: 8,
+                        child: Container(
+                          color: isLive
+                              ? Theme.of(context).colorScheme.error
+                              : Colors.black87,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          child: Text(
+                            durationLabel,
+                            style: const TextStyle(color: Colors.white),
+                          ),
                         ),
                       ),
-                    ),
                     // Content availability badge (top left)
                     if (cardInfo?.contentAvailability != null)
                       Positioned(
@@ -158,15 +167,16 @@ class NewPipeSearchVideoInfoCardWidget extends StatelessWidget {
                   caption: cardInfo?.name ?? locals.noVideoTitle,
                 ),
 
-                kHeightBox5,
+                if (hasViews || hasDate) ...[
+                  kHeightBox5,
+                  // * views row
+                  ViewRowWidget(
+                    views: cardInfo?.viewCount ?? -1,
+                    uploadedDate: cardInfo?.uploadDate ?? locals.noUploadDate,
+                  ),
+                ],
 
-                // * views row
-                ViewRowWidget(
-                  views: cardInfo?.viewCount ?? 0,
-                  uploadedDate: cardInfo?.uploadDate ?? locals.noUploadDate,
-                ),
-
-                kHeightBox10,
+                if (subscribeRowVisible) kHeightBox10,
 
                 // * channel info row
                 subscribeRowVisible

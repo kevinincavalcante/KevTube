@@ -1030,8 +1030,11 @@ class _SavedVideoCard extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final locals = S.of(context);
-    final duration = formatDuration(video.isLive == true ? -1 : video.duration);
-    final isLive = duration == "Live";
+    final isLive = video.isLive == true;
+    final rawDuration = video.duration;
+    final hasDuration = !isLive && rawDuration != null && rawDuration > 0;
+    final duration =
+        isLive ? locals.live : (hasDuration ? formatDuration(rawDuration) : null);
     final progress = video.duration != null &&
             video.duration! > 0 &&
             video.playbackPosition != null
@@ -1135,29 +1138,30 @@ class _SavedVideoCard extends StatelessWidget {
                           ThumbnailImage.small(url: video.thumbnail!),
 
                         // Duration badge
-                        Positioned(
-                          bottom: AppSpacing.xs,
-                          right: AppSpacing.xs,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.xs,
-                              vertical: AppSpacing.xxs,
-                            ),
-                            decoration: BoxDecoration(
-                              color:
-                                  isLive ? AppColors.youtubeRed : kBlackColor,
-                              borderRadius: AppRadius.borderXs,
-                            ),
-                            child: Text(
-                              duration,
-                              style: const TextStyle(
-                                color: kWhiteColor,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
+                        if (duration != null)
+                          Positioned(
+                            bottom: AppSpacing.xs,
+                            right: AppSpacing.xs,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.xs,
+                                vertical: AppSpacing.xxs,
+                              ),
+                              decoration: BoxDecoration(
+                                color:
+                                    isLive ? AppColors.youtubeRed : kBlackColor,
+                                borderRadius: AppRadius.borderXs,
+                              ),
+                              child: Text(
+                                duration,
+                                style: const TextStyle(
+                                  color: kWhiteColor,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                ),
                               ),
                             ),
                           ),
-                        ),
 
                         // Progress bar
                         if (progress > 0 && !isLive)

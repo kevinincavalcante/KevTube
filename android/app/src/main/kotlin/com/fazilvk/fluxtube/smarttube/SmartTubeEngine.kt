@@ -199,7 +199,7 @@ class SmartTubeEngine(private val appContext: Context) {
             val id = item.id.trim()
             if (id.length != 11 || item.kind in setOf("channel", "playlist", "post")) return
             if (!seen.add(id)) return
-            val isShort = item.kind == "short" || item.kind == "shorts"
+            val isShort = isShortKind(item.kind)
             videos.add(
                 JsonObject().apply {
                     putStr(
@@ -339,12 +339,20 @@ class SmartTubeEngine(private val appContext: Context) {
         val page = result.value!!
         val items = JsonArray()
         val seen = HashSet<String>()
+        val kindCounts = LinkedHashMap<String, Int>()
         fun addItem(item: MediaItem) {
             val id = item.id.trim()
             if (id.isEmpty() || item.kind == "post") return
-            if (!seen.add("${item.kind}:$id")) return
+            val bucket = when (item.kind) {
+                "channel" -> "c"
+                "playlist" -> "p"
+                else -> "v"
+            }
+            if (!seen.add("$bucket:$id")) return
             val obj = searchItemJson(item) ?: return
             items.add(obj)
+            val k = item.kind.orEmpty().ifBlank { "unknown" }
+            kindCounts[k] = (kindCounts[k] ?: 0) + 1
         }
         for (item in page.items) addItem(item)
         for (group in page.groups) {
@@ -360,7 +368,7 @@ class SmartTubeEngine(private val appContext: Context) {
         Log.d(
             TAG,
             "search(${query.take(32)}, filter=$filter, page=${rawContinuation != null}) " +
-                "-> ${items.size()} items in ${System.currentTimeMillis() - started}ms",
+                "-> ${items.size()} items $kindCounts in ${System.currentTimeMillis() - started}ms",
         )
         return gson.toJson(root)
     }
@@ -564,7 +572,7 @@ class SmartTubeEngine(private val appContext: Context) {
             }
             else -> {
                 if (item.id.length != 11) return null
-                val isShort = item.kind == "shorts"
+                val isShort = isShortKind(item.kind)
                 JsonObject().apply {
                     putStr(
                         "url",
@@ -583,7 +591,11 @@ class SmartTubeEngine(private val appContext: Context) {
                         item.channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" },
                     )
                     putStr("uploaderAvatarUrl", normalizeImageUrl(item.authorThumbnail))
-                    putNum("duration", parseDurationText(item.duration) ?: -1)
+                    // Only emit positive durations; omitting unknown duration keeps
+                    // consumers from mistaking -1 (the old sentinel) for a live stream.
+                    parseDurationText(item.duration)?.takeIf { it > 0 }?.let {
+                        putNum("duration", it)
+                    }
                     putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
                     putDate("uploadDate", item.published)
                     putBool("isLive", item.live)
@@ -592,6 +604,11 @@ class SmartTubeEngine(private val appContext: Context) {
                 }
             }
         }
+    }
+
+    private fun isShortKind(kind: String?): Boolean {
+        val k = kind?.lowercase(Locale.US) ?: return false
+        return k == "short" || k == "shorts" || k == "reel"
     }
 
     // --- Stream resolution ---------------------------------------------------
@@ -1006,7 +1023,7 @@ class SmartTubeEngine(private val appContext: Context) {
                     putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
                     putDate("uploadDate", item.published)
                     putBool("isLive", item.live)
-                    putBool("isShort", item.kind == "shorts")
+                    putBool("isShort", isShortKind(item.kind))
                     putStr("contentAvailability", "AVAILABLE")
                 })
             }
@@ -1445,7 +1462,7 @@ class SmartTubeEngine(private val appContext: Context) {
                 putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
                 putDate("uploadDate", item.published)
                 putBool("isLive", item.live)
-                putBool("isShort", item.kind == "shorts")
+                putBool("isShort", isShortKind(item.kind))
                 putStr("contentAvailability", "AVAILABLE")
             })
         }

@@ -6,6 +6,7 @@ import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/colors.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/enums.dart';
+import 'package:fluxtube/domain/search/models/newpipe/newpipe_search_resp.dart';
 import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
 import 'package:fluxtube/generated/l10n.dart';
@@ -22,12 +23,14 @@ class NewPipeSearchResultSection extends StatefulWidget {
     required this.state,
     required this.searchQuery,
     this.filter = "all",
+    this.onFilterSelected,
   });
 
   final S locals;
   final SearchState state;
   final String searchQuery;
   final String filter;
+  final ValueChanged<String>? onFilterSelected;
 
   @override
   State<NewPipeSearchResultSection> createState() =>
@@ -36,6 +39,8 @@ class NewPipeSearchResultSection extends StatefulWidget {
 
 class _NewPipeSearchResultSectionState
     extends State<NewPipeSearchResultSection> {
+  static const int _leadRegularCount = 2;
+
   late ScrollController _scrollController;
 
   @override
@@ -67,8 +72,139 @@ class _NewPipeSearchResultSectionState
     }
   }
 
+  bool _isShortItem(NewPipeSearchItem item) {
+    if (item.type != 'STREAM') return false;
+    return item.isShort == true || (item.url?.contains('/shorts/') ?? false);
+  }
+
+  List<ShortItem> _toShortItems(List<NewPipeSearchItem> shorts) {
+    return shorts.map((s) {
+      final url = s.url ?? '';
+      final videoId = url.contains('/shorts/')
+          ? url.split('/shorts/').last.split('?').first.split('/').first
+          : s.videoId ?? url.split('v=').last.split('&').first;
+      return ShortItem(
+        id: videoId,
+        title: s.name,
+        thumbnailUrl: s.thumbnailUrl,
+        uploaderName: s.uploaderName,
+        uploaderAvatar: s.uploaderAvatarUrl,
+        uploaderId: s.uploaderUrl?.split('/').last,
+        viewCount: s.viewCount,
+        duration: s.duration,
+        uploaderVerified: s.uploaderVerified,
+      );
+    }).toList();
+  }
+
+  Widget _buildRegularItem(
+    BuildContext context,
+    NewPipeSearchItem result,
+    SubscribeState subscribeState,
+  ) {
+    if (result.type == "CHANNEL") {
+      final channelId = result.channelId ?? result.url?.split("/").last ?? '';
+      final isSubscribed = subscribeState.subscribedChannels
+          .any((channel) => channel.id == channelId);
+      return ChannelWidget(
+        key: ValueKey('channel_$channelId'),
+        channelName: result.name,
+        isVerified: result.isVerified,
+        subscriberCount: result.subscriberCount,
+        thumbnail: result.thumbnailUrl,
+        isSubscribed: isSubscribed,
+        channelId: channelId,
+        locals: widget.locals,
+      );
+    } else if (result.type == "PLAYLIST") {
+      final playlistId = result.url?.split('=').last ?? '';
+      return PlaylistWidget(
+        key: ValueKey('playlist_$playlistId'),
+        playlistId: playlistId,
+        title: result.name,
+        thumbnail: result.thumbnailUrl,
+        videoCount: result.streamCount,
+        uploaderName: result.uploaderName,
+        uploaderAvatar: result.uploaderAvatarUrl,
+        onTap: () {
+          context.goNamed('playlist', pathParameters: {
+            'playlistId': playlistId,
+          });
+        },
+      );
+    } else if (result.type == "STREAM") {
+      final videoId =
+          result.videoId ?? result.url?.split('v=').last.split('&').first ?? '';
+      final channelId = result.uploaderUrl?.split("/").last ?? '';
+
+      // TV-shaped results can carry no channelId (the engine omits
+      // uploaderUrl for those). Use the same placeholder as the home feed
+      // instead of dropping the card and leaving an orphan gap.
+      if (videoId.isEmpty) {
+        return const SizedBox.shrink();
+      }
+      final routeChannelId = channelId.isEmpty ? 'unknown' : channelId;
+
+      final isSubscribed = channelId.isNotEmpty &&
+          subscribeState.subscribedChannels
+              .any((channel) => channel.id == channelId);
+      return GestureDetector(
+        key: ValueKey('video_$videoId'),
+        onTap: () {
+          BlocProvider.of<WatchBloc>(context).add(
+            WatchEvent.setSelectedVideoBasicDetails(
+              details: VideoBasicInfo(
+                id: videoId,
+                title: result.name,
+                thumbnailUrl: result.thumbnailUrl,
+                channelName: result.uploaderName,
+                channelThumbnailUrl: result.uploaderAvatarUrl,
+                channelId: routeChannelId,
+                uploaderVerified: result.uploaderVerified,
+              ),
+            ),
+          );
+          context.goNamed('watch', pathParameters: {
+            'videoId': videoId,
+            'channelId': routeChannelId,
+          });
+        },
+        child: NewPipeSearchVideoInfoCardWidget(
+          channelId: routeChannelId,
+          cardInfo: result,
+          isSubscribed: isSubscribed,
+          subscribeRowVisible: channelId.isNotEmpty,
+          onSubscribeTap: () {
+            if (isSubscribed) {
+              BlocProvider.of<SubscribeBloc>(context)
+                  .add(SubscribeEvent.deleteSubscribeInfo(id: routeChannelId));
+            } else {
+              BlocProvider.of<SubscribeBloc>(context).add(
+                SubscribeEvent.addSubscribe(
+                  channelInfo: Subscribe(
+                    id: routeChannelId,
+                    channelName:
+                        result.uploaderName ?? widget.locals.noUploaderName,
+                    isVerified: result.uploaderVerified ?? false,
+                  ),
+                ),
+              );
+            }
+          },
+        ),
+      );
+    }
+    return const SizedBox.shrink();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isLoadingMore =
+        widget.state.fetchMoreNewPipeSearchResultStatus == ApiStatus.loading;
+    final filter = widget.filter.toLowerCase();
+    final isShortsOnly = filter == 'shorts';
+    final isVideosOnly = filter == 'videos';
+
     return BlocBuilder<SubscribeBloc, SubscribeState>(
       buildWhen: (previous, current) =>
           previous.subscribedChannels != current.subscribedChannels,
@@ -93,163 +229,162 @@ class _NewPipeSearchResultSectionState
         }).toList();
 
         // Separate shorts from regular items
-        final shorts = renderable
-            .where((item) => item.type == "STREAM" && item.isShort == true)
-            .toList();
-        final regularItems = renderable
-            .where((item) => !(item.type == "STREAM" && item.isShort == true))
-            .toList();
+        final shorts = renderable.where(_isShortItem).toList();
+        final regularItems =
+            renderable.where((item) => !_isShortItem(item)).toList();
+        final shortItems = _toShortItems(shorts);
 
-        // Convert shorts to ShortItem list
-        final shortItems = shorts.map((s) {
-          final url = s.url ?? '';
-          final videoId = url.contains('/shorts/')
-              ? url.split('/shorts/').last.split('?').first.split('/').first
-              : s.videoId ?? url.split('v=').last.split('&').first;
-          return ShortItem(
-            id: videoId,
-            title: s.name,
-            thumbnailUrl: s.thumbnailUrl,
-            uploaderName: s.uploaderName,
-            uploaderAvatar: s.uploaderAvatarUrl,
-            uploaderId: s.uploaderUrl?.split('/').last,
-            viewCount: s.viewCount,
-            duration: s.duration,
-            uploaderVerified: s.uploaderVerified,
+        // Dedicated Shorts tab: 2-column vertical grid (matching meetube-ref).
+        if (isShortsOnly) {
+          if (shortItems.isEmpty) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.xl),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      CupertinoIcons.play_rectangle,
+                      size: 40,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    AppSpacing.height12,
+                    Text(
+                      'Nenhum Short encontrado nesta pesquisa.',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                    ),
+                    if (widget.onFilterSelected != null) ...[
+                      AppSpacing.height12,
+                      TextButton(
+                        onPressed: () => widget.onFilterSelected!('all'),
+                        child: Text(widget.locals.filterAll),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          }
+
+          return CustomScrollView(
+            controller: _scrollController,
+            scrollCacheExtent: const ScrollCacheExtent.pixels(500),
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.lg,
+                  vertical: AppSpacing.sm,
+                ),
+                sliver: SliverGrid.builder(
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                    childAspectRatio: 9 / 15,
+                  ),
+                  itemCount: shortItems.length,
+                  itemBuilder: (context, index) {
+                    return _ShortCard(
+                      short: shortItems[index],
+                      fillParent: true,
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => ScreenShorts(
+                            shorts: shortItems,
+                            initialIndex: index,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              if (isLoadingMore)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.lg),
+                    child: cIndicator(context),
+                  ),
+                ),
+            ],
           );
-        }).toList();
+        }
+
+        // In "Tudo", keep the top full results first for better relevance
+        // (matching meetube-ref), then show the Shorts shelf, then the rest
+        // under a clear "Vídeos" header. In "Vídeos", hide Shorts completely.
+        final showShortsShelf = !isVideosOnly && shortItems.isNotEmpty;
+        final leadCount = showShortsShelf
+            ? regularItems.length.clamp(0, _leadRegularCount)
+            : regularItems.length;
+        final leadItems = regularItems.sublist(0, leadCount);
+        final restItems = regularItems.sublist(leadCount);
 
         return CustomScrollView(
           controller: _scrollController,
           scrollCacheExtent: const ScrollCacheExtent.pixels(500),
           slivers: [
-            // Shorts section (horizontal scrollable)
-            if (shortItems.isNotEmpty)
+            if (leadItems.isNotEmpty)
+              SliverList.separated(
+                separatorBuilder: (_, __) => const SizedBox(height: 12),
+                itemCount: leadItems.length,
+                itemBuilder: (context, index) =>
+                    _buildRegularItem(context, leadItems[index], subscribeState),
+              ),
+
+            if (showShortsShelf)
               SliverToBoxAdapter(
-                child: _ShortsSection(
-                  shorts: shortItems,
-                  locals: widget.locals,
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    top: leadItems.isNotEmpty ? AppSpacing.md : 0,
+                  ),
+                  child: _ShortsSection(
+                    shorts: shortItems,
+                    locals: widget.locals,
+                    onSeeAll: widget.onFilterSelected != null
+                        ? () => widget.onFilterSelected!('shorts')
+                        : null,
+                  ),
                 ),
               ),
 
-            // Regular items list
-            SliverList.separated(
-              separatorBuilder: (context, index) => const SizedBox(height: 12),
-              itemBuilder: (context, index) {
-                  if (index < regularItems.length) {
-                    final result = regularItems[index];
-
-                    if (result.type == "CHANNEL") {
-                      final channelId =
-                          result.channelId ?? result.url?.split("/").last ?? '';
-                      final isSubscribed = subscribeState.subscribedChannels
-                          .any((channel) => channel.id == channelId);
-                      return ChannelWidget(
-                        key: ValueKey('channel_$channelId'),
-                        channelName: result.name,
-                        isVerified: result.isVerified,
-                        subscriberCount: result.subscriberCount,
-                        thumbnail: result.thumbnailUrl,
-                        isSubscribed: isSubscribed,
-                        channelId: channelId,
-                        locals: widget.locals,
-                      );
-                    } else if (result.type == "PLAYLIST") {
-                      final playlistId = result.url?.split('=').last ?? '';
-                      return PlaylistWidget(
-                        key: ValueKey('playlist_$playlistId'),
-                        playlistId: playlistId,
-                        title: result.name,
-                        thumbnail: result.thumbnailUrl,
-                        videoCount: result.streamCount,
-                        uploaderName: result.uploaderName,
-                        uploaderAvatar: result.uploaderAvatarUrl,
-                        onTap: () {
-                          context.goNamed('playlist', pathParameters: {
-                            'playlistId': playlistId,
-                          });
-                        },
-                      );
-                    } else if (result.type == "STREAM") {
-                      final videoId = result.videoId ??
-                          result.url?.split('v=').last.split('&').first ??
-                          '';
-                      final channelId =
-                          result.uploaderUrl?.split("/").last ?? '';
-
-                      // TV-shaped results can carry no channelId (the
-                      // engine omits uploaderUrl for those). The watch
-                      // route still needs a non-empty segment: use the
-                      // same placeholder as the home feed instead of
-                      // dropping the card and leaving an orphan gap.
-                      if (videoId.isEmpty) {
-                        return const SizedBox.shrink();
-                      }
-                      final routeChannelId =
-                          channelId.isEmpty ? 'unknown' : channelId;
-
-                      final isSubscribed = channelId.isNotEmpty &&
-                          subscribeState.subscribedChannels
-                              .any((channel) => channel.id == channelId);
-                      return GestureDetector(
-                        key: ValueKey('video_$videoId'),
-                        onTap: () {
-                          BlocProvider.of<WatchBloc>(context).add(
-                            WatchEvent.setSelectedVideoBasicDetails(
-                              details: VideoBasicInfo(
-                                id: videoId,
-                                title: result.name,
-                                thumbnailUrl: result.thumbnailUrl,
-                                channelName: result.uploaderName,
-                                channelThumbnailUrl: result.uploaderAvatarUrl,
-                                channelId: routeChannelId,
-                                uploaderVerified: result.uploaderVerified,
-                              ),
-                            ),
-                          );
-                          context.goNamed('watch', pathParameters: {
-                            'videoId': videoId,
-                            'channelId': routeChannelId,
-                          });
-                        },
-                        child: NewPipeSearchVideoInfoCardWidget(
-                          channelId: routeChannelId,
-                          cardInfo: result,
-                          isSubscribed: isSubscribed,
-                          subscribeRowVisible: channelId.isNotEmpty,
-                          onSubscribeTap: () {
-                            if (isSubscribed) {
-                              BlocProvider.of<SubscribeBloc>(context).add(
-                                  SubscribeEvent.deleteSubscribeInfo(
-                                      id: routeChannelId));
-                            } else {
-                              BlocProvider.of<SubscribeBloc>(context).add(
-                                SubscribeEvent.addSubscribe(
-                                  channelInfo: Subscribe(
-                                    id: routeChannelId,
-                                    channelName: result.uploaderName ??
-                                        widget.locals.noUploaderName,
-                                    isVerified:
-                                        result.uploaderVerified ?? false,
-                                  ),
-                                ),
-                              );
-                            }
-                          },
+            if (showShortsShelf && restItems.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.xs,
+                    AppSpacing.lg,
+                    AppSpacing.sm,
+                  ),
+                  child: Text(
+                    widget.locals.filterVideos,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
                         ),
-                      );
-                    } else {
-                      return const SizedBox();
-                    }
-                  } else {
-                    // Only show loading indicator when actually loading more
-                    return cIndicator(context);
-                  }
-                },
-              // Only add extra item when loading more results
-              itemCount: regularItems.length +
-                  (widget.state.fetchMoreNewPipeSearchResultStatus == ApiStatus.loading ? 1 : 0),
-            ),
+                  ),
+                ),
+              ),
+
+            if (restItems.isNotEmpty)
+              SliverList.separated(
+                separatorBuilder: (_, __) => const SizedBox(height: 12),
+                itemCount: restItems.length,
+                itemBuilder: (context, index) =>
+                    _buildRegularItem(context, restItems[index], subscribeState),
+              ),
+
+            if (isLoadingMore)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  child: cIndicator(context),
+                ),
+              ),
           ],
         );
       },
@@ -262,10 +397,12 @@ class _ShortsSection extends StatelessWidget {
   const _ShortsSection({
     required this.shorts,
     required this.locals,
+    this.onSeeAll,
   });
 
   final List<ShortItem> shorts;
   final S locals;
+  final VoidCallback? onSeeAll;
 
   @override
   Widget build(BuildContext context) {
@@ -301,6 +438,24 @@ class _ShortsSection extends StatelessWidget {
                   fontWeight: FontWeight.bold,
                 ),
               ),
+              const Spacer(),
+              if (onSeeAll != null && shorts.length > 2)
+                TextButton(
+                  onPressed: onSeeAll,
+                  style: TextButton.styleFrom(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    'Ver tudo',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -344,10 +499,12 @@ class _ShortCard extends StatelessWidget {
   const _ShortCard({
     required this.short,
     required this.onTap,
+    this.fillParent = false,
   });
 
   final ShortItem short;
   final VoidCallback onTap;
+  final bool fillParent;
 
   @override
   Widget build(BuildContext context) {
@@ -357,8 +514,8 @@ class _ShortCard extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 120,
-        height: 200,
+        width: fillParent ? null : 120,
+        height: fillParent ? null : 200,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(12),
           boxShadow: [

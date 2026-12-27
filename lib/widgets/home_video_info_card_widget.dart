@@ -40,8 +40,11 @@ class HomeVideoInfoCardWidget extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final locals = S.of(context);
-    final String duration = formatDuration(isLive ? -1 : cardInfo?.duration);
-    final isLiveVideo = duration == "Live";
+    final int? rawDuration = cardInfo?.duration;
+    final bool hasDuration = !isLive && rawDuration != null && rawDuration > 0;
+    final String? duration =
+        isLive ? locals.live : (hasDuration ? formatDuration(rawDuration) : null);
+    final isLiveVideo = isLive;
 
     return AnimatedListItem(
       index: index,
@@ -86,31 +89,32 @@ class HomeVideoInfoCardWidget extends StatelessWidget {
                       ThumbnailImage(url: cardInfo!.thumbnail!),
 
                     // Duration badge
-                    Positioned(
-                      bottom: AppSpacing.sm,
-                      right: AppSpacing.sm,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isLiveVideo
-                              ? KevTheme.accent
-                              : Colors.black.withValues(alpha: 0.78),
-                          borderRadius: AppRadius.borderFull,
-                        ),
-                        child: Text(
-                          duration,
-                          style: TextStyle(
-                            color: kWhiteColor,
-                            fontSize: 11,
-                            fontWeight:
-                                isLiveVideo ? FontWeight.w700 : FontWeight.w600,
+                    if (duration != null)
+                      Positioned(
+                        bottom: AppSpacing.sm,
+                        right: AppSpacing.sm,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isLiveVideo
+                                ? KevTheme.accent
+                                : Colors.black.withValues(alpha: 0.78),
+                            borderRadius: AppRadius.borderFull,
+                          ),
+                          child: Text(
+                            duration,
+                            style: TextStyle(
+                              color: kWhiteColor,
+                              fontSize: 11,
+                              fontWeight:
+                                  isLiveVideo ? FontWeight.w700 : FontWeight.w600,
+                            ),
                           ),
                         ),
                       ),
-                    ),
                   ],
                 ),
               ),

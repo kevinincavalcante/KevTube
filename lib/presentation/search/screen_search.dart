@@ -268,6 +268,9 @@ class _ScreenSearchState extends State<ScreenSearch> {
                                   _buildFilterChip(locals.filterVideos,
                                       'videos', settingsState.ytService),
                                   AppSpacing.width8,
+                                  _buildFilterChip(locals.shorts,
+                                      'shorts', settingsState.ytService),
+                                  AppSpacing.width8,
                                   _buildFilterChip(locals.filterChannels,
                                       'channels', settingsState.ytService),
                                   AppSpacing.width8,
@@ -286,6 +289,9 @@ class _ScreenSearchState extends State<ScreenSearch> {
                                   AppSpacing.width8,
                                   _buildFilterChip(locals.filterVideos,
                                       'videos', settingsState.ytService),
+                                  AppSpacing.width8,
+                                  _buildFilterChip(locals.shorts,
+                                      'shorts', settingsState.ytService),
                                   AppSpacing.width8,
                                   _buildFilterChip(locals.filterChannels,
                                       'channels', settingsState.ytService),
@@ -511,6 +517,8 @@ class _ScreenSearchState extends State<ScreenSearch> {
         state: state,
         searchQuery: _textEditingController.text,
         filter: _selectedFilter,
+        onFilterSelected: (filter) =>
+            _onFilterChanged(filter, settingsState.ytService),
       );
     }
   }

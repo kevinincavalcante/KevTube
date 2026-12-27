@@ -30,8 +30,10 @@ class NewPipeTrendingVideoInfoCardWidget extends StatelessWidget {
     final locals = S.of(context);
     final scheme = Theme.of(context).colorScheme;
     final bool isLive = cardInfo?.isLive ?? false;
-    final String duration =
-        formatDuration(isLive ? -1 : cardInfo?.duration);
+    final int? rawDuration = cardInfo?.duration;
+    final bool hasDuration = !isLive && rawDuration != null && rawDuration > 0;
+    final String? duration =
+        isLive ? locals.live : (hasDuration ? formatDuration(rawDuration) : null);
     return Padding(
       padding: const EdgeInsets.only(top: 5, left: 20, right: 20, bottom: 10),
       child: Column(
@@ -57,17 +59,18 @@ class NewPipeTrendingVideoInfoCardWidget extends StatelessWidget {
                       width: double.infinity,
                       height: 230,
                     ),
-                    Align(
-                      alignment: const Alignment(0.85, 0.85),
-                      child: Container(
-                        color: duration == "Live" ? scheme.error : Colors.black87,
-                        padding: const EdgeInsets.only(right: 5, left: 5),
-                        child: Text(
-                          duration,
-                          style: const TextStyle(color: Colors.white),
+                    if (duration != null)
+                      Align(
+                        alignment: const Alignment(0.85, 0.85),
+                        child: Container(
+                          color: isLive ? scheme.error : Colors.black87,
+                          padding: const EdgeInsets.only(right: 5, left: 5),
+                          child: Text(
+                            duration,
+                            style: const TextStyle(color: Colors.white),
+                          ),
                         ),
                       ),
-                    ),
                   ],
                 ),
               ),
