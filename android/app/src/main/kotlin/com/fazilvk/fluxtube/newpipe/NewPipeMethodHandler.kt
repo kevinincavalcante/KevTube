@@ -8,6 +8,8 @@ import com.google.gson.GsonBuilder
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
@@ -80,6 +82,7 @@ class NewPipeMethodHandler(private val appContext: Context) : MethodChannel.Meth
             "search" -> handleSearch(call, result)
             "getSearchSuggestions" -> handleGetSearchSuggestions(call, result)
             "getChannel" -> handleGetChannel(call, result)
+            "getChannelHeaderInfo" -> handleGetChannelHeaderInfo(call, result)
             "getChannelTab" -> handleGetChannelTab(call, result)
             "getComments" -> handleGetComments(call, result)
             "getMoreComments" -> handleGetMoreComments(call, result)
@@ -464,6 +467,156 @@ class NewPipeMethodHandler(private val appContext: Context) : MethodChannel.Meth
                 sendError(result, "EXTRACTION_ERROR", e.message ?: "Failed to get channel", null)
             }
         }
+    }
+
+    /**
+     * MeetTube-style channel header enrichment: one anonymous InnerTube WEB
+     * browse of the channel returns the pieces the extractor cannot give as
+     * text - the @handle, the localized subscriber line ("12,7 mi de
+     * inscritos"), the video-count line ("1,1 mil vídeos") and the short bio.
+     * Best-effort: on any failure an empty result keeps the plain header.
+     */
+    private fun handleGetChannelHeaderInfo(call: MethodCall, result: MethodChannel.Result) {
+        val channelId = call.argument<String>("channelId")
+            ?: run {
+                result.error("INVALID_ARGUMENT", "channelId is required", null)
+                return
+            }
+        scope.launch {
+            var handle: String? = null
+            var subscriberText: String? = null
+            var videoCountText: String? = null
+            var description: String? = null
+            try {
+                val body = com.google.gson.JsonObject().apply {
+                    addProperty("browseId", channelId.trim())
+                    add(
+                        "context",
+                        com.google.gson.JsonObject().apply {
+                            add(
+                                "client",
+                                com.google.gson.JsonObject().apply {
+                                    addProperty("clientName", "WEB")
+                                    addProperty("clientVersion", "2.20260101.00.00")
+                                    addProperty("hl", Locale.getDefault().language.ifBlank { "en" })
+                                    addProperty(
+                                        "gl",
+                                        Locale.getDefault().country.takeIf { it.length == 2 } ?: "US",
+                                    )
+                                },
+                            )
+                        },
+                    )
+                }
+                val request = okhttp3.Request.Builder()
+                    .url("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
+                    .header("Content-Type", "application/json")
+                    .header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+                    )
+                    .post(
+                        gson.toJson(body).toRequestBody("application/json".toMediaType()),
+                    )
+                    .build()
+                val raw = headerInfoClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
+                    response.body?.string() ?: throw IllegalStateException("Empty response")
+                }
+                val root = com.google.gson.JsonParser.parseString(raw).asJsonObject
+
+                // New header shape: pageHeaderViewModel's metadata rows carry
+                // plain strings - one starting with @, the subscriber line and
+                // the video-count line.
+                val metadataRows = runCatching {
+                    root.getAsJsonObject("header")
+                        ?.getAsJsonObject("pageHeaderRenderer")
+                        ?.getAsJsonObject("content")
+                        ?.getAsJsonObject("pageHeaderViewModel")
+                        ?.getAsJsonObject("metadata")
+                        ?.getAsJsonObject("contentMetadataViewModel")
+                        ?.getAsJsonArray("metadataRows")
+                }.getOrNull()
+                if (metadataRows != null) {
+                    for (rowEl in metadataRows) {
+                        val parts = rowEl.asObjOrNull()
+                            ?.getAsJsonArray("metadataParts") ?: continue
+                        for (partEl in parts) {
+                            val content = partEl.asObjOrNull()
+                                ?.getAsJsonObject("text")
+                                ?.get("content")
+                                ?.takeIf { it.isJsonPrimitive }?.asString
+                                ?: continue
+                            val text = content.trim()
+                            when {
+                                text.startsWith("@") && handle == null -> handle = text
+                                (text.contains("inscrit", true) ||
+                                    text.contains("subscrib", true)) &&
+                                    subscriberText == null -> subscriberText = text
+                                (text.contains("vídeo", true) ||
+                                    text.contains("video", true)) &&
+                                    videoCountText == null &&
+                                    !text.startsWith("@") -> videoCountText = text
+                            }
+                        }
+                    }
+                }
+
+                // Legacy header shape (c4TabbedHeaderRenderer).
+                if (subscriberText == null) {
+                    runCatching {
+                        val c4 = root.getAsJsonObject("header")
+                            ?.getAsJsonObject("c4TabbedHeaderRenderer")
+                        subscriberText = c4?.textOf("subscriberCountText")
+                        videoCountText = c4?.textOf("videosCountText")
+                        handle = c4?.textOf("channelHandleText") ?: handle
+                    }
+                }
+
+                description = runCatching {
+                    root.getAsJsonObject("microformat")
+                        ?.getAsJsonObject("microformatDataRenderer")
+                        ?.get("description")
+                        ?.takeIf { it.isJsonPrimitive }?.asString
+                }.getOrNull()
+            } catch (e: Exception) {
+                android.util.Log.w("NewPipeHandler", "Header info for $channelId failed: ${e.message}")
+            }
+            sendSuccess(
+                result,
+                gson.toJson(
+                    mapOf(
+                        "handle" to handle,
+                        "subscriberText" to subscriberText,
+                        "videoCountText" to videoCountText,
+                        "description" to description,
+                    ),
+                ),
+            )
+        }
+    }
+
+    private val headerInfoClient: okhttp3.OkHttpClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
+
+    private fun com.google.gson.JsonElement?.asObjOrNull(): com.google.gson.JsonObject? =
+        if (this != null && this.isJsonObject) this.asJsonObject else null
+
+    /** simpleText / first run's text, whichever shape the field carries. */
+    private fun com.google.gson.JsonObject.textOf(key: String): String? {
+        val el = get(key) ?: return null
+        if (!el.isJsonObject) {
+            return el.takeIf { it.isJsonPrimitive }?.asString
+        }
+        val obj = el.asJsonObject
+        obj.get("simpleText")?.takeIf { it.isJsonPrimitive }?.let { return it.asString }
+        val runs = obj.getAsJsonArray("runs") ?: return null
+        val first = runs.firstOrNull()?.asObjOrNull() ?: return null
+        return first.get("text")?.takeIf { it.isJsonPrimitive }?.asString
     }
 
     /**

@@ -54,3 +54,28 @@ class NewPipeChannelTab {
 
   Map<String, dynamic> toJson() => _$NewPipeChannelTabToJson(this);
 }
+
+/// MeetTube-style header enrichment (plain class, hand-written fromJson): the
+/// @handle, the localized subscriber line and the video-count line that only
+/// InnerTube's channel header carries, plus the channel's short bio.
+class NewPipeChannelHeaderInfo {
+  final String? handle;
+  final String? subscriberText;
+  final String? videoCountText;
+  final String? description;
+
+  const NewPipeChannelHeaderInfo({
+    this.handle,
+    this.subscriberText,
+    this.videoCountText,
+    this.description,
+  });
+
+  factory NewPipeChannelHeaderInfo.fromJson(Map<String, dynamic> json) =>
+      NewPipeChannelHeaderInfo(
+        handle: (json['handle'] as String?)?.trim(),
+        subscriberText: (json['subscriberText'] as String?)?.trim(),
+        videoCountText: (json['videoCountText'] as String?)?.trim(),
+        description: (json['description'] as String?)?.trim(),
+      );
+}

@@ -16,6 +16,10 @@
 
 ###### KevTube
 
+- MeetTube-style channel page header: one anonymous InnerTube WEB browse enriches the channel with the pieces NewPipe's extractor cannot give as text - the @handle, the localized subscriber line ("12,7 mi de inscritos" instead of the broken "12 assinantes"), the video-count line ("1,1 mil vídeos") and the channel's short bio (tap to expand). The header was redesigned around it: big round avatar, name + verified badge, meta line, and a wide subscribe pill that mirrors the toggle to the signed-in account (TV OAuth2 / FUTO cookies) the same way the watch page does.
+
+###### KevTune
+
 - Fixed the subscriptions screen blinking like a refresh loop while the signed-in account's channels were being pulled: the import no longer fires a bloc event per channel (each one flashed the full-screen skeleton and triggered a Home feed re-fetch); all missing channels are resolved (capped at 200 per pass instead of 25, so a large account catches up in one pass instead of drip-feeding 25 per visit) and the list swaps in a single emission. The skeleton also only shows while there is nothing to display yet, instead of on every list update.
 
 ###### KevTune

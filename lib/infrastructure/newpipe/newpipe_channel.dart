@@ -561,6 +561,30 @@ class NewPipeChannel {
   static bool get _channelViaExtractor =>
       useSmartTubePlayback && Platform.isAndroid;
 
+  /// MeetTube-style header enrichment: the @handle, the localized subscriber
+  /// line, the video-count line and the short bio, from one anonymous InnerTube
+  /// WEB browse. Returns null on any failure - the header then falls back to
+  /// the extractor's raw data.
+  static Future<NewPipeChannelHeaderInfo?> getChannelHeaderInfo(
+    String channelId,
+  ) async {
+    try {
+      final result = await _channel.invokeMethod<String>(
+        'getChannelHeaderInfo',
+        {'channelId': channelId},
+      );
+      if (result == null) return null;
+      final json = jsonDecode(result) as Map<String, dynamic>;
+      return NewPipeChannelHeaderInfo.fromJson(json);
+    } catch (e) {
+      LogCollector().log(
+        '[KevTube] NewPipe getChannelHeaderInfo($channelId) failed: $e',
+        tag: 'NEWPIPE',
+      );
+      return null;
+    }
+  }
+
   static Future<NewPipeChannelResp> getChannel(String channelId) async {
     if (_channelViaExtractor) {
       final sw = Stopwatch()..start();

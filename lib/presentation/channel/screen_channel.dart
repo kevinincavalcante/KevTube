@@ -1,14 +1,20 @@
 import 'dart:developer';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/enums.dart';
+import 'package:fluxtube/core/constants.dart';
+import 'package:fluxtube/core/operations/math_operations.dart';
+import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/core/strings.dart';
 import 'package:fluxtube/domain/channel/models/newpipe/newpipe_channel_resp.dart';
 import 'package:fluxtube/domain/channel/models/piped/channel_resp.dart';
+import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/generated/l10n.dart';
+import 'package:fluxtube/infrastructure/newpipe/newpipe_channel.dart';
 import 'package:fluxtube/presentation/channel/widgets/invidious/related_videos.dart';
 import 'package:fluxtube/presentation/channel/widgets/newpipe/related_videos.dart';
 import 'package:fluxtube/presentation/channel/widgets/newpipe/newpipe_channel_tab_content.dart';
@@ -392,10 +398,52 @@ class _NewPipeChannelViewState extends State<_NewPipeChannelView>
   late TabController _tabController;
   late List<NewPipeChannelTab> _availableTabs;
 
+  /// MeetTube-style header enrichment: @handle, the localized subscriber
+  /// line, the video-count line and the channel's short bio.
+  NewPipeChannelHeaderInfo? _headerInfo;
+  bool _headerInfoRequested = false;
+  bool _bioExpanded = false;
+
   @override
   void initState() {
     super.initState();
     _initializeTabs();
+    _fetchHeaderInfo();
+  }
+
+  Future<void> _fetchHeaderInfo() async {
+    if (_headerInfoRequested) return;
+    _headerInfoRequested = true;
+    final id = widget.channelInfo.id ?? widget.channelId;
+    if (id == null || id.isEmpty) return;
+    final info = await NewPipeChannel.getChannelHeaderInfo(id);
+    if (!mounted) return;
+    setState(() => _headerInfo = info);
+  }
+
+  void _toggleSubscribe() {
+    final subscribed = widget.isSubscribed;
+    if (subscribed) {
+      BlocProvider.of<SubscribeBloc>(context)
+          .add(SubscribeEvent.deleteSubscribeInfo(id: widget.channelId));
+    } else {
+      BlocProvider.of<SubscribeBloc>(context).add(
+          SubscribeEvent.addSubscribe(
+              channelInfo: Subscribe(
+                  id: widget.channelId,
+                  channelName:
+                      widget.channelInfo.name ?? widget.locals.noUploaderName,
+                  isVerified: widget.channelInfo.isVerified ?? false,
+                  avatarUrl:
+                      widget.channelInfo.avatarUrl ?? widget.avatarUrl)));
+    }
+    // Mirror the toggle to the signed-in account (TV OAuth2 / FUTO cookies),
+    // the same way the watch page's subscribe row does.
+    FutoAccountSyncService.instance.syncSubscribeChannel(
+      channelId: widget.channelId,
+      subscribe: !subscribed,
+      ytService: BlocProvider.of<SettingsBloc>(context).state.ytService.name,
+    );
   }
 
   void _initializeTabs() {
@@ -420,9 +468,161 @@ class _NewPipeChannelViewState extends State<_NewPipeChannelView>
     super.dispose();
   }
 
+  /// MeetTube-inspired channel header: banner, then avatar + name + verified
+  /// badge, the @handle, the localized subscriber line with the video count,
+  /// a wide subscribe pill mirrored to the account, and the short bio that
+  /// expands on tap.
+  Widget _buildChannelHeader(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final info = widget.channelInfo;
+    final avatar = info.avatarUrl ?? widget.avatarUrl;
+    final headerInfo = _headerInfo;
+
+    // Subscriber line: prefer InnerTube's localized text ("12,7 mi de
+    // inscritos"); fall back to compact-formatting the extractor's raw count.
+    final subscriberText = (headerInfo?.subscriberText?.isNotEmpty ?? false)
+        ? headerInfo!.subscriberText
+        : (info.subscriberCount != null && info.subscriberCount! > 0
+            ? '${formatCount(info.subscriberCount.toString())} '
+                '${widget.locals.channelSubscribers(info.subscriberCount!)}'
+            : null);
+    final metaLine = [
+      if (subscriberText != null && subscriberText.isNotEmpty) subscriberText,
+      if (headerInfo?.videoCountText?.isNotEmpty ?? false)
+        headerInfo!.videoCountText!,
+    ].join('  •  ');
+    final handle = (headerInfo?.handle?.isNotEmpty ?? false)
+        ? headerInfo!.handle
+        : null;
+    final bio = (headerInfo?.description?.isNotEmpty ?? false)
+        ? headerInfo!.description
+        : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ChannelBannerWidget(
+          width: widget.width,
+          name: info.name,
+          bannerUrl: info.bannerUrl,
+        ),
+        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Row(
+            children: [
+              _ChannelAvatar(url: avatar, name: info.name),
+              AppSpacing.width12,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            info.name ?? '',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        if (info.isVerified ?? false) ...[
+                          AppSpacing.width4,
+                          Icon(Icons.verified, color: scheme.primary, size: 18),
+                        ],
+                      ],
+                    ),
+                    if (metaLine.isNotEmpty)
+                      Text(
+                        metaLine,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    if (handle != null)
+                      Text(
+                        handle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        // Wide subscribe pill (MeetTube proportions), mirrored to the account.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+          child: SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: Material(
+              color: widget.isSubscribed
+                  ? scheme.surfaceContainerHigh
+                  : scheme.primary,
+              borderRadius: AppRadius.borderFull,
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: _toggleSubscribe,
+                child: Center(
+                  child: widget.isSubscribed
+                      ? Icon(
+                          Icons.check_rounded,
+                          color: scheme.onSurfaceVariant,
+                          size: 22,
+                        )
+                      : Text(
+                          widget.locals.subscribe,
+                          style: TextStyle(
+                            color: scheme.onPrimary,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                          ),
+                        ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (bio != null && bio.trim().isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+            child: GestureDetector(
+              onTap: () => setState(() => _bioExpanded = !_bioExpanded),
+              child: Text(
+                bio,
+                maxLines: _bioExpanded ? null : 2,
+                overflow: _bioExpanded
+                    ? TextOverflow.visible
+                    : TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: 13.5,
+                  height: 1.3,
+                ),
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 16),
+      ],
+    );
+  }
+
   String _getTabDisplayName(String? tabName) {
     if (tabName == null) return widget.locals.videos;
-
     switch (tabName.toLowerCase()) {
       case 'videos':
         return widget.locals.videos;
@@ -468,26 +668,7 @@ class _NewPipeChannelViewState extends State<_NewPipeChannelView>
           child: NestedScrollView(
         headerSliverBuilder: (context, innerBoxIsScrolled) => [
           SliverToBoxAdapter(
-            child: Column(
-              children: [
-                ChannelBannerWidget(
-                    width: widget.width,
-                    name: widget.channelInfo.name,
-                    bannerUrl: widget.channelInfo.bannerUrl),
-                const SizedBox(height: 10),
-                ChannelWidget(
-                  channelName: widget.channelInfo.name,
-                  isVerified: widget.channelInfo.isVerified,
-                  subscriberCount: widget.channelInfo.subscriberCount,
-                  thumbnail: widget.channelInfo.avatarUrl ?? widget.avatarUrl,
-                  isSubscribed: widget.isSubscribed,
-                  channelId: widget.channelId,
-                  locals: widget.locals,
-                  isTapEnabled: false,
-                ),
-                const SizedBox(height: 16),
-              ],
-            ),
+            child: _buildChannelHeader(context),
           ),
           SliverPersistentHeader(
             pinned: true,
@@ -641,6 +822,58 @@ class ChannelBannerWidget extends StatelessWidget {
                   ),
                 ))
               : null),
+    );
+  }
+}
+
+/// The channel page's big round avatar with the fallback-initial pattern the
+/// app's subscribe rows use.
+class _ChannelAvatar extends StatelessWidget {
+  const _ChannelAvatar({required this.url, required this.name});
+
+  final String? url;
+  final String? name;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final normalized = (url != null && url!.trim().isNotEmpty)
+        ? normalizeImageUrl(url!)
+        : '';
+    Widget fallback = Container(
+      width: 56,
+      height: 56,
+      color: scheme.surfaceContainerHighest,
+      alignment: Alignment.center,
+      child: Text(
+        (name?.trim().isNotEmpty ?? false)
+            ? name!.trim().characters.first.toUpperCase()
+            : '?',
+        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: scheme.onSurfaceVariant,
+              fontWeight: FontWeight.w700,
+            ),
+      ),
+    );
+    if (normalized.isEmpty) return ClipOval(child: fallback);
+    return Container(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.4)),
+      ),
+      padding: const EdgeInsets.all(1.5),
+      child: ClipOval(
+        child: CachedNetworkImage(
+          imageUrl: normalized,
+          width: 56,
+          height: 56,
+          fit: BoxFit.cover,
+          memCacheWidth: 168,
+          memCacheHeight: 168,
+          placeholder: (_, __) => ClipOval(child: fallback),
+          errorWidget: (_, __, ___) => ClipOval(child: fallback),
+        ),
+      ),
     );
   }
 }
