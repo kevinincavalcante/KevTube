@@ -979,6 +979,150 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
     );
   }
 
+  String? _inferSubtitle(KevTuneItem? head, List<KevTuneItem> tracks) {
+    final direct = head?.subtitle?.trim();
+    if (direct != null && direct.isNotEmpty) return direct;
+    if (tracks.isEmpty) return null;
+    final count = tracks.length;
+    final countLabel =
+        '${_continuation != null ? '$count+' : '$count'} ${count == 1 ? 'música' : 'músicas'}';
+    final firstArtist = tracks.first.artist?.split('•').first.trim();
+    if (firstArtist != null &&
+        firstArtist.isNotEmpty &&
+        firstArtist != 'KEVTUNE') {
+      final sample = tracks.take(5);
+      final matchesLead = sample.every((t) {
+        final a = (t.artist ?? '').toLowerCase();
+        return a.contains(firstArtist.toLowerCase());
+      });
+      if (matchesLead) return '$firstArtist  •  $countLabel';
+    }
+    return countLabel;
+  }
+
+  Widget _buildHeaderArt({
+    required String? displayArt,
+    required List<KevTuneItem> tracks,
+  }) {
+    if (displayArt != null && displayArt.isNotEmpty) {
+      return Container(
+        decoration: BoxDecoration(
+          borderRadius: AppRadius.borderXl,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.45),
+              blurRadius: 28,
+              offset: const Offset(0, 12),
+            ),
+          ],
+        ),
+        child: KevTuneArt(
+          url: displayArt,
+          width: 204,
+          height: 204,
+          borderRadius: AppRadius.borderXl,
+        ),
+      );
+    }
+
+    final distinctArts = <String>[];
+    for (final t in tracks) {
+      final url = t.art?.trim();
+      if (url != null && url.isNotEmpty && !distinctArts.contains(url)) {
+        distinctArts.add(url);
+        if (distinctArts.length == 4) break;
+      }
+    }
+    if (distinctArts.isEmpty) return const SizedBox.shrink();
+
+    if (distinctArts.length < 4) {
+      return Container(
+        decoration: BoxDecoration(
+          borderRadius: AppRadius.borderXl,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.45),
+              blurRadius: 28,
+              offset: const Offset(0, 12),
+            ),
+          ],
+        ),
+        child: KevTuneArt(
+          url: distinctArts.first,
+          width: 204,
+          height: 204,
+          borderRadius: AppRadius.borderXl,
+        ),
+      );
+    }
+
+    return Container(
+      width: 204,
+      height: 204,
+      decoration: BoxDecoration(
+        borderRadius: AppRadius.borderXl,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.48),
+            blurRadius: 28,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: AppRadius.borderXl,
+        child: Column(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: KevTuneArt(
+                      url: distinctArts[0],
+                      width: 102,
+                      height: 102,
+                      borderRadius: BorderRadius.zero,
+                    ),
+                  ),
+                  Expanded(
+                    child: KevTuneArt(
+                      url: distinctArts[1],
+                      width: 102,
+                      height: 102,
+                      borderRadius: BorderRadius.zero,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: KevTuneArt(
+                      url: distinctArts[2],
+                      width: 102,
+                      height: 102,
+                      borderRadius: BorderRadius.zero,
+                    ),
+                  ),
+                  Expanded(
+                    child: KevTuneArt(
+                      url: distinctArts[3],
+                      width: 102,
+                      height: 102,
+                      borderRadius: BorderRadius.zero,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildStandardHeader({
     required BuildContext context,
     required KevTuneItem? head,
@@ -990,25 +1134,32 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
     required ColorScheme scheme,
   }) {
     final topPad = MediaQuery.paddingOf(context).top;
+    final backdropArt = (displayArt != null && displayArt.isNotEmpty)
+        ? displayArt
+        : tracks
+            .map((t) => t.art)
+            .firstWhere((u) => u != null && u.isNotEmpty, orElse: () => null);
+    final subtitleText = _inferSubtitle(head, tracks);
+
     return Stack(
       children: [
-        if (displayArt != null && displayArt.isNotEmpty)
+        if (backdropArt != null && backdropArt.isNotEmpty)
           Positioned(
             top: 0,
             left: 0,
             right: 0,
-            height: topPad + 310,
+            height: topPad + 320,
             child: Stack(
               fit: StackFit.expand,
               children: [
                 ImageFiltered(
                   imageFilter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
                   child: Opacity(
-                    opacity: 0.42,
+                    opacity: 0.44,
                     child: KevTuneArt(
-                      url: displayArt,
+                      url: backdropArt,
                       width: double.infinity,
-                      height: topPad + 310,
+                      height: topPad + 320,
                       borderRadius: BorderRadius.zero,
                     ),
                   ),
@@ -1030,65 +1181,51 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
               ],
             ),
           ),
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            AppSpacing.lg,
-            topPad + 64,
-            AppSpacing.lg,
-            AppSpacing.sm,
-          ),
-          child: Column(
-            children: [
-              if (displayArt != null && displayArt.isNotEmpty)
-                Container(
-                  decoration: BoxDecoration(
-                    borderRadius: AppRadius.borderXl,
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.45),
-                        blurRadius: 28,
-                        offset: const Offset(0, 12),
-                      ),
-                    ],
-                  ),
-                  child: KevTuneArt(
-                    url: displayArt,
-                    width: 204,
-                    height: 204,
-                    borderRadius: AppRadius.borderXl,
-                  ),
-                ),
-              AppSpacing.height16,
-              Text(
-                displayTitle,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.4,
-                    ),
-              ),
-              if (head?.subtitle != null && head!.subtitle!.isNotEmpty) ...[
-                const SizedBox(height: 6),
+        SizedBox(
+          width: double.infinity,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              topPad + 64,
+              AppSpacing.lg,
+              AppSpacing.sm,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                _buildHeaderArt(displayArt: displayArt, tracks: tracks),
+                if (backdropArt != null) AppSpacing.height16,
                 Text(
-                  head.subtitle!,
+                  displayTitle,
                   textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: scheme.onSurfaceVariant,
-                    fontSize: 13.5,
-                  ),
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.4,
+                      ),
                 ),
+                if (subtitleText != null && subtitleText.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    subtitleText,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: scheme.onSurfaceVariant,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                ],
+                AppSpacing.height16,
+                _buildActionsRow(
+                  head: head,
+                  tracks: tracks,
+                  isAlbum: isAlbum,
+                  displayTitle: displayTitle,
+                  displayArt: backdropArt,
+                ),
+                if (_showFind) _buildFindField(scheme),
+                _buildSectionChips(scheme),
               ],
-              AppSpacing.height16,
-              _buildActionsRow(
-                head: head,
-                tracks: tracks,
-                isAlbum: isAlbum,
-                displayTitle: displayTitle,
-                displayArt: displayArt,
-              ),
-              if (_showFind) _buildFindField(scheme),
-              _buildSectionChips(scheme),
-            ],
+            ),
           ),
         ),
       ],
@@ -1133,7 +1270,7 @@ class _KevTuneDetailPageState extends State<KevTuneDetailPage> {
                 ),
               ),
               title: Opacity(
-                opacity: _isArtistPage ? alpha : 1.0,
+                opacity: (head != null || displayArt != null) ? alpha : 1.0,
                 child: Text(
                   displayTitle,
                   maxLines: 1,

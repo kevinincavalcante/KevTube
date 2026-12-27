@@ -173,7 +173,18 @@ bool isDeletableKevTunePlaylist(String? browseId) {
   if (browseId == null || !browseId.startsWith('VL')) return false;
   final clean = browseId.substring(2).trim();
   if (clean.length < 5) return false;
-  return clean != 'WL' && clean != 'LL' && clean != 'LM';
+  if (clean == 'WL' || clean == 'LL' || clean == 'LM') return false;
+  // Exclude YouTube auto-generated / system lists (artist top songs, mixes,
+  // albums, uploads, favorites, episodes) — only user playlists can be deleted.
+  if (clean.startsWith('OLAK5uy_') ||
+      clean.startsWith('RD') ||
+      clean.startsWith('UU') ||
+      clean.startsWith('FL') ||
+      clean.startsWith('SE') ||
+      clean.startsWith('MP')) {
+    return false;
+  }
+  return true;
 }
 
 /// Opens KevTube's existing [SaveOptionsSheet] so the user can choose which
