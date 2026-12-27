@@ -415,7 +415,7 @@ class _NewPipeChannelViewState extends State<_NewPipeChannelView>
     if (_headerInfoRequested) return;
     _headerInfoRequested = true;
     final id = widget.channelInfo.id ?? widget.channelId;
-    if (id == null || id.isEmpty) return;
+    if (id.isEmpty) return;
     final info = await NewPipeChannel.getChannelHeaderInfo(id);
     if (!mounted) return;
     setState(() => _headerInfo = info);
@@ -442,7 +442,7 @@ class _NewPipeChannelViewState extends State<_NewPipeChannelView>
     FutoAccountSyncService.instance.syncSubscribeChannel(
       channelId: widget.channelId,
       subscribe: !subscribed,
-      ytService: BlocProvider.of<SettingsBloc>(context).state.ytService.name,
+      ytService: BlocProvider.of<SettingsBloc>(context).state.ytService,
     );
   }
 
