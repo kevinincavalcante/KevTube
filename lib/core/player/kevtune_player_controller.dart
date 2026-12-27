@@ -486,6 +486,17 @@ class KevTunePlayerController extends ChangeNotifier {
       tag: 'KEVTUNE',
     );
     notifyListeners();
+
+    final handler = getAudioHandler();
+    if (handler != null) {
+      unawaited(handler.updateExternalPlaybackState(
+        playing: false,
+        position: _position,
+        duration: _duration,
+        buffering: false,
+        speed: _speed,
+      ));
+    }
   }
 
   Future<void> _ensureAndSyncMediaSession(KevTuneItem item) async {

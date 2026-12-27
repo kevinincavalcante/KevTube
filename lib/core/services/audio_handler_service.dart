@@ -264,7 +264,11 @@ Future<FluxTubeAudioHandler?> initAudioService() async {
         androidNotificationChannelName: 'FluxTube Playback',
         androidNotificationChannelDescription: 'Media playback controls',
         androidNotificationOngoing: false,
-        androidStopForegroundOnPause: true,
+        // Keep the foreground service alive across brief non-playing states
+        // (buffering, track transitions, network retries); dropping it lets
+        // Android Doze/OEM freezers throttle background transitions and risks
+        // ForegroundServiceStartNotAllowedException when resuming on API 31+.
+        androidStopForegroundOnPause: false,
         androidNotificationIcon: 'drawable/ic_notification',
         fastForwardInterval: const Duration(seconds: 10),
         rewindInterval: const Duration(seconds: 10),

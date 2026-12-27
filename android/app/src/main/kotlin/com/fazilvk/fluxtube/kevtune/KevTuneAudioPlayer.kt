@@ -1,10 +1,19 @@
 package com.fazilvk.fluxtube.kevtune
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -27,11 +36,14 @@ import com.fazilvk.fluxtube.player.YouTubeChunkedHttpDataSource
 import com.fazilvk.fluxtube.smarttube.SmartTubeEngine
 import com.google.gson.JsonParser
 import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -109,6 +121,167 @@ class KevTuneAudioPlayer(
     private var resolveJob: Job? = null
     private var player: ExoPlayer? = null
     private var playerErrorRetriedFor: String? = null
+    @Volatile
+    private var endedDispatchedFor: String? = null
+
+    /**
+     * Guards against missing WAKE_LOCK permission on unusual ROMs (mirrors
+     * InterTune's #356 guard).
+     */
+    private val mayHoldWakeLock: Boolean by lazy {
+        ContextCompat.checkSelfPermission(
+            appContext,
+            android.Manifest.permission.WAKE_LOCK,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /**
+     * Short-lived CPU + Wi-Fi locks covering the gap where ExoPlayer releases
+     * its own wake locks (STATE_ENDED -> Dart skipNext -> play -> resolve ->
+     * STATE_READY, plus online retry probes). Without these, Doze / OEM battery
+     * freezers throttle track transitions while the screen is off.
+     */
+    private val wakeLockLock = Any()
+    private val transitionWakeLock: PowerManager.WakeLock? by lazy {
+        if (!mayHoldWakeLock) return@lazy null
+        runCatching {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kevtube:kevtune_transition")
+                ?.apply { setReferenceCounted(false) }
+        }.getOrNull()
+    }
+    private val transitionWifiLock: WifiManager.WifiLock? by lazy {
+        if (!mayHoldWakeLock) return@lazy null
+        runCatching {
+            val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wm?.createWifiLock(mode, "kevtube:kevtune_transition")
+                ?.apply { setReferenceCounted(false) }
+        }.getOrNull()
+    }
+    private val releaseLocksRunnable = Runnable { releaseTransitionLocks() }
+
+    /**
+     * Connectivity observer (matching InterTune's NetworkConnectivityObserver):
+     * tracks all internet-capable networks so a secondary link dropping does not
+     * look offline, and wakes [awaitNetworkAndResolve] immediately when a network
+     * returns.
+     */
+    private val connectivityManager: ConnectivityManager? by lazy {
+        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    }
+    private val availableNetworks = mutableSetOf<Network>()
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
+    private var isNetworkConnected: Boolean = true
+    @Volatile
+    private var networkWakeSignal: CompletableDeferred<Unit>? = null
+
+    private fun isCurrentlyOnline(): Boolean = runCatching {
+        val cm = connectivityManager ?: return@runCatching true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val active = cm.activeNetwork ?: return@runCatching false
+            cm.getNetworkCapabilities(active)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        } else {
+            @Suppress("DEPRECATION")
+            cm.activeNetworkInfo?.isConnected == true
+        }
+    }.getOrDefault(true)
+
+    private fun ensureNetworkObserver() {
+        synchronized(availableNetworks) {
+            if (networkCallback != null) return
+            val cm = connectivityManager ?: return
+            isNetworkConnected = isCurrentlyOnline()
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    synchronized(availableNetworks) { availableNetworks.add(network) }
+                    isNetworkConnected = true
+                    networkWakeSignal?.complete(Unit)
+                }
+
+                override fun onLost(network: Network) {
+                    val remaining = synchronized(availableNetworks) {
+                        availableNetworks.remove(network)
+                        availableNetworks.size
+                    }
+                    isNetworkConnected = remaining > 0 || isCurrentlyOnline()
+                    if (isNetworkConnected) {
+                        networkWakeSignal?.complete(Unit)
+                    }
+                }
+            }
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            runCatching {
+                cm.registerNetworkCallback(request, callback)
+                networkCallback = callback
+            }.onFailure {
+                Log.w(TAG, "Failed to register network callback: ${it.message}")
+            }
+        }
+    }
+
+    private fun unregisterNetworkObserver() {
+        val cb = synchronized(availableNetworks) {
+            val current = networkCallback
+            networkCallback = null
+            availableNetworks.clear()
+            current
+        }
+        if (cb != null) {
+            runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
+        }
+        networkWakeSignal?.cancel()
+        networkWakeSignal = null
+    }
+
+    private fun acquireTransitionLocks(timeoutMs: Long) {
+        if (!mayHoldWakeLock) return
+        synchronized(wakeLockLock) {
+            runCatching { transitionWakeLock?.acquire(timeoutMs) }
+            runCatching {
+                val wl = transitionWifiLock
+                if (wl != null && !wl.isHeld) wl.acquire()
+            }
+            mainHandler.removeCallbacks(releaseLocksRunnable)
+            mainHandler.postDelayed(releaseLocksRunnable, timeoutMs)
+        }
+    }
+
+    private fun releaseTransitionLocks() {
+        synchronized(wakeLockLock) {
+            mainHandler.removeCallbacks(releaseLocksRunnable)
+            runCatching {
+                val cpu = transitionWakeLock
+                if (cpu != null && cpu.isHeld) cpu.release()
+            }
+            runCatching {
+                val wifi = transitionWifiLock
+                if (wifi != null && wifi.isHeld) wifi.release()
+            }
+        }
+    }
+
+    private fun dispatchTrackEnded(videoId: String?) {
+        if (videoId != null && endedDispatchedFor == videoId) return
+        endedDispatchedFor = videoId
+        // Hold CPU + Wi-Fi awake across the native->Dart->native track transition.
+        acquireTransitionLocks(TRANSITION_LOCK_TIMEOUT_MS)
+        mainHandler.post {
+            channel.invokeMethod(
+                "onTrackEnded",
+                mapOf("videoId" to videoId),
+            )
+        }
+    }
 
     /**
      * Position to resume at when the audio source is (re)applied: set when a
@@ -135,12 +308,15 @@ class KevTuneAudioPlayer(
     }
 
     private fun ensurePlayer(): ExoPlayer {
+        ensureNetworkObserver()
         player?.let { return it }
         return ExoPlayer.Builder(appContext)
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setAllocator(DefaultAllocator(true, 64 * 1024))
-                    .setBufferDurationsMs(15_000, 60_000, 1_500, 3_500)
+                    // Buffer up to 5 min (matching InterTune) so full tracks load
+                    // in a single burst instead of waking the radio repeatedly.
+                    .setBufferDurationsMs(30_000, 300_000, 1_500, 3_500)
                     .setTargetBufferBytes(-1)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build(),
@@ -152,7 +328,7 @@ class KevTuneAudioPlayer(
                     .build(),
                 /* handleAudioFocus = */ true,
             )
-            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setWakeMode(if (mayHoldWakeLock) C.WAKE_MODE_NETWORK else C.WAKE_MODE_NONE)
             .setHandleAudioBecomingNoisy(true)
             .build()
             .also { exo ->
@@ -160,12 +336,14 @@ class KevTuneAudioPlayer(
                     object : Player.Listener {
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             emitState()
-                            if (playbackState == Player.STATE_ENDED) {
-                                mainHandler.post {
-                                    channel.invokeMethod(
-                                        "onTrackEnded",
-                                        mapOf("videoId" to activeVideoId),
-                                    )
+                            when (playbackState) {
+                                Player.STATE_READY -> {
+                                    if (resolveJob?.isActive != true) {
+                                        releaseTransitionLocks()
+                                    }
+                                }
+                                Player.STATE_ENDED -> {
+                                    dispatchTrackEnded(activeVideoId)
                                 }
                             }
                             scheduleUpdates()
@@ -185,18 +363,32 @@ class KevTuneAudioPlayer(
                             Log.w(TAG, "Audio playback error for $vid: ${error.message}")
                             emitLog("ExoPlayer error for $vid: ${error.errorCodeName} / ${error.message}")
                             if (vid == null) return
+                            val exoRef = player
+                            val pos = exoRef?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                            val dur = exoRef?.duration?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
                             val alreadyRetried = playerErrorRetriedFor == vid
                             val networkError = error.errorCode in networkPlayerErrorCodes
+                            // If a network/IO error hits at the very tail of a track
+                            // (e.g. closing/reopening the last chunk), advance cleanly
+                            // instead of looping forever trying to re-resolve 9:29 / -0:00.
+                            if (networkError && dur > 0L && pos >= dur - NEAR_END_THRESHOLD_MS &&
+                                exoRef?.repeatMode != Player.REPEAT_MODE_ONE
+                            ) {
+                                emitLog("Near-end IO error for $vid (${pos}ms/${dur}ms); advancing")
+                                dispatchTrackEnded(vid)
+                                return
+                            }
                             // Re-resolve once on expired URL / transient stream error, and
-                            // indefinitely on network-class failures - keeping the position
-                            // so a network-death recovery resumes mid-track.
+                            // retry on network-class failures - keeping the position so a
+                            // mid-track recovery resumes where it cut off.
                             if (!alreadyRetried || networkError) {
                                 if (!alreadyRetried) playerErrorRetriedFor = vid
-                                pendingResumePositionMs = player?.currentPosition ?: 0L
+                                pendingResumePositionMs = pos
                                 emitLog("Auto re-resolving audio stream for $vid after player error (network=$networkError)")
                                 playVideo(vid, isRetry = true)
                                 return
                             }
+                            releaseTransitionLocks()
                             mainHandler.post {
                                 channel.invokeMethod(
                                     "onPlaybackError",
@@ -214,16 +406,20 @@ class KevTuneAudioPlayer(
     }
 
     fun playVideo(videoId: String, isRetry: Boolean = false) {
+        ensureNetworkObserver()
+        acquireTransitionLocks(RESOLVE_LOCK_TIMEOUT_MS)
         activeVideoId = videoId
         activeFormatCodec = null
         activeFormatBitrateKbps = 0
         activeFormatSampleRate = 0
         if (!isRetry) {
             playerErrorRetriedFor = null
+            endedDispatchedFor = null
             pendingResumePositionMs = 0L
         } else {
             preloadedStreams.remove(videoId)
         }
+        val initialPosMs = if (isRetry) pendingResumePositionMs.coerceAtLeast(0L) else 0L
         resolveJob?.cancel()
         emitLog("playVideo($videoId, isRetry=$isRetry)")
         // Pause the shared video player so video & music never clash.
@@ -235,7 +431,7 @@ class KevTuneAudioPlayer(
                     "videoId" to videoId,
                     "playing" to false,
                     "buffering" to true,
-                    "positionMs" to 0L,
+                    "positionMs" to initialPosMs,
                     "durationMs" to 0L,
                 ),
             )
@@ -283,17 +479,17 @@ class KevTuneAudioPlayer(
                 val raw = resolveStreamWithRetry(videoId) ?: return@launch
                 if (activeVideoId != videoId) return@launch
                 applyResolvedStream(videoId, raw)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to resolve audio for $videoId: ${e.message}")
                 emitLog("resolve failed for $videoId: ${e.message}")
                 if (activeVideoId != videoId) return@launch
                 if (isNetworkFailure(e)) {
-                    // MeetTube-style recovery: stay quiet and keep retrying
-                    // until the connection comes back, however long that is,
-                    // instead of surfacing an error that needs a manual play.
                     awaitNetworkAndResolve(videoId)
                     return@launch
                 }
+                releaseTransitionLocks()
                 mainHandler.post {
                     channel.invokeMethod(
                         "onPlaybackError",
@@ -537,43 +733,96 @@ class KevTuneAudioPlayer(
     }
 
     /**
-     * MeetTube's network-recovery semantics (DefaultNetworkRecoveryWatcher
-     * + ErrorFixerController.armConnectivityRetry, adapted for music): when
-     * the failure is network-related, keep retrying the resolve until the
-     * connection comes back - however long that takes - and resume where the
-     * track cut off. Runs inside the track's resolveJob, so a stop() or a
-     * different track selection cancels it.
+     * Network recovery combining InterTune's NetworkRetryPolicy with
+     * ConnectivityManager callbacks:
+     * - When genuinely offline, releases transition locks to save battery,
+     *   shows the offline waiting notice, and wakes immediately when a
+     *   network returns (with a 15s fallback poll).
+     * - When online, retries with transition locks held using a bounded
+     *   backoff ladder (2s, 4s, 8s, 12s, 15s) and shows "Reconectando…"
+     *   instead of falsely claiming there is no internet.
      */
     private suspend fun awaitNetworkAndResolve(videoId: String) {
         val resumeAt = pendingResumePositionMs
-        mainHandler.post {
-            channel.invokeMethod(
-                "onPlaybackWaiting",
-                mapOf(
-                    "videoId" to videoId,
-                    "message" to "Sem internet. A música volta sozinha quando a conexão voltar.",
-                ),
-            )
+        var onlineAttempt = 0
+        var lastMessage: String? = null
+        var lastError: Exception? = null
+
+        fun emitWaiting(msg: String) {
+            if (lastMessage == msg) return
+            lastMessage = msg
+            mainHandler.post {
+                if (activeVideoId != videoId) return@post
+                channel.invokeMethod(
+                    "onPlaybackWaiting",
+                    mapOf(
+                        "videoId" to videoId,
+                        "message" to msg,
+                    ),
+                )
+            }
         }
-        var cycle = 0
+
         while (activeVideoId == videoId) {
-            cycle++
-            // Probe quickly at first, then settle into a slow poll; the resolve
-            // itself is the connectivity probe (the engine has to hit DNS).
-            delay(if (cycle == 1) 5_000L else 15_000L)
-            if (activeVideoId != videoId) return
-            try {
-                val raw = resolveStreamWithRetry(videoId)
+            val online = isNetworkConnected || isCurrentlyOnline()
+            if (!online) {
+                onlineAttempt = 0
+                releaseTransitionLocks()
+                emitWaiting("Sem internet. A música volta sozinha quando a conexão voltar.")
+                val signal = CompletableDeferred<Unit>()
+                networkWakeSignal = signal
+                if (isNetworkConnected || isCurrentlyOnline()) {
+                    if (networkWakeSignal === signal) networkWakeSignal = null
+                    continue
+                }
+                try {
+                    withTimeoutOrNull(OFFLINE_POLL_MS) { signal.await() }
+                } finally {
+                    if (networkWakeSignal === signal) networkWakeSignal = null
+                }
                 if (activeVideoId != videoId) return
-                raw ?: return
+                if (!(isNetworkConnected || isCurrentlyOnline())) continue
+            } else {
+                onlineAttempt++
+                if (onlineAttempt > MAX_ONLINE_RETRY_ATTEMPTS) {
+                    releaseTransitionLocks()
+                    mainHandler.post {
+                        if (activeVideoId != videoId) return@post
+                        channel.invokeMethod(
+                            "onPlaybackError",
+                            mapOf(
+                                "videoId" to videoId,
+                                "message" to friendlyError(lastError?.message),
+                            ),
+                        )
+                    }
+                    return
+                }
+                acquireTransitionLocks(RETRY_LOCK_TIMEOUT_MS)
+                emitWaiting("Reconectando…")
+                val backoffMs = ONLINE_RETRY_DELAYS_MS
+                    .getOrElse(onlineAttempt - 1) { ONLINE_RETRY_DELAYS_MS.last() }
+                delay(backoffMs)
+            }
+
+            if (activeVideoId != videoId) return
+            acquireTransitionLocks(RETRY_LOCK_TIMEOUT_MS)
+            try {
+                val raw = engine.getStreamInfo(videoId, fast = onlineAttempt % 2 == 1)
+                if (activeVideoId != videoId) return
                 if (pendingResumePositionMs == 0L) pendingResumePositionMs = resumeAt
-                emitLog("network recovered for $videoId after $cycle wait cycle(s); resuming playback")
+                emitLog("network recovered for $videoId (onlineAttempt=$onlineAttempt); resuming playback")
                 applyResolvedStream(videoId, raw)
                 return
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                emitLog("recovery cycle $cycle for $videoId failed: ${e.message.orEmpty()}")
+                lastError = e
+                emitLog("recovery attempt=$onlineAttempt online=$online for $videoId failed: ${e.message.orEmpty()}")
                 if (!isNetworkFailure(e)) {
+                    releaseTransitionLocks()
                     mainHandler.post {
+                        if (activeVideoId != videoId) return@post
                         channel.invokeMethod(
                             "onPlaybackError",
                             mapOf(
@@ -618,6 +867,8 @@ class KevTuneAudioPlayer(
             if (activeVideoId != videoId) return null
             try {
                 return engine.getStreamInfo(videoId, fast = fast)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 lastError = e
                 val msg = e.message.orEmpty()
@@ -664,6 +915,7 @@ class KevTuneAudioPlayer(
     }
 
     fun pause() {
+        releaseTransitionLocks()
         mainHandler.post {
             player?.pause()
             emitState()
@@ -675,6 +927,8 @@ class KevTuneAudioPlayer(
         preloadJob?.cancel()
         preloadTargetId = null
         activeVideoId = null
+        endedDispatchedFor = null
+        releaseTransitionLocks()
         mainHandler.post {
             mainHandler.removeCallbacks(positionRunnable)
             player?.stop()
@@ -737,6 +991,8 @@ class KevTuneAudioPlayer(
         resolveJob?.cancel()
         preloadJob?.cancel()
         preloadTargetId = null
+        unregisterNetworkObserver()
+        releaseTransitionLocks()
         mainHandler.removeCallbacks(positionRunnable)
         mainHandler.post {
             player?.release()
@@ -750,6 +1006,13 @@ class KevTuneAudioPlayer(
         private const val PRELOAD_CHUNK_BYTES = 2L * 1024L * 1024L
         private const val PRELOAD_STREAM_TTL_MS = 20 * 60_000L
         private const val MAX_PRELOADED_STREAMS = 8
+        private const val TRANSITION_LOCK_TIMEOUT_MS = 30_000L
+        private const val RESOLVE_LOCK_TIMEOUT_MS = 90_000L
+        private const val RETRY_LOCK_TIMEOUT_MS = 45_000L
+        private const val NEAR_END_THRESHOLD_MS = 3_000L
+        private const val OFFLINE_POLL_MS = 15_000L
+        private const val MAX_ONLINE_RETRY_ATTEMPTS = 5
+        private val ONLINE_RETRY_DELAYS_MS = longArrayOf(2_000L, 4_000L, 8_000L, 12_000L, 15_000L)
         private const val DEFAULT_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
