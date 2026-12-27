@@ -1256,6 +1256,21 @@ class KevTuneMusicClient(
             return
         }
 
+        val descShelf = o.getAsJsonObject("musicDescriptionShelfRenderer")
+        if (descShelf != null) {
+            val descText = readText(descShelf.get("description"))
+            if (!descText.isNullOrBlank()) {
+                val shelf = JsonObject().apply {
+                    addProperty("title", readText(descShelf.get("header")) ?: "Sobre")
+                    readText(descShelf.get("subheader"))?.let { addProperty("strapline", it) }
+                    addProperty("description", descText)
+                    add("items", JsonArray())
+                }
+                out.add(shelf)
+            }
+            return
+        }
+
         for ((k, v) in o.entrySet()) {
             if (!k.endsWith("HeaderRenderer") && k != "header") {
                 walkShelves(v, out, extraPlaylistItems)
@@ -1280,9 +1295,12 @@ class KevTuneMusicClient(
         val twoRow = wrapper.getAsJsonObject("musicTwoRowItemRenderer")
         if (twoRow != null) {
             item.addProperty("kind", KIND_CARD)
+            val aspectRatio = twoRow.str("aspectRatio").orEmpty()
+            val isWide = aspectRatio.contains("RECTANGLE_16_9", ignoreCase = true)
+            if (isWide) item.addProperty("wide", true)
             readText(twoRow.get("title"))?.let { item.addProperty("title", it) }
             readText(twoRow.get("subtitle"))?.let { item.addProperty("subtitle", it) }
-            bestThumb(twoRow.objAt("thumbnailRenderer", "musicThumbnailRenderer"))
+            bestThumb(twoRow.objAt("thumbnailRenderer", "musicThumbnailRenderer"), keepAspect = isWide)
                 ?.let { item.addProperty("art", it) }
             attachLinks(item, twoRow.get("subtitle"))
             attachEndpoint(item, twoRow.getAsJsonObject("navigationEndpoint"))
@@ -1380,8 +1398,26 @@ class KevTuneMusicClient(
         val sub1 = readText(found.get("straplineTextOne"))
         val sub2 = readText(found.get("subtitle"))
         val sub3 = readText(found.get("secondSubtitle"))
-        val subtitle = listOfNotNull(sub1, sub2).joinToString(" • ").takeIf { it.isNotBlank() }
+        val monthlyListeners = readText(found.get("monthlyListenerCount"))
+        val descText = readText(found.get("description"))
+        val isImmersive = response.objAt("header", "musicImmersiveHeaderRenderer") != null ||
+            found.has("monthlyListenerCount") ||
+            found.has("subscriptionButton")
+
+        val subscribeBtn = findFirst(
+            found.get("subscriptionButton"),
+            "subscribeButtonRenderer",
+        ) ?: findFirst(found, "subscribeButtonRenderer")
+        val subscribers = subscribeBtn?.let {
+            readText(it.get("longSubscriberCountText"))
+                ?: readText(it.get("shortSubscriberCountText"))
+        }
+
+        val subtitleParts = listOfNotNull(sub1, sub2).takeIf { it.isNotEmpty() }
+            ?: listOfNotNull(monthlyListeners, subscribers).takeIf { it.isNotEmpty() }
+        val subtitle = subtitleParts?.joinToString(" • ")?.takeIf { it.isNotBlank() }
         val meta = listOfNotNull(sub2, sub3).joinToString(" • ").takeIf { it.isNotBlank() }
+            ?: listOfNotNull(monthlyListeners, subscribers).joinToString(" • ").takeIf { it.isNotBlank() }
 
         val item = JsonObject().apply {
             addProperty("kind", KIND_CARD)
@@ -1389,9 +1425,20 @@ class KevTuneMusicClient(
             subtitle?.let { addProperty("subtitle", it) }
             sub1?.let { addProperty("artist", it) }
             meta?.let { addProperty("meta", it) }
+            monthlyListeners?.let { addProperty("monthlyListeners", it) }
+            subscribers?.let { addProperty("subscribers", it) }
+            descText?.let { addProperty("description", it) }
             val thumbRenderer = found.objAt("thumbnail", "musicThumbnailRenderer")
                 ?: found.objAt("thumbnail", "croppedSquareThumbnailRenderer")
-            bestThumb(thumbRenderer)?.let { addProperty("art", it) }
+            (if (isImmersive) bestBannerThumb(thumbRenderer) else bestThumb(thumbRenderer))
+                ?.let { addProperty("art", it) }
+            val radioPid = found.objAt(
+                "startRadioButton",
+                "buttonRenderer",
+                "navigationEndpoint",
+                "watchPlaylistEndpoint",
+            )?.str("playlistId")
+            radioPid?.let { addProperty("radioPlaylistId", it) }
             val likeBtn = findFirst(response, "likeButtonRenderer")
             likeBtn?.let {
                 it.objAt("target")?.str("playlistId")?.let { pid -> addProperty("saveId", pid) }
@@ -1399,10 +1446,6 @@ class KevTuneMusicClient(
             }
             // Artist pages ship the channel subscription button in the header:
             // its state and channel id drive the account-linked favorite heart.
-            val subscribeBtn = findFirst(
-                found.get("subscriptionButton"),
-                "subscribeButtonRenderer",
-            ) ?: findFirst(found, "subscribeButtonRenderer")
             subscribeBtn?.let { btn ->
                 addProperty("subscribed", btn.bool("subscribed"))
                 val endpointIds = btn.objAt("subscribeEndpoint", "subscribeEndpoint")
@@ -1578,13 +1621,39 @@ class KevTuneMusicClient(
     private fun firstRunEndpoint(textEl: JsonElement?): JsonObject? =
         textEl.asObj()?.getAsJsonArray("runs")?.firstOrNull()?.asObj()?.getAsJsonObject("navigationEndpoint")
 
-    private fun bestThumb(renderer: JsonObject?): String? {
+    private fun bestThumb(renderer: JsonObject?, keepAspect: Boolean = false): String? {
         val thumbs = renderer?.objAt("thumbnail")?.getAsJsonArray("thumbnails")
             ?: renderer?.getAsJsonArray("thumbnails")
             ?: return null
         if (thumbs.size() == 0) return null
         val url = thumbs[thumbs.size() - 1].asObj()?.str("url") ?: return null
-        return url.replace(Regex("=w\\d+-h\\d+"), "=w544-h544")
+        return if (keepAspect) url else url.replace(Regex("=w\\d+-h\\d+"), "=w544-h544")
+    }
+
+    /** Picks a crisp wide banner image for artist headers without square-cropping it. */
+    private fun bestBannerThumb(renderer: JsonObject?): String? {
+        val thumbs = renderer?.objAt("thumbnail")?.getAsJsonArray("thumbnails")
+            ?: renderer?.getAsJsonArray("thumbnails")
+            ?: return null
+        if (thumbs.size() == 0) return null
+        // Prefer ~1440px wide to stay sharp on phones without downloading 2880px.
+        var picked: String? = null
+        var bestDiff = Int.MAX_VALUE
+        for (el in thumbs) {
+            val obj = el.asObj() ?: continue
+            val u = obj.str("url")?.takeIf { it.isNotBlank() } ?: continue
+            val w = obj.int("width")
+            if (w <= 0) {
+                picked = u
+                continue
+            }
+            val diff = kotlin.math.abs(w - 1440)
+            if (picked == null || (w >= 800 && diff < bestDiff)) {
+                picked = u
+                bestDiff = diff
+            }
+        }
+        return picked ?: thumbs[thumbs.size() - 1].asObj()?.str("url")
     }
 
     private fun readText(el: JsonElement?): String? {

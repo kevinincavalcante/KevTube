@@ -38,6 +38,7 @@ class KevTuneItem {
     this.kind = kindCard,
     this.color = 0,
     this.round = false,
+    this.wide = false,
     this.explicit = false,
     this.duration,
     this.number = 0,
@@ -46,6 +47,10 @@ class KevTuneItem {
     this.saveId,
     this.saved = false,
     this.subscribed = false,
+    this.description,
+    this.subscribers,
+    this.monthlyListeners,
+    this.radioPlaylistId,
     this.album,
     this.albumId,
     this.artistId,
@@ -65,6 +70,7 @@ class KevTuneItem {
   final int kind;
   final int color;
   final bool round;
+  final bool wide;
   final bool explicit;
   final String? duration;
   final int number;
@@ -72,6 +78,10 @@ class KevTuneItem {
   final String? meta;
   final String? saveId;
   final bool saved;
+  final String? description;
+  final String? subscribers;
+  final String? monthlyListeners;
+  final String? radioPlaylistId;
   final String? album;
   final String? albumId;
   final String? artistId;
@@ -104,6 +114,7 @@ class KevTuneItem {
         kind: kind,
         color: color,
         round: round,
+        wide: wide,
         explicit: explicit,
         duration: duration,
         number: number,
@@ -111,6 +122,11 @@ class KevTuneItem {
         meta: meta,
         saveId: saveId,
         saved: saved ?? this.saved,
+        subscribed: subscribed,
+        description: description,
+        subscribers: subscribers,
+        monthlyListeners: monthlyListeners,
+        radioPlaylistId: radioPlaylistId,
         album: album,
         albumId: albumId,
         artistId: artistId,
@@ -128,6 +144,7 @@ class KevTuneItem {
         kind: (json['kind'] as num?)?.toInt() ?? kindCard,
         color: (json['color'] as num?)?.toInt() ?? 0,
         round: json['round'] == true,
+        wide: json['wide'] == true,
         explicit: json['explicit'] == true,
         duration: json['duration'] as String?,
         number: (json['number'] as num?)?.toInt() ?? 0,
@@ -136,6 +153,10 @@ class KevTuneItem {
         saveId: json['saveId'] as String?,
         saved: json['saved'] == true,
         subscribed: json['subscribed'] == true,
+        description: json['description'] as String?,
+        subscribers: json['subscribers'] as String?,
+        monthlyListeners: json['monthlyListeners'] as String?,
+        radioPlaylistId: json['radioPlaylistId'] as String?,
         album: json['album'] as String?,
         albumId: json['albumId'] as String?,
         artistId: json['artistId'] as String?,
@@ -147,6 +168,7 @@ class KevTuneShelf {
   const KevTuneShelf({
     this.title,
     this.strapline,
+    this.description,
     this.items = const [],
     this.moreBrowseId,
     this.moreParams,
@@ -156,6 +178,7 @@ class KevTuneShelf {
 
   final String? title;
   final String? strapline;
+  final String? description;
   final List<KevTuneItem> items;
   final String? moreBrowseId;
   final String? moreParams;
@@ -168,11 +191,18 @@ class KevTuneShelf {
   bool get allMoods =>
       items.isNotEmpty && items.every((i) => i.kind == KevTuneItem.kindMood);
 
+  bool get hasWideItems =>
+      items.isNotEmpty && items.any((i) => i.wide);
+
+  bool get isDescription =>
+      description != null && description!.trim().isNotEmpty;
+
   factory KevTuneShelf.fromJson(Map<String, dynamic> json) {
     final rawItems = json['items'] as List<dynamic>? ?? const [];
     return KevTuneShelf(
       title: json['title'] as String?,
       strapline: json['strapline'] as String?,
+      description: json['description'] as String?,
       items: rawItems
           .whereType<Map<String, dynamic>>()
           .map(KevTuneItem.fromJson)

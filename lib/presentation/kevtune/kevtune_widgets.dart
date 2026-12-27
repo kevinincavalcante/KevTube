@@ -106,6 +106,8 @@ class KevTuneArt extends StatelessWidget {
     this.round = false,
     this.borderRadius = AppRadius.borderMd,
     this.icon = Icons.music_note_rounded,
+    this.alignment = Alignment.center,
+    this.fit = BoxFit.cover,
   });
 
   final String? url;
@@ -114,6 +116,8 @@ class KevTuneArt extends StatelessWidget {
   final bool round;
   final BorderRadius borderRadius;
   final IconData icon;
+  final Alignment alignment;
+  final BoxFit fit;
 
   @override
   Widget build(BuildContext context) {
@@ -142,14 +146,16 @@ class KevTuneArt extends StatelessWidget {
             File(rawUrl.replaceFirst(RegExp(r'^file://'), '')),
             width: width,
             height: height,
-            fit: BoxFit.cover,
+            fit: fit,
+            alignment: alignment,
             errorBuilder: (_, __, ___) => placeholder,
           )
         : CachedNetworkImage(
             imageUrl: rawUrl,
             width: width,
             height: height,
-            fit: BoxFit.cover,
+            fit: fit,
+            alignment: alignment,
             placeholder: (_, __) => placeholder,
             errorWidget: (_, __, ___) => placeholder,
           );
@@ -719,7 +725,9 @@ class KevTuneShelfView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    if (shelf.items.isEmpty) return const SizedBox.shrink();
+    if (shelf.items.isEmpty && !shelf.isDescription) {
+      return const SizedBox.shrink();
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -785,7 +793,9 @@ class KevTuneShelfView extends StatelessWidget {
           )
         else
           const SizedBox(height: AppSpacing.md),
-        if (shelf.top)
+        if (shelf.isDescription)
+          _ExpandableBioCard(text: shelf.description!)
+        else if (shelf.top)
           _buildTopResult(context)
         else if (forceVerticalList)
           Column(
@@ -803,6 +813,8 @@ class KevTuneShelfView extends StatelessWidget {
           _buildQuickPicksColumns(context)
         else if (isFirstLead)
           _buildBigLeadCarousel(context)
+        else if (shelf.hasWideItems)
+          _buildWideVideoCarousel(context)
         else
           _buildCardCarousel(context),
       ],
@@ -981,6 +993,115 @@ class KevTuneShelfView extends StatelessWidget {
                     ),
                   ],
                 ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Wide 16:9 carousel for music videos and live performances (MeeTube-style).
+  Widget _buildWideVideoCarousel(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 194,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        itemCount: shelf.items.length,
+        separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.md),
+        itemBuilder: (context, index) {
+          final item = shelf.items[index];
+          return GestureDetector(
+            onTap: () => openKevTuneItem(
+              context,
+              item,
+              queueContext: shelf.items,
+              onLibraryChanged: onLibraryChanged,
+            ),
+            child: SizedBox(
+              width: 228,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Stack(
+                    children: [
+                      KevTuneArt(
+                        url: item.art,
+                        width: 228,
+                        height: 128,
+                        borderRadius:
+                            const BorderRadius.all(Radius.circular(14)),
+                        icon: Icons.play_circle_outline_rounded,
+                      ),
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius:
+                                const BorderRadius.all(Radius.circular(14)),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.12),
+                            ),
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: const [0.55, 1.0],
+                              colors: [
+                                Colors.transparent,
+                                Colors.black.withValues(alpha: 0.55),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (item.isPlayable)
+                        Positioned(
+                          right: 8,
+                          bottom: 8,
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.65),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.25),
+                              ),
+                            ),
+                            child: const Icon(
+                              Icons.play_arrow_rounded,
+                              color: Colors.white,
+                              size: 18,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    item.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                      height: 1.2,
+                    ),
+                  ),
+                  if (item.subtitle != null && item.subtitle!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      item.subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           );
@@ -1396,6 +1517,92 @@ class KevTuneMiniPlayer extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Expandable biography card for artist pages (`Sobre` / `musicDescriptionShelfRenderer`).
+class _ExpandableBioCard extends StatefulWidget {
+  const _ExpandableBioCard({required this.text});
+
+  final String text;
+
+  @override
+  State<_ExpandableBioCard> createState() => _ExpandableBioCardState();
+}
+
+class _ExpandableBioCardState extends State<_ExpandableBioCard> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
+    final isLong = widget.text.length > 220;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      child: Material(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.05)
+            : scheme.surfaceContainerLow,
+        borderRadius: const BorderRadius.all(Radius.circular(18)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: isLong ? () => setState(() => _expanded = !_expanded) : null,
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            decoration: BoxDecoration(
+              borderRadius: const BorderRadius.all(Radius.circular(18)),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.09)
+                    : Colors.black.withValues(alpha: 0.06),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.text.trim(),
+                  maxLines: _expanded ? null : 5,
+                  overflow: _expanded ? null : TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: scheme.onSurface.withValues(alpha: 0.88),
+                    fontSize: 13.8,
+                    height: 1.48,
+                  ),
+                ),
+                if (isLong) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _expanded ? 'Ver menos' : 'Ler mais',
+                        style: const TextStyle(
+                          color: KevTuneColors.accent,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        _expanded
+                            ? Icons.keyboard_arrow_up_rounded
+                            : Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: KevTuneColors.accent,
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
