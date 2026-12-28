@@ -16,6 +16,12 @@
 
 ###### KevTube
 
+- Fixed the channel's Livestreams tab rendering dead rows: its generic video-list branch built cards without an onTap, so live streams could not be opened. They now use the same tap contract as the Videos tab (WatchBloc basic details + watch route), with the uploader's channel id resolved from the item.
+
+### v0.10.3
+
+###### KevTube
+
 - MeetTube-style channel page header: one anonymous InnerTube WEB browse enriches the channel with the pieces NewPipe's extractor cannot give as text - the @handle, the localized subscriber line ("12,7 mi de inscritos" instead of the broken "12 assinantes"), the video-count line ("1,1 mil vídeos") and the channel's short bio (tap to expand). The header was redesigned around it: big round avatar, name + verified badge, meta line, and a wide subscribe pill that mirrors the toggle to the signed-in account (TV OAuth2 / FUTO cookies) the same way the watch page does.
 
 ###### KevTune

@@ -1,8 +1,9 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:fluxtube/application/subscribe/subscribe_bloc.dart';
+import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/domain/channel/models/newpipe/newpipe_channel_resp.dart';
+import 'package:fluxtube/domain/watch/models/basic_info.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_related.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/infrastructure/newpipe/newpipe_channel.dart';
@@ -173,9 +174,36 @@ class _NewPipeChannelTabContentState extends State<NewPipeChannelTabContent> {
         itemBuilder: (context, index) {
           if (index < _allContent.length) {
             final video = _allContent[index];
+            // NewPipe uses url like "/watch?v=VIDEO_ID" - the same tap
+            // contract as the channel's Videos tab. Without it the
+            // Livestreams tab rendered rows that could not be opened.
+            final videoId = video.url?.split('=').last ?? '';
+            final videoChannelId =
+                video.uploaderUrl?.split('/').last ?? widget.channelId;
             return NewPipeChannelVideoCard(
               videoInfo: video,
-              channelId: widget.channelId,
+              channelId: videoChannelId,
+              index: index,
+              onTap: videoId.isEmpty
+                  ? null
+                  : () {
+                      BlocProvider.of<WatchBloc>(context).add(
+                          WatchEvent.setSelectedVideoBasicDetails(
+                              details: VideoBasicInfo(
+                                  id: videoId,
+                                  title: video.name,
+                                  thumbnailUrl: video.thumbnailUrl,
+                                  channelName: video.uploaderName,
+                                  channelThumbnailUrl:
+                                      video.uploaderAvatarUrl,
+                                  channelId: videoChannelId,
+                                  uploaderVerified:
+                                      video.uploaderVerified)));
+                      context.pushNamed('watch', pathParameters: {
+                        'videoId': videoId,
+                        'channelId': videoChannelId,
+                      });
+                    },
             );
           } else {
             // Show loading indicator at the end
