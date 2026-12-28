@@ -30,9 +30,24 @@ class NewPipeDescriptionSection extends StatelessWidget {
       child: SizedBox(
         height: _height * 0.40,
         child: SingleChildScrollView(
-          child: DescriptionRichText(
-            text: description,
-            durationSeconds: watchInfo.duration,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if ((watchInfo.textualUploadDate ?? '').trim().isNotEmpty) ...[
+                Text(
+                  watchInfo.textualUploadDate!.trim(),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+              ],
+              DescriptionRichText(
+                text: description,
+                durationSeconds: watchInfo.duration,
+              ),
+            ],
           ),
         ),
       ),

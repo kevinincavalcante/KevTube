@@ -284,27 +284,15 @@ TextTheme _kineticTextTheme(TextTheme base) => base.copyWith(
 abstract class AppTheme {
   static SystemUiOverlayStyle systemOverlayStyleFor(ThemeData theme) {
     final isDark = theme.brightness == Brightness.dark;
-    return SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
-      statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
-      systemNavigationBarColor: theme.scaffoldBackgroundColor,
-      systemNavigationBarDividerColor: Colors.transparent,
-      systemNavigationBarIconBrightness:
-          isDark ? Brightness.light : Brightness.dark,
-      systemNavigationBarContrastEnforced: false,
-    );
+    return _overlayStyle(isDark: isDark);
   }
 
-  static SystemUiOverlayStyle _overlayStyle({
-    required bool isDark,
-    required Color navigationBarColor,
-  }) =>
+  static SystemUiOverlayStyle _overlayStyle({required bool isDark}) =>
       SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
         statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
-        systemNavigationBarColor: navigationBarColor,
+        systemNavigationBarColor: Colors.transparent,
         systemNavigationBarDividerColor: Colors.transparent,
         systemNavigationBarIconBrightness:
             isDark ? Brightness.light : Brightness.dark,
@@ -323,10 +311,7 @@ abstract class AppTheme {
         appBarTheme: AppBarTheme(
           backgroundColor: kWhiteColor,
           foregroundColor: kBlackColor,
-          systemOverlayStyle: _overlayStyle(
-            isDark: false,
-            navigationBarColor: _KineticColors.lightScheme.surface,
-          ),
+          systemOverlayStyle: _overlayStyle(isDark: false),
         ),
         fontFamily: 'Montserrat',
         iconTheme: const IconThemeData().copyWith(color: kGreyColor),
@@ -348,10 +333,7 @@ abstract class AppTheme {
         backgroundColor: _KineticColors.darkScheme.surface,
         surfaceTintColor: Colors.transparent,
         foregroundColor: kWhiteColor,
-        systemOverlayStyle: _overlayStyle(
-          isDark: true,
-          navigationBarColor: _KineticColors.darkScheme.surface,
-        ),
+        systemOverlayStyle: _overlayStyle(isDark: true),
         iconTheme: const IconThemeData().copyWith(color: kWhiteColor),
         actionsIconTheme: const IconThemeData().copyWith(color: kWhiteColor),
       ),
@@ -379,10 +361,7 @@ abstract class AppTheme {
           backgroundColor: const Color(0xFF000000),
           foregroundColor: kWhiteColor,
           elevation: 0,
-          systemOverlayStyle: _overlayStyle(
-            isDark: true,
-            navigationBarColor: const Color(0xFF000000),
-          ),
+          systemOverlayStyle: _overlayStyle(isDark: true),
           iconTheme: const IconThemeData(color: kWhiteColor),
           actionsIconTheme: const IconThemeData(color: kWhiteColor),
         ),
@@ -414,7 +393,6 @@ abstract class AppTheme {
           foregroundColor: colorScheme.onSurface,
           systemOverlayStyle: _overlayStyle(
             isDark: colorScheme.brightness == Brightness.dark,
-            navigationBarColor: colorScheme.surface,
           ),
           iconTheme: IconThemeData(color: colorScheme.onSurface),
           actionsIconTheme: IconThemeData(color: colorScheme.onSurface),

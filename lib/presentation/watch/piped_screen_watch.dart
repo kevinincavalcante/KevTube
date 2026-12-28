@@ -458,7 +458,6 @@ class _PipedScreenWatchState extends State<PipedScreenWatch>
                                                   views: watchInfo.views,
                                                   uploadedDate:
                                                       watchInfo.uploadDate,
-                                                  maxLines: 2,
                                                 ),
 
                                           kHeightBox10,

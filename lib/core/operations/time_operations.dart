@@ -134,8 +134,123 @@ DateTime? _tryParseDate(String raw) {
     RegExp(r'[ ]?(am|pm|a\.m\.|p\.m\.)$', caseSensitive: false),
     '',
   );
-  return cleaned == raw ? null : DateTime.tryParse(cleaned);
+  if (cleaned != raw) {
+    final retry = DateTime.tryParse(cleaned);
+    if (retry != null) return retry;
+  }
+  return _tryParseLocalizedDate(raw);
 }
+
+DateTime? _tryParseLocalizedDate(String raw) {
+  final stripped = raw
+      .trim()
+      .replaceFirst(_datePrefix, '')
+      .trim();
+
+  // "27 de out. de 2026", "27 Oct 2026", "27 oct. 2026"
+  final dmy = _dmyDate.firstMatch(stripped);
+  if (dmy != null) {
+    final day = int.tryParse(dmy.group(1)!);
+    final month = _monthNumbers[dmy.group(2)!.toLowerCase()];
+    final year = int.tryParse(dmy.group(3)!);
+    if (day != null && month != null && year != null) {
+      return _validDate(year, month, day);
+    }
+  }
+
+  // "Oct 27, 2026", "October 27, 2026"
+  final mdy = _mdyDate.firstMatch(stripped);
+  if (mdy != null) {
+    final month = _monthNumbers[mdy.group(1)!.toLowerCase()];
+    final day = int.tryParse(mdy.group(2)!);
+    final year = int.tryParse(mdy.group(3)!);
+    if (day != null && month != null && year != null) {
+      return _validDate(year, month, day);
+    }
+  }
+
+  return null;
+}
+
+DateTime? _validDate(int year, int month, int day) {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  final date = DateTime(year, month, day);
+  if (date.year != year || date.month != month || date.day != day) return null;
+  return date;
+}
+
+final RegExp _datePrefix = RegExp(
+  r'^(?:'
+  r'transmitido ao vivo em|transmitido em|estreou em|publicado em|ao vivo desde|'
+  r'streamed live on|streamed live|streamed on|streamed|premiered on|premiered|'
+  r'published on|started streaming on|live since|'
+  r'transmitido en vivo el|emitido en directo el|estrenado el|publicado el|'
+  r'diffus[ée] en direct le|diffus[ée] le|publi[ée] le'
+  r')\s+',
+  caseSensitive: false,
+);
+
+final RegExp _dmyDate = RegExp(
+  r'^(\d{1,2})\s+(?:de\s+)?([a-zà-ü]+)\.?\s+(?:de\s+)?(\d{4})$',
+  caseSensitive: false,
+);
+
+final RegExp _mdyDate = RegExp(
+  r'^([a-zà-ü]+)\.?\s+(\d{1,2}),?\s+(\d{4})$',
+  caseSensitive: false,
+);
+
+const Map<String, int> _monthNumbers = {
+  // English
+  'jan': 1, 'january': 1,
+  'feb': 2, 'february': 2,
+  'mar': 3, 'march': 3,
+  'apr': 4, 'april': 4,
+  'may': 5,
+  'jun': 6, 'june': 6,
+  'jul': 7, 'july': 7,
+  'aug': 8, 'august': 8,
+  'sep': 9, 'sept': 9, 'september': 9,
+  'oct': 10, 'october': 10,
+  'nov': 11, 'november': 11,
+  'dec': 12, 'december': 12,
+  // Portuguese
+  'jan.': 1, 'janeiro': 1,
+  'fev': 2, 'fev.': 2, 'fevereiro': 2,
+  'mar.': 3, 'março': 3, 'marco': 3,
+  'abr': 4, 'abr.': 4, 'abril': 4,
+  'mai': 5, 'mai.': 5, 'maio': 5,
+  'jun.': 6, 'junho': 6,
+  'jul.': 7, 'julho': 7,
+  'ago': 8, 'ago.': 8, 'agosto': 8,
+  'set': 9, 'set.': 9, 'setembro': 9,
+  'out': 10, 'out.': 10, 'outubro': 10,
+  'nov.': 11, 'novembro': 11,
+  'dez': 12, 'dez.': 12, 'dezembro': 12,
+  // Spanish
+  'ene': 1, 'enero': 1,
+  'febrero': 2,
+  'marzo': 3,
+  'mayo': 5,
+  'junio': 6,
+  'julio': 7,
+  'septiembre': 9, 'setiembre': 9,
+  'octubre': 10,
+  'noviembre': 11,
+  'dic': 12, 'diciembre': 12,
+  // French
+  'janv': 1, 'janvier': 1,
+  'févr': 2, 'fevr': 2, 'février': 2, 'fevrier': 2,
+  'mars': 3,
+  'avr': 4, 'avril': 4,
+  'juin': 6,
+  'juil': 7, 'juillet': 7,
+  'août': 8, 'aout': 8,
+  'septembre': 9,
+  'octobre': 10,
+  'novembre': 11,
+  'déc': 12, 'décembre': 12, 'decembre': 12,
+};
 
 final RegExp _bareNumber = RegExp(r'^\d+$');
 final RegExp _justNowText = RegExp(r'^just\s*now$', caseSensitive: false);

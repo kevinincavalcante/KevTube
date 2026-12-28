@@ -30,6 +30,7 @@ import 'core/di/injectable.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
   // Mirror framework debug output into the in-app log collector so the Debug
   // Console can surface it for bug reports. LogCollector re-emits through
