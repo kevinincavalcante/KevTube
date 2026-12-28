@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -1103,6 +1104,9 @@ class _CommentTile extends StatelessWidget {
     this.replyCount,
     this.onReplyTap,
     this.onReplyAction,
+    this.onLikeTap,
+    this.isLiked = false,
+    this.likeDelta = 0,
     this.isHearted = false,
     this.isPinned = false,
     this.isVerified = false,
@@ -1117,10 +1121,13 @@ class _CommentTile extends StatelessWidget {
   final bool isHearted;
   final bool isPinned;
   final bool isVerified;
+  final bool isLiked;
+  final int likeDelta;
   final S locals;
   final int? replyCount;
   final VoidCallback? onReplyTap;
   final VoidCallback? onReplyAction;
+  final VoidCallback? onLikeTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1129,7 +1136,8 @@ class _CommentTile extends StatelessWidget {
       color: scheme.onSurfaceVariant,
       fontSize: 12,
     );
-    final likes = int.tryParse(likeCount) ?? 0;
+    final rawLikes = int.tryParse(likeCount) ?? 0;
+    final likes = (rawLikes + likeDelta).clamp(0, 1 << 30);
     final relativeTime = formatRelativeDate(context, time);
     Widget placeholder() => ColoredBox(
           color: scheme.surfaceContainerHighest,
@@ -1239,12 +1247,42 @@ class _CommentTile extends StatelessWidget {
                 const SizedBox(height: 6),
                 Row(
                   children: [
-                    Icon(CupertinoIcons.hand_thumbsup,
-                        size: 15, color: scheme.onSurfaceVariant),
-                    if (likes > 0) ...[
-                      const SizedBox(width: 5),
-                      Text(formatCount(likeCount), style: metaStyle),
-                    ],
+                    InkWell(
+                      onTap: onLikeTap,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              isLiked
+                                  ? CupertinoIcons.hand_thumbsup_fill
+                                  : CupertinoIcons.hand_thumbsup,
+                              size: 15,
+                              color: isLiked
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
+                            if (likes > 0) ...[
+                              const SizedBox(width: 5),
+                              Text(
+                                formatCount(likes.toString()),
+                                style: isLiked
+                                    ? metaStyle?.copyWith(
+                                        color: scheme.primary,
+                                        fontWeight: FontWeight.w700,
+                                      )
+                                    : metaStyle,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
                     if (isHearted) ...[
                       const SizedBox(width: 16),
                       Tooltip(
@@ -1634,14 +1672,88 @@ class _ShortsCommentsSheetState extends State<_ShortsCommentsSheet> {
   final FocusNode _inputFocusNode = FocusNode();
   final List<NewPipeComment> _postedComments = [];
   final Map<String, List<NewPipeComment>> _postedRepliesByParent = {};
+  final Set<String> _likedCommentIds = {};
+  final Map<String, int> _likeDeltas = {};
+  final ValueNotifier<int> _likeVersion = ValueNotifier<int>(0);
+  bool _commentWriteSignedIn = false;
   NewPipeComment? _replyTarget;
   bool _sending = false;
 
   @override
   void dispose() {
+    _likeVersion.dispose();
     _inputController.dispose();
     _inputFocusNode.dispose();
     super.dispose();
+  }
+
+  Future<void> _toggleCommentLike(NewPipeComment comment) async {
+    final commentId = comment.id;
+    if (!Platform.isAndroid || commentId == null || commentId.isEmpty) return;
+    if (commentId.startsWith('local_')) return;
+
+    if (!_commentWriteSignedIn) {
+      final status =
+          await SmartTubeChannel.getCommentWriteStatus(widget.short.id);
+      if (!mounted) return;
+      if (!status.signedIn) {
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            const SnackBar(
+              content:
+                  Text('Entre com sua conta YouTube (OAuth2) para curtir.'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        return;
+      }
+      _commentWriteSignedIn = true;
+    }
+
+    final currentlyLiked = _likedCommentIds.contains(commentId);
+    final nextLiked = !currentlyLiked;
+    setState(() {
+      if (nextLiked) {
+        _likedCommentIds.add(commentId);
+        _likeDeltas[commentId] = (_likeDeltas[commentId] ?? 0) + 1;
+      } else {
+        _likedCommentIds.remove(commentId);
+        _likeDeltas[commentId] = (_likeDeltas[commentId] ?? 0) - 1;
+      }
+    });
+    _likeVersion.value++;
+
+    try {
+      final ok = await SmartTubeChannel.rateComment(
+        commentId: commentId,
+        vote: nextLiked ? 'LIKE' : 'UNLIKE',
+      );
+      if (!mounted) return;
+      if (!ok) {
+        throw Exception('unconfirmed');
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        if (nextLiked) {
+          _likedCommentIds.remove(commentId);
+          _likeDeltas[commentId] = (_likeDeltas[commentId] ?? 0) - 1;
+        } else {
+          _likedCommentIds.add(commentId);
+          _likeDeltas[commentId] = (_likeDeltas[commentId] ?? 0) + 1;
+        }
+      });
+      _likeVersion.value++;
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(widget.locals.unknownError),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    }
   }
 
   void _startReply(NewPipeComment comment) {
@@ -1849,6 +1961,10 @@ class _ShortsCommentsSheetState extends State<_ShortsCommentsSheet> {
                       videoId: widget.short.id,
                       postedComments: _postedComments,
                       postedRepliesByParent: _postedRepliesByParent,
+                      likedCommentIds: _likedCommentIds,
+                      likeDeltas: _likeDeltas,
+                      likeVersion: _likeVersion,
+                      onLikeTap: canCompose ? _toggleCommentLike : null,
                       onReplyAction: canCompose ? _startReply : null,
                       onReplyPosted: (parentId, reply) {
                         setState(() {
@@ -1985,6 +2101,10 @@ class _ShortsCommentsList extends StatefulWidget {
     required this.videoId,
     this.postedComments = const [],
     this.postedRepliesByParent = const {},
+    this.likedCommentIds = const {},
+    this.likeDeltas = const {},
+    this.likeVersion,
+    this.onLikeTap,
     this.onReplyAction,
     this.onReplyPosted,
   });
@@ -1996,6 +2116,10 @@ class _ShortsCommentsList extends StatefulWidget {
   final String videoId;
   final List<NewPipeComment> postedComments;
   final Map<String, List<NewPipeComment>> postedRepliesByParent;
+  final Set<String> likedCommentIds;
+  final Map<String, int> likeDeltas;
+  final ValueListenable<int>? likeVersion;
+  final Future<void> Function(NewPipeComment comment)? onLikeTap;
   final ValueChanged<NewPipeComment>? onReplyAction;
   final void Function(String parentId, NewPipeComment reply)? onReplyPosted;
 
@@ -2094,6 +2218,10 @@ class _ShortsCommentsListState extends State<_ShortsCommentsList> {
         locals: widget.locals,
         videoId: widget.videoId,
         initialPostedReplies: initialExtra,
+        likedCommentIds: widget.likedCommentIds,
+        likeDeltas: widget.likeDeltas,
+        likeVersion: widget.likeVersion,
+        onLikeTap: widget.onLikeTap,
         canReply: widget.onReplyAction != null,
         onReplyPosted: widget.onReplyPosted != null && parentId != null
             ? (reply) => widget.onReplyPosted!(parentId, reply)
@@ -2166,12 +2294,20 @@ class _ShortsCommentsListState extends State<_ShortsCommentsList> {
               comment.id != null &&
               comment.id!.isNotEmpty &&
               !comment.id!.startsWith('local_');
+          final cid = comment.id;
+          final canLikeThis = widget.onLikeTap != null &&
+              cid != null &&
+              cid.isNotEmpty &&
+              !cid.startsWith('local_');
           return _CommentTile(
             avatarUrl: comment.authorAvatarUrl,
             author: comment.authorName ?? widget.locals.commentAuthorNotFound,
             time: comment.uploadDate ?? '',
             text: comment.text ?? '',
             likeCount: comment.likeCount?.toString() ?? '0',
+            isLiked: cid != null && widget.likedCommentIds.contains(cid),
+            likeDelta: cid != null ? (widget.likeDeltas[cid] ?? 0) : 0,
+            onLikeTap: canLikeThis ? () => widget.onLikeTap!(comment) : null,
             theme: widget.theme,
             locals: widget.locals,
             replyCount: effectiveReplyCount,
@@ -2286,6 +2422,10 @@ class _NewPipeRepliesSheet extends StatefulWidget {
     required this.locals,
     required this.videoId,
     this.initialPostedReplies = const [],
+    this.likedCommentIds = const {},
+    this.likeDeltas = const {},
+    this.likeVersion,
+    this.onLikeTap,
     this.canReply = false,
     this.onReplyPosted,
   });
@@ -2296,6 +2436,10 @@ class _NewPipeRepliesSheet extends StatefulWidget {
   final S locals;
   final String videoId;
   final List<NewPipeComment> initialPostedReplies;
+  final Set<String> likedCommentIds;
+  final Map<String, int> likeDeltas;
+  final ValueListenable<int>? likeVersion;
+  final Future<void> Function(NewPipeComment comment)? onLikeTap;
   final bool canReply;
   final ValueChanged<NewPipeComment>? onReplyPosted;
 
@@ -2304,6 +2448,7 @@ class _NewPipeRepliesSheet extends StatefulWidget {
 }
 
 class _NewPipeRepliesSheetState extends State<_NewPipeRepliesSheet> {
+  static final Listenable _noopListenable = Listenable.merge(const []);
   late ScrollController _scrollController;
   final TextEditingController _replyController = TextEditingController();
   late final List<NewPipeComment> _postedReplies;
@@ -2454,18 +2599,33 @@ class _NewPipeRepliesSheetState extends State<_NewPipeRepliesSheet> {
             // Parent comment
             Padding(
               padding: const EdgeInsets.all(16),
-              child: _CommentTile(
-                avatarUrl: widget.parentComment.authorAvatarUrl,
-                author: widget.parentComment.authorName ??
-                    widget.locals.commentAuthorNotFound,
-                time: widget.parentComment.uploadDate ?? '',
-                text: widget.parentComment.text ?? '',
-                likeCount: widget.parentComment.likeCount?.toString() ?? '0',
-                theme: widget.theme,
-                locals: widget.locals,
-                isHearted: widget.parentComment.isHearted ?? false,
-                isPinned: widget.parentComment.isPinned ?? false,
-                isVerified: widget.parentComment.authorVerified ?? false,
+              child: ListenableBuilder(
+                listenable: widget.likeVersion ?? _noopListenable,
+                builder: (context, _) {
+                  final pid = widget.parentComment.id;
+                  final canLikeParent = widget.onLikeTap != null &&
+                      pid != null &&
+                      pid.isNotEmpty &&
+                      !pid.startsWith('local_');
+                  return _CommentTile(
+                    avatarUrl: widget.parentComment.authorAvatarUrl,
+                    author: widget.parentComment.authorName ??
+                        widget.locals.commentAuthorNotFound,
+                    time: widget.parentComment.uploadDate ?? '',
+                    text: widget.parentComment.text ?? '',
+                    likeCount: widget.parentComment.likeCount?.toString() ?? '0',
+                    isLiked: pid != null && widget.likedCommentIds.contains(pid),
+                    likeDelta: pid != null ? (widget.likeDeltas[pid] ?? 0) : 0,
+                    onLikeTap: canLikeParent
+                        ? () => widget.onLikeTap!(widget.parentComment)
+                        : null,
+                    theme: widget.theme,
+                    locals: widget.locals,
+                    isHearted: widget.parentComment.isHearted ?? false,
+                    isPinned: widget.parentComment.isPinned ?? false,
+                    isVerified: widget.parentComment.authorVerified ?? false,
+                  );
+                },
               ),
             ),
             const Divider(height: 1),
@@ -2527,18 +2687,35 @@ class _NewPipeRepliesSheetState extends State<_NewPipeRepliesSheet> {
                             : const SizedBox.shrink();
                       }
                       final reply = replies[index];
-                      return _CommentTile(
-                        avatarUrl: reply.authorAvatarUrl,
-                        author: reply.authorName ??
-                            widget.locals.commentAuthorNotFound,
-                        time: reply.uploadDate ?? '',
-                        text: reply.text ?? '',
-                        likeCount: reply.likeCount?.toString() ?? '0',
-                        theme: widget.theme,
-                        locals: widget.locals,
-                        isHearted: reply.isHearted ?? false,
-                        isPinned: reply.isPinned ?? false,
-                        isVerified: reply.authorVerified ?? false,
+                      return ListenableBuilder(
+                        listenable: widget.likeVersion ?? _noopListenable,
+                        builder: (context, _) {
+                          final rid = reply.id;
+                          final canLikeReply = widget.onLikeTap != null &&
+                              rid != null &&
+                              rid.isNotEmpty &&
+                              !rid.startsWith('local_');
+                          return _CommentTile(
+                            avatarUrl: reply.authorAvatarUrl,
+                            author: reply.authorName ??
+                                widget.locals.commentAuthorNotFound,
+                            time: reply.uploadDate ?? '',
+                            text: reply.text ?? '',
+                            likeCount: reply.likeCount?.toString() ?? '0',
+                            isLiked: rid != null &&
+                                widget.likedCommentIds.contains(rid),
+                            likeDelta:
+                                rid != null ? (widget.likeDeltas[rid] ?? 0) : 0,
+                            onLikeTap: canLikeReply
+                                ? () => widget.onLikeTap!(reply)
+                                : null,
+                            theme: widget.theme,
+                            locals: widget.locals,
+                            isHearted: reply.isHearted ?? false,
+                            isPinned: reply.isPinned ?? false,
+                            isVerified: reply.authorVerified ?? false,
+                          );
+                        },
                       );
                     },
                   );

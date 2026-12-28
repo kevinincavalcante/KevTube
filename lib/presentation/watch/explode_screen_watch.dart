@@ -465,6 +465,7 @@ class _ExplodeScreenWatchState extends State<ExplodeScreenWatch>
                                                   uploadedDate: watchInfo
                                                       .uploadDate
                                                       .toString(),
+                                                  maxLines: 2,
                                                 ),
 
                                           kHeightBox10,

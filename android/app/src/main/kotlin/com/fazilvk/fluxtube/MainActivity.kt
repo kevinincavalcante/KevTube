@@ -51,6 +51,9 @@ class MainActivity: AudioServiceFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
 
         // Initialize and register NewPipe method handler
         newPipeHandler = NewPipeMethodHandler(applicationContext)

@@ -116,9 +116,13 @@ class SettingsBloc extends Bloc<SettingsEvent, SettingsState> {
       // SponsorBlock settings
       final bool sponsorBlockEnabled =
           settingsMap[sponsorBlockEnabledKey] == "true";
-      final List<String> sponsorBlockCats = settingsMap[sponsorBlockCategoriesKey] != null
-          ? settingsMap[sponsorBlockCategoriesKey]!.split(',')
-          : ['sponsor', 'intro', 'outro', 'selfpromo'];
+      final List<String> sponsorBlockCats =
+          settingsMap[sponsorBlockCategoriesKey] != null
+              ? settingsMap[sponsorBlockCategoriesKey]!
+                  .split(',')
+                  .where((c) => c.isNotEmpty)
+                  .toList()
+              : ['sponsor', 'intro', 'outro', 'selfpromo'];
 
       // Subtitle size
       final double subtitleSizeValue = double.tryParse(

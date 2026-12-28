@@ -1,5 +1,6 @@
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:fluxtube/application/download/download_bloc.dart';
@@ -137,8 +138,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                   supportedLocales: supportedLocales,
                   locale: Locale(state.defaultLanguage),
                   builder: (context, child) {
-                    return GlobalPipOverlay(
-                      child: child ?? const SizedBox.shrink(),
+                    return AnnotatedRegion<SystemUiOverlayStyle>(
+                      value: AppTheme.systemOverlayStyleFor(Theme.of(context)),
+                      child: GlobalPipOverlay(
+                        child: child ?? const SizedBox.shrink(),
+                      ),
                     );
                   },
                 );
@@ -163,8 +167,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             supportedLocales: supportedLocales,
             locale: Locale(state.defaultLanguage),
             builder: (context, child) {
-              return GlobalPipOverlay(
-                child: child ?? const SizedBox.shrink(),
+              return AnnotatedRegion<SystemUiOverlayStyle>(
+                value: AppTheme.systemOverlayStyleFor(Theme.of(context)),
+                child: GlobalPipOverlay(
+                  child: child ?? const SizedBox.shrink(),
+                ),
               );
             },
           );

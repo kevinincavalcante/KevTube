@@ -53,10 +53,12 @@ class ViewRowWidget extends StatelessWidget {
     super.key,
     this.views,
     this.uploadedDate,
+    this.maxLines = 1,
   });
 
   final int? views;
   final String? uploadedDate;
+  final int? maxLines;
 
   @override
   Widget build(BuildContext context) {
@@ -74,39 +76,22 @@ class ViewRowWidget extends StatelessWidget {
         ? ''
         : formatRelativeDate(context, rawDate);
 
+    final parts = <String>[
+      if (viewsText.isNotEmpty) viewsText,
+      if (formattedDate.isNotEmpty) formattedDate,
+    ];
+    if (parts.isEmpty) return const SizedBox.shrink();
+
     final style = Theme.of(context).textTheme.bodySmall?.copyWith(
           color: Theme.of(context).colorScheme.onSurfaceVariant,
           fontWeight: FontWeight.w600,
         );
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.start,
-      children: [
-        if (viewsText.isNotEmpty)
-          Flexible(
-            child: Text(
-              viewsText,
-              maxLines: 1,
-              style: style,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        if (formattedDate.isNotEmpty) ...[
-          if (viewsText.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-              child: Text('•', style: style),
-            ),
-          Flexible(
-            child: Text(
-              formattedDate,
-              maxLines: 1,
-              style: style,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ],
+    return Text(
+      parts.join(' • '),
+      maxLines: maxLines,
+      style: style,
+      overflow: maxLines == null ? TextOverflow.visible : TextOverflow.ellipsis,
     );
   }
 }

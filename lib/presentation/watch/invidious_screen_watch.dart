@@ -478,6 +478,7 @@ class _InvidiousScreenWatchState extends State<InvidiousScreenWatch>
                                                                           .published! *
                                                                       1000)
                                                           .toIso8601String(),
+                                                  maxLines: 2,
                                                 ),
 
                                           kHeightBox10,

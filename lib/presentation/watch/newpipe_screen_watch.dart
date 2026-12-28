@@ -529,6 +529,7 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                                   uploadedDate: watchInfo
                                                           .textualUploadDate ??
                                                       '',
+                                                  maxLines: 2,
                                                 ),
                                           kHeightBox10,
                                           (state.fetchNewPipeWatchInfoStatus ==

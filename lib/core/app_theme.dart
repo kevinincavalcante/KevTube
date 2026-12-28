@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:fluxtube/core/colors.dart';
 
 /// "Kinetic Obsidian" — the exact Material 3 color tokens exported by the
@@ -281,6 +282,35 @@ TextTheme _kineticTextTheme(TextTheme base) => base.copyWith(
     );
 
 abstract class AppTheme {
+  static SystemUiOverlayStyle systemOverlayStyleFor(ThemeData theme) {
+    final isDark = theme.brightness == Brightness.dark;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+      statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+      systemNavigationBarColor: theme.scaffoldBackgroundColor,
+      systemNavigationBarDividerColor: Colors.transparent,
+      systemNavigationBarIconBrightness:
+          isDark ? Brightness.light : Brightness.dark,
+      systemNavigationBarContrastEnforced: false,
+    );
+  }
+
+  static SystemUiOverlayStyle _overlayStyle({
+    required bool isDark,
+    required Color navigationBarColor,
+  }) =>
+      SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+        statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+        systemNavigationBarColor: navigationBarColor,
+        systemNavigationBarDividerColor: Colors.transparent,
+        systemNavigationBarIconBrightness:
+            isDark ? Brightness.light : Brightness.dark,
+        systemNavigationBarContrastEnforced: false,
+      );
+
   static ThemeData get lightTheme => ThemeData(
         useMaterial3: true,
         tabBarTheme: TabBarThemeData(indicatorColor: kGreyColor),
@@ -290,8 +320,14 @@ abstract class AppTheme {
         primaryIconTheme: const IconThemeData().copyWith(color: kBlackColor),
         scaffoldBackgroundColor: _KineticColors.lightScheme.surface,
         textTheme: _kineticTextTheme(ThemeData.light().textTheme),
-        appBarTheme: const AppBarTheme(
-            backgroundColor: kWhiteColor, foregroundColor: kBlackColor),
+        appBarTheme: AppBarTheme(
+          backgroundColor: kWhiteColor,
+          foregroundColor: kBlackColor,
+          systemOverlayStyle: _overlayStyle(
+            isDark: false,
+            navigationBarColor: _KineticColors.lightScheme.surface,
+          ),
+        ),
         fontFamily: 'Montserrat',
         iconTheme: const IconThemeData().copyWith(color: kGreyColor),
       );
@@ -312,6 +348,10 @@ abstract class AppTheme {
         backgroundColor: _KineticColors.darkScheme.surface,
         surfaceTintColor: Colors.transparent,
         foregroundColor: kWhiteColor,
+        systemOverlayStyle: _overlayStyle(
+          isDark: true,
+          navigationBarColor: _KineticColors.darkScheme.surface,
+        ),
         iconTheme: const IconThemeData().copyWith(color: kWhiteColor),
         actionsIconTheme: const IconThemeData().copyWith(color: kWhiteColor),
       ),
@@ -335,12 +375,16 @@ abstract class AppTheme {
         scaffoldBackgroundColor: const Color(0xFF000000),
         dividerTheme: const DividerThemeData().copyWith(color: Colors.white12),
         textTheme: _kineticTextTheme(ThemeData.dark().textTheme),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF000000),
+        appBarTheme: AppBarTheme(
+          backgroundColor: const Color(0xFF000000),
           foregroundColor: kWhiteColor,
           elevation: 0,
-          iconTheme: IconThemeData(color: kWhiteColor),
-          actionsIconTheme: IconThemeData(color: kWhiteColor),
+          systemOverlayStyle: _overlayStyle(
+            isDark: true,
+            navigationBarColor: const Color(0xFF000000),
+          ),
+          iconTheme: const IconThemeData(color: kWhiteColor),
+          actionsIconTheme: const IconThemeData(color: kWhiteColor),
         ),
         bottomNavigationBarTheme: const BottomNavigationBarThemeData(
           backgroundColor: Color(0xFF000000),
@@ -368,6 +412,10 @@ abstract class AppTheme {
         appBarTheme: AppBarTheme(
           backgroundColor: colorScheme.surface,
           foregroundColor: colorScheme.onSurface,
+          systemOverlayStyle: _overlayStyle(
+            isDark: colorScheme.brightness == Brightness.dark,
+            navigationBarColor: colorScheme.surface,
+          ),
           iconTheme: IconThemeData(color: colorScheme.onSurface),
           actionsIconTheme: IconThemeData(color: colorScheme.onSurface),
         ),

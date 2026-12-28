@@ -79,8 +79,14 @@ class SettingImpl implements SettingsService {
       {"name": openLinksInBrowserKey, "default": "false"},
       {"name": audioFocusEnabledKey, "default": "true"},
       {"name": sponsorBlockEnabledKey, "default": "false"},
+      {
+        "name": sponsorBlockCategoriesKey,
+        "default": "sponsor,intro,outro,selfpromo"
+      },
       {"name": subtitleSizeKey, "default": "32.0"},
       {"name": autoPipEnabledKey, "default": "true"},
+      {"name": searchHistoryEnabledKey, "default": "true"},
+      {"name": searchHistoryVisibilityKey, "default": "true"},
     ];
 
     // One read for every setting, then a single batch for any missing
