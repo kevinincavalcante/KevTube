@@ -1,15 +1,23 @@
 package com.fazilvk.fluxtube
 
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Rational
 import android.view.WindowManager
+import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.util.UnstableApi
@@ -34,6 +42,10 @@ class MainActivity: AudioServiceFragmentActivity() {
         private const val PIP_CHANNEL = "com.fazilvk.fluxtube/pip"
         private const val MUXER_CHANNEL = "com.fazilvk.fluxtube/muxer"
         private const val LIFECYCLE_CHANNEL = "com.fazilvk.fluxtube/lifecycle"
+        private const val ACTION_PIP_AUDIO = "com.fazilvk.fluxtube.action.PIP_AUDIO"
+        private const val ACTION_PIP_TOGGLE = "com.fazilvk.fluxtube.action.PIP_TOGGLE"
+        private const val PIP_REQUEST_AUDIO = 701
+        private const val PIP_REQUEST_TOGGLE = 700
     }
 
     private var newPipeHandler: NewPipeMethodHandler? = null
@@ -46,6 +58,8 @@ class MainActivity: AudioServiceFragmentActivity() {
     // PiP state
     private var isPipModeEnabled = false
     private var isVideoPlaying = false
+    private var pipToBackgroundAudio = false
+    private var pipReceiver: BroadcastReceiver? = null
     private var videoAspectRatio: Rational = Rational(16, 9)
     private var sourceRectHint: Rect? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -186,6 +200,45 @@ class MainActivity: AudioServiceFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        registerPipReceiver()
+    }
+
+    private fun registerPipReceiver() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || pipReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    ACTION_PIP_AUDIO -> {
+                        if (isInPictureInPictureMode) {
+                            // Hide the PiP window without stopping playback:
+                            // the exit callback sees pipToBackgroundAudio and
+                            // skips onPipDismissed so audio keeps playing.
+                            pipToBackgroundAudio = true
+                            cancelPendingPipDismissal()
+                            moveTaskToBack(true)
+                        }
+                    }
+                    ACTION_PIP_TOGGLE -> {
+                        if (isVideoPlaying) {
+                            NewPipeSharedExoPlayer.pause()
+                            isVideoPlaying = false
+                        } else {
+                            NewPipeSharedExoPlayer.play()
+                            isVideoPlaying = true
+                        }
+                        updateKeepScreenOn()
+                        updatePipParams()
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(ACTION_PIP_AUDIO)
+            addAction(ACTION_PIP_TOGGLE)
+        }
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        pipReceiver = receiver
     }
 
     private fun isPipSupported(): Boolean {
@@ -227,9 +280,11 @@ class MainActivity: AudioServiceFragmentActivity() {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.O)
     private fun buildPipParams(): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(videoAspectRatio)
+            .setActions(listOf(buildAudioOnlyAction(), buildPlayPauseAction()))
 
         sourceRectHint?.let { builder.setSourceRectHint(it) }
 
@@ -238,6 +293,41 @@ class MainActivity: AudioServiceFragmentActivity() {
         }
 
         return builder.build()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun buildAudioOnlyAction(): RemoteAction {
+        val intent = PendingIntent.getBroadcast(
+            this,
+            PIP_REQUEST_AUDIO,
+            Intent(ACTION_PIP_AUDIO).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val label = "Segundo plano"
+        return RemoteAction(
+            Icon.createWithResource(this, R.drawable.ic_pip_headphones),
+            label,
+            label,
+            intent,
+        )
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun buildPlayPauseAction(): RemoteAction {
+        val intent = PendingIntent.getBroadcast(
+            this,
+            PIP_REQUEST_TOGGLE,
+            Intent(ACTION_PIP_TOGGLE).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val iconRes = if (isVideoPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play
+        val label = if (isVideoPlaying) "Pausar" else "Reproduzir"
+        return RemoteAction(
+            Icon.createWithResource(this, iconRes),
+            label,
+            label,
+            intent,
+        )
     }
 
     override fun onUserLeaveHint() {
@@ -270,6 +360,13 @@ class MainActivity: AudioServiceFragmentActivity() {
         }
 
         if (isInPictureInPictureMode) {
+            pipToBackgroundAudio = false
+            cancelPendingPipDismissal()
+            updatePipParams()
+        } else if (pipToBackgroundAudio) {
+            // The headphones button sent the task behind Home: keep playback
+            // alive instead of firing onPipDismissed.
+            pipToBackgroundAudio = false
             cancelPendingPipDismissal()
         } else if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             // Leaving PiP without the activity resuming means the user closed
@@ -306,6 +403,7 @@ class MainActivity: AudioServiceFragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        pipToBackgroundAudio = false
         // Expanding PiP resumes the activity before the dismissal debounce
         // fires; cancel it so tapping the window doesn't end playback.
         cancelPendingPipDismissal()
@@ -322,6 +420,13 @@ class MainActivity: AudioServiceFragmentActivity() {
     override fun onDestroy() {
         // Clear PiP channel to prevent callbacks after destruction
         cancelPendingPipDismissal()
+        pipReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (_: IllegalArgumentException) {
+            }
+            pipReceiver = null
+        }
         pipChannel?.setMethodCallHandler(null)
         pipChannel = null
         newPipeHandler?.dispose()
