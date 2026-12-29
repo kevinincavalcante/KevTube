@@ -378,12 +378,6 @@ class CompactVideoMetaRow extends StatelessWidget {
         : formatRelativeDate(context, rawDate);
     final name = (channelName ?? '').trim();
 
-    final metaParts = <String>[
-      if (name.isNotEmpty) name,
-      if (viewsText.isNotEmpty) viewsText,
-      if (dateText.isNotEmpty) dateText,
-    ];
-
     final normalizedAvatar = (avatarUrl ?? '').trim().isNotEmpty
         ? normalizeImageUrl(avatarUrl!.trim())
         : '';
@@ -421,6 +415,17 @@ class CompactVideoMetaRow extends StatelessWidget {
           : fallbackAvatar,
     );
 
+    final metaStyle = theme.textTheme.bodySmall?.copyWith(
+      fontSize: 12,
+      height: 1.25,
+      color: scheme.onSurfaceVariant,
+    );
+    final trailingParts = <String>[
+      if (viewsText.isNotEmpty) viewsText,
+      if (dateText.isNotEmpty) dateText,
+    ];
+    final hasMeta = name.isNotEmpty || trailingParts.isNotEmpty;
+
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -444,31 +449,33 @@ class CompactVideoMetaRow extends StatelessWidget {
                   color: scheme.onSurface,
                 ),
               ),
-              if (metaParts.isNotEmpty) ...[
+              if (hasMeta) ...[
                 const SizedBox(height: 3),
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        metaParts.join(' • '),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          fontSize: 12,
-                          height: 1.25,
-                          color: scheme.onSurfaceVariant,
+                Text.rich(
+                  TextSpan(
+                    style: metaStyle,
+                    children: [
+                      if (name.isNotEmpty) TextSpan(text: name),
+                      if (isVerified && name.isNotEmpty)
+                        WidgetSpan(
+                          alignment: PlaceholderAlignment.middle,
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 3),
+                            child: Icon(
+                              Icons.verified,
+                              size: 13,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                    if (isVerified && name.isNotEmpty) ...[
-                      const SizedBox(width: 3),
-                      Icon(
-                        Icons.verified,
-                        size: 13,
-                        color: scheme.onSurfaceVariant,
-                      ),
+                      if (name.isNotEmpty && trailingParts.isNotEmpty)
+                        const TextSpan(text: ' • '),
+                      if (trailingParts.isNotEmpty)
+                        TextSpan(text: trailingParts.join(' • ')),
                     ],
-                  ],
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ],

@@ -11,6 +11,7 @@ import 'package:fluxtube/core/operations/math_operations.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
 import 'package:fluxtube/core/player/playback_queue.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
+import 'package:fluxtube/domain/watch/models/newpipe/newpipe_comments_resp.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/presentation/watch/widgets/newpipe/exoplayer_video_player.dart';
 import 'package:fluxtube/widgets/widgets.dart';
@@ -225,8 +226,9 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
     }
     _scheduledPrefetchVideoId = widget.id;
     _commentsPrefetchTimer?.cancel();
-    // Matches MeeTube's COMMENTS_PREFETCH_DELAY_MS = 2_000.
-    _commentsPrefetchTimer = Timer(const Duration(seconds: 2), () {
+    // Prefetch comments shortly after watch info loads so the rotating preview
+    // card fills in quickly without competing with the player's first frame.
+    _commentsPrefetchTimer = Timer(const Duration(milliseconds: 900), () {
       if (!mounted) return;
       final watchBloc = BlocProvider.of<WatchBloc>(context);
       if (watchBloc.state.fetchNewPipeCommentsStatus == ApiStatus.initial &&
@@ -526,14 +528,23 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                   ),
                                 ),
                                 Expanded(
-                                  child: SingleChildScrollView(
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(
-                                          top: 12, left: 16, right: 16),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
+                                  child: state.isTapComments
+                                      ? (watchInfo.isLive == true
+                                          ? LiveChatPanel(videoId: widget.id)
+                                          : NewPipeCommentSection(
+                                              videoId: widget.id,
+                                              state: state,
+                                              height: height,
+                                              locals: locals,
+                                            ))
+                                      : SingleChildScrollView(
+                                          child: Padding(
+                                            padding: const EdgeInsets.only(
+                                                top: 12, left: 16, right: 16),
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
                                           (state.fetchNewPipeWatchInfoStatus ==
                                                       ApiStatus.initial ||
                                                   state.fetchNewPipeWatchInfoStatus ==
@@ -662,14 +673,13 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                               locals: locals,
                                               commentCount: state
                                                   .newPipeComments.commentCount,
-                                              previewText: state
+                                              comments: state
                                                       .newPipeComments
-                                                      .comments
-                                                      ?.isNotEmpty ==
-                                                  true
-                                                  ? state.newPipeComments
-                                                      .comments!.first.text
-                                                  : null,
+                                                      .comments ??
+                                                  const [],
+                                              isLoading: state
+                                                      .fetchNewPipeCommentsStatus ==
+                                                  ApiStatus.loading,
                                               onTap: () => BlocProvider.of<
                                                       WatchBloc>(context)
                                                   .add(WatchEvent
@@ -683,50 +693,38 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                                   height: height,
                                                   watchInfo: watchInfo,
                                                   locals: locals)
-                                              : state.isTapComments == false
-                                                  ? settingsState.isHideRelated
-                                                      ? const SizedBox()
-                                                      : AnimatedSwitcher(
-                                                          duration: const Duration(
-                                                              milliseconds: 220),
-                                                          child: (state.fetchNewPipeWatchInfoStatus ==
-                                                                      ApiStatus
-                                                                          .initial ||
-                                                                  state.fetchNewPipeWatchInfoStatus ==
-                                                                      ApiStatus
-                                                                          .loading ||
-                                                                  !_relatedReady)
-                                                              ? ListView.builder(
-                                                                  key: const ValueKey(
-                                                                      'related-loading'),
-                                                                  shrinkWrap:
-                                                                      true,
-                                                                  physics:
-                                                                      const NeverScrollableScrollPhysics(),
-                                                                  itemCount: 3,
-                                                                  itemBuilder:
-                                                                      (context,
-                                                                          index) {
-                                                                    return const ShimmerRelatedVideoWidget();
-                                                                  },
-                                                                )
-                                                              : NewPipeRelatedVideoSection(
-                                                                  key: ValueKey(
-                                                                      'related-${widget.id}'),
-                                                                  locals:
-                                                                      locals,
-                                                                  watchInfo:
-                                                                      watchInfo),
-                                                        )
-                                                  : watchInfo.isLive == true
-                                                      ? LiveChatPanel(
-                                                          videoId: widget.id)
-                                                      : NewPipeCommentSection(
-                                                          videoId: widget.id,
-                                                          state: state,
-                                                          height: height,
-                                                          locals: locals,
-                                                        ),
+                                              : settingsState.isHideRelated
+                                                  ? const SizedBox()
+                                                  : AnimatedSwitcher(
+                                                      duration: const Duration(
+                                                          milliseconds: 220),
+                                                      child: (state.fetchNewPipeWatchInfoStatus ==
+                                                                  ApiStatus
+                                                                      .initial ||
+                                                              state.fetchNewPipeWatchInfoStatus ==
+                                                                  ApiStatus
+                                                                      .loading ||
+                                                              !_relatedReady)
+                                                          ? ListView.builder(
+                                                              key: const ValueKey(
+                                                                  'related-loading'),
+                                                              shrinkWrap: true,
+                                                              physics:
+                                                                  const NeverScrollableScrollPhysics(),
+                                                              itemCount: 3,
+                                                              itemBuilder:
+                                                                  (context,
+                                                                      index) {
+                                                                return const ShimmerRelatedVideoWidget();
+                                                              },
+                                                            )
+                                                          : NewPipeRelatedVideoSection(
+                                                              key: ValueKey(
+                                                                  'related-${widget.id}'),
+                                                              locals: locals,
+                                                              watchInfo:
+                                                                  watchInfo),
+                                                    ),
                                         ],
                                       ),
                                     ),
@@ -763,34 +761,126 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
   }
 }
 
-class _CommentsPreviewCard extends StatelessWidget {
+class _CommentsPreviewCard extends StatefulWidget {
   const _CommentsPreviewCard({
     required this.locals,
     this.commentCount,
-    this.previewText,
+    this.comments = const [],
+    this.isLoading = false,
     required this.onTap,
   });
 
   final S locals;
   final int? commentCount;
-  final String? previewText;
+  final List<NewPipeComment> comments;
+  final bool isLoading;
   final VoidCallback onTap;
+
+  @override
+  State<_CommentsPreviewCard> createState() => _CommentsPreviewCardState();
+}
+
+class _CommentsPreviewCardState extends State<_CommentsPreviewCard> {
+  Timer? _rotateTimer;
+  int _index = 0;
+
+  List<NewPipeComment> get _usableComments => widget.comments
+      .where((c) => _cleanText(c.text).isNotEmpty)
+      .take(10)
+      .toList();
+
+  @override
+  void initState() {
+    super.initState();
+    _syncTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CommentsPreviewCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.comments.length != widget.comments.length ||
+        (oldWidget.comments.isNotEmpty &&
+            widget.comments.isNotEmpty &&
+            oldWidget.comments.first.id != widget.comments.first.id)) {
+      _index = 0;
+      _syncTimer();
+    }
+  }
+
+  @override
+  void dispose() {
+    _rotateTimer?.cancel();
+    super.dispose();
+  }
+
+  void _syncTimer() {
+    _rotateTimer?.cancel();
+    if (_usableComments.length <= 1) return;
+    _rotateTimer = Timer.periodic(const Duration(seconds: 7), (_) {
+      if (!mounted) return;
+      final len = _usableComments.length;
+      if (len <= 1) return;
+      setState(() => _index = (_index + 1) % len);
+    });
+  }
+
+  static String _cleanText(String? raw) {
+    if (raw == null || raw.isEmpty) return '';
+    return raw
+        .replaceAll(RegExp(r'<br\s*/?>'), ' ')
+        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&apos;', "'")
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final cleanPreview = previewText
-        ?.replaceAll(RegExp(r'<br\s*/?>'), ' ')
-        .replaceAll(RegExp(r'<[^>]*>'), '')
-        .replaceAll('&amp;', '&')
-        .replaceAll('&quot;', '"')
-        .replaceAll('&#39;', "'")
-        .replaceAll('&nbsp;', ' ')
-        .trim();
+    final usable = _usableComments;
+    final active = usable.isNotEmpty ? usable[_index % usable.length] : null;
+    final activeText = _cleanText(active?.text);
+    final activeAuthor = (active?.authorName ?? '').trim();
+    final activeAvatar = (active?.authorAvatarUrl ?? '').trim();
+
+    Widget buildAvatar() {
+      const size = 24.0;
+      final fallback = Container(
+        width: size,
+        height: size,
+        color: scheme.surfaceContainerHighest,
+        alignment: Alignment.center,
+        child: Text(
+          activeAuthor.isNotEmpty
+              ? activeAuthor.characters.first.toUpperCase()
+              : '?',
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      );
+      if (activeAvatar.isEmpty) return ClipOval(child: fallback);
+      return ClipOval(
+        child: ThumbnailImage.small(
+          url: activeAvatar,
+          width: size,
+          height: size,
+          errorWidget: (_, __, ___) => fallback,
+        ),
+      );
+    }
 
     return InkWell(
-      onTap: onTap,
+      onTap: widget.onTap,
       borderRadius: BorderRadius.circular(14),
       child: Container(
         width: double.infinity,
@@ -805,16 +895,17 @@ class _CommentsPreviewCard extends StatelessWidget {
             Row(
               children: [
                 Text(
-                  locals.comments,
+                  widget.locals.comments,
                   style: theme.textTheme.labelLarge?.copyWith(
                     fontWeight: FontWeight.w700,
                     color: scheme.onSurface,
                   ),
                 ),
-                if (commentCount != null && commentCount! > 0) ...[
+                if (widget.commentCount != null &&
+                    widget.commentCount! > 0) ...[
                   const SizedBox(width: 6),
                   Text(
-                    formatCount('$commentCount'),
+                    formatCount('${widget.commentCount}'),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                       fontWeight: FontWeight.w600,
@@ -829,16 +920,41 @@ class _CommentsPreviewCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 4),
-            Text(
-              (cleanPreview != null && cleanPreview.isNotEmpty)
-                  ? cleanPreview
-                  : 'Toque para ver ou adicionar um comentário…',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
+            const SizedBox(height: 6),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 280),
+              child: active != null && activeText.isNotEmpty
+                  ? Row(
+                      key: ValueKey('comment-preview-${active.id ?? _index}'),
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        buildAvatar(),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            activeText,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurface.withValues(alpha: 0.88),
+                              height: 1.25,
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Text(
+                      key: ValueKey(
+                          widget.isLoading ? 'loading' : 'empty-preview'),
+                      widget.isLoading
+                          ? 'Carregando comentários…'
+                          : 'Adicionar um comentário…',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
             ),
           ],
         ),

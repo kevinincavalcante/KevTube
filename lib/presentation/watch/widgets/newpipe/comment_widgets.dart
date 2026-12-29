@@ -402,19 +402,22 @@ class _NewPipeCommentSectionState extends State<NewPipeCommentSection> {
     final scheme = theme.colorScheme;
 
     return Container(
-      constraints: BoxConstraints(maxHeight: widget.height * 0.55),
+      width: double.infinity,
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(20),
+        border: Border(
+          top: BorderSide(
+            color: scheme.outlineVariant.withValues(alpha: 0.35),
+            width: 0.5,
+          ),
+        ),
       ),
-      clipBehavior: Clip.antiAlias,
       child: Column(
-        mainAxisSize: MainAxisSize.min,
         children: [
           _buildHeader(theme, isDark),
           if (Platform.isAndroid && widget.state.newPipeComments.isDisabled != true)
             _buildComposerBar(theme, scheme),
-          Flexible(
+          Expanded(
             child: BlocBuilder<WatchBloc, WatchState>(
               buildWhen: (previous, current) =>
                   previous.fetchNewPipeCommentsStatus !=

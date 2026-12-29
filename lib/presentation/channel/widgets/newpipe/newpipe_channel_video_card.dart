@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:fluxtube/widgets/thumbnail_image.dart';
 import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/colors.dart';
-import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
 import 'package:fluxtube/core/player/playback_queue.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
@@ -39,78 +38,72 @@ class NewPipeChannelVideoCard extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final locals = S.of(context);
-    final String duration =
-        formatDuration(videoInfo.isLive == true ? -1 : videoInfo.duration);
-    final isLiveVideo = duration == "Live";
+    final isLiveVideo = videoInfo.isLive == true;
+    final rawDuration = videoInfo.duration;
+    final hasDuration = !isLiveVideo && rawDuration != null && rawDuration > 0;
+    final String? durationLabel = isLiveVideo
+        ? locals.live
+        : (hasDuration ? formatDuration(rawDuration) : null);
 
     return AnimatedListItem(
       index: index,
       child: ScaleTap(
-        scaleDown: 0.98,
+        scaleDown: 0.985,
         enableHaptic: false,
         onTap: onTap,
         onLongPress: () => _showQueueOptions(context, videoInfo, channelId),
         child: Padding(
-          padding: const EdgeInsets.only(
-            top: AppSpacing.xs,
-            left: AppSpacing.lg,
-            right: AppSpacing.lg,
-            bottom: AppSpacing.md,
-          ),
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 18),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Thumbnail container
-              Container(
-                margin: const EdgeInsets.only(bottom: AppSpacing.sm),
-                width: double.infinity,
-                height: 210,
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? AppColors.surfaceVariantDark
-                      : AppColors.surfaceVariant,
-                  borderRadius: AppRadius.borderMd,
-                ),
-                child: ClipRRect(
-                  borderRadius: AppRadius.borderMd,
+              // 16:9 Thumbnail
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      // Thumbnail image
                       if (videoInfo.thumbnailUrl != null)
-                        ThumbnailImage.small(url: videoInfo.thumbnailUrl!),
-
-                      // Duration badge
-                      Positioned(
-                        bottom: AppSpacing.sm,
-                        right: AppSpacing.sm,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.sm,
-                            vertical: AppSpacing.xxs,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isLiveVideo
-                                ? AppColors.youtubeRed
-                                : kBlackColor,
-                            borderRadius: AppRadius.borderXs,
-                          ),
-                          child: Text(
-                            duration,
-                            style: TextStyle(
-                              color: kWhiteColor,
-                              fontSize: AppFontSize.caption,
-                              fontWeight: isLiveVideo
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
+                        ThumbnailImage.small(url: videoInfo.thumbnailUrl!)
+                      else
+                        ColoredBox(
+                          color: isDark
+                              ? AppColors.surfaceVariantDark
+                              : AppColors.surfaceVariant,
+                        ),
+                      if (durationLabel != null)
+                        Positioned(
+                          bottom: 8,
+                          right: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isLiveVideo
+                                  ? AppColors.youtubeRed
+                                  : Colors.black.withValues(alpha: 0.8),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              durationLabel,
+                              style: TextStyle(
+                                color: kWhiteColor,
+                                fontSize: 11,
+                                fontWeight: isLiveVideo
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      // Content availability badge (top left)
                       if (videoInfo.contentAvailability != null)
                         Positioned(
-                          top: AppSpacing.sm,
-                          left: AppSpacing.sm,
+                          top: 8,
+                          left: 8,
                           child: ContentAvailabilityBadge(
                             availability: videoInfo.contentAvailability!,
                           ),
@@ -119,48 +112,29 @@ class NewPipeChannelVideoCard extends StatelessWidget {
                   ),
                 ),
               ),
-
-              // Video info section
+              const SizedBox(height: 9),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-                child: Column(
-                  children: [
-                    // Title
-                    CaptionRowWidget(
-                      caption: videoInfo.name ?? locals.noVideoTitle,
-                    ),
-
-                    AppSpacing.height4,
-
-                    // Views and date
-                    ViewRowWidget(
-                      views: videoInfo.viewCount ?? 0,
-                      uploadedDate: videoInfo.uploadDate ?? locals.noUploadDate,
-                    ),
-
-                    AppSpacing.height8,
-
-                    // Channel info row
-                    if (subscribeRowVisible)
-                      ScaleTap(
-                        onTap: () => context.pushNamed(
-                          'channel',
-                          pathParameters: {'channelId': channelId},
-                          queryParameters: {
-                            'avatarUrl': videoInfo.uploaderAvatarUrl
-                          },
-                        ),
-                        enableHaptic: false,
-                        child: SubscribeRowWidget(
-                          uploaderUrl: videoInfo.uploaderAvatarUrl ?? '',
-                          uploader:
-                              videoInfo.uploaderName ?? locals.noUploaderName,
-                          isVerified: videoInfo.uploaderVerified,
-                          subscribed: isSubscribed,
-                          onSubscribeTap: onSubscribeTap,
-                        ),
-                      ),
-                  ],
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: CompactVideoMetaRow(
+                  title: videoInfo.name ?? locals.noVideoTitle,
+                  channelName:
+                      subscribeRowVisible ? videoInfo.uploaderName : null,
+                  avatarUrl:
+                      subscribeRowVisible ? videoInfo.uploaderAvatarUrl : null,
+                  isVerified: videoInfo.uploaderVerified == true,
+                  views: videoInfo.viewCount ?? -1,
+                  uploadedDate: videoInfo.uploadDate ?? locals.noUploadDate,
+                  onChannelTap: (!subscribeRowVisible || channelId.isEmpty)
+                      ? null
+                      : () => context.pushNamed(
+                            'channel',
+                            pathParameters: {'channelId': channelId},
+                            queryParameters: {
+                              if ((videoInfo.uploaderAvatarUrl ?? '')
+                                  .isNotEmpty)
+                                'avatarUrl': videoInfo.uploaderAvatarUrl!,
+                            },
+                          ),
                 ),
               ),
             ],

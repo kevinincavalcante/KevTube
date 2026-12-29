@@ -715,32 +715,42 @@ class WatchBloc extends Bloc<WatchEvent, WatchState> {
         return;
       }
 
-      // Create the new state with loading status
+      // Closing comments: keep prefetched/loaded comments so the rotating
+      // preview card stays populated and reopening is instant.
+      if (!newTapCommentsValue) {
+        emit(state.copyWith(isTapComments: false));
+        return;
+      }
+
+      // Opening comments when already prefetched for this video: show
+      // immediately without wiping or refetching.
+      if (state.fetchNewPipeCommentsStatus == ApiStatus.loaded &&
+          (state.newPipeComments.comments?.isNotEmpty ?? false)) {
+        emit(state.copyWith(isTapComments: true));
+        return;
+      }
+
+      // Otherwise fetch fresh comments.
       final loadingState = state.copyWith(
         newPipeComments: NewPipeCommentsResp(),
         fetchNewPipeCommentsStatus: ApiStatus.loading,
-        isTapComments: newTapCommentsValue,
+        isTapComments: true,
       );
       emit(loadingState);
 
-      if (newTapCommentsValue == true) {
-        final result = await watchService.getNewPipeCommentsData(id: event.id);
+      final result = await watchService.getNewPipeCommentsData(id: event.id);
 
-        final _state = result.fold(
-          (MainFailure failure) => loadingState.copyWith(
-            fetchNewPipeCommentsStatus: ApiStatus.error,
-          ),
-          (NewPipeCommentsResp resp) => loadingState.copyWith(
-            newPipeComments: resp,
-            fetchNewPipeCommentsStatus: ApiStatus.loaded,
-          ),
-        );
+      final _state = result.fold(
+        (MainFailure failure) => loadingState.copyWith(
+          fetchNewPipeCommentsStatus: ApiStatus.error,
+        ),
+        (NewPipeCommentsResp resp) => loadingState.copyWith(
+          newPipeComments: resp,
+          fetchNewPipeCommentsStatus: ApiStatus.loaded,
+        ),
+      );
 
-        emit(_state);
-      } else {
-        emit(loadingState.copyWith(
-            fetchNewPipeCommentsStatus: ApiStatus.initial));
-      }
+      emit(_state);
     });
 
     // Force fetch NewPipe comments without toggle (for shorts)

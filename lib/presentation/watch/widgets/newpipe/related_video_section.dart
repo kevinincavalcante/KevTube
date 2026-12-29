@@ -9,13 +9,13 @@ import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/colors.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
-import 'package:fluxtube/core/operations/time_operations.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_related.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/presentation/search/widgets/newpipe/home_video_info_card_widget.dart';
 import 'package:fluxtube/presentation/shorts/screen_shorts.dart';
+import 'package:fluxtube/widgets/common_video_description_widget.dart';
 import 'package:go_router/go_router.dart';
 
 enum _UpNextTab { all, channel, continueWatching }
@@ -648,7 +648,7 @@ class _RelatedVideosSection extends StatelessWidget {
   }
 }
 
-// Large thumbnail card with details below
+// Standardized compact video card matching the Home feed layout
 class _LargeVideoCard extends StatelessWidget {
   const _LargeVideoCard({
     required this.video,
@@ -670,181 +670,38 @@ class _LargeVideoCard extends StatelessWidget {
 
     if (videoId.isEmpty) return const SizedBox.shrink();
 
-    final relativeDate = formatRelativeDate(context, video.uploadDate);
-
     return AnimatedListItem(
       index: index,
       child: ScaleTap(
         onTap: () => _navigateToVideo(context, videoId, channelId),
-        scaleDown: 0.98,
-        child: Container(
-          margin: const EdgeInsets.only(bottom: AppSpacing.lg),
-          decoration: BoxDecoration(
-            color: isDark ? AppColors.cardDark : kWhiteColor,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.06)
-                  : Colors.black.withValues(alpha: 0.04),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.08),
-                blurRadius: 16,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
+        scaleDown: 0.985,
+        enableHaptic: false,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 18),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Large Thumbnail
               _buildThumbnail(context, isDark),
-
-              // Details section
+              const SizedBox(height: 9),
               Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Title
-                    Text(
-                      video.name ?? locals.noVideoTitle,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        height: 1.3,
-                        letterSpacing: -0.2,
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    // Channel info row
-                    Row(
-                      children: [
-                        // Channel avatar
-                        if (video.uploaderAvatarUrl != null)
-                          Container(
-                            width: 32,
-                            height: 32,
-                            margin: const EdgeInsets.only(right: 10),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: isDark
-                                    ? Colors.white.withValues(alpha: 0.1)
-                                    : Colors.black.withValues(alpha: 0.05),
-                                width: 1.5,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.1),
-                                  blurRadius: 4,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                            child: ClipOval(
-                              child: ThumbnailImage.small(
-                                url: video.uploaderAvatarUrl!,
-                                errorWidget: (_, __, ___) => ColoredBox(
-                                  color: AppColors.surfaceVariant,
-                                  child: const Icon(
-                                    CupertinoIcons.person_fill,
-                                    size: 16,
-                                    color: AppColors.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                            ),
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: CompactVideoMetaRow(
+                  title: video.name ?? locals.noVideoTitle,
+                  channelName: video.uploaderName ?? locals.noUploaderName,
+                  avatarUrl: video.uploaderAvatarUrl,
+                  isVerified: video.uploaderVerified == true,
+                  views: video.viewCount ?? -1,
+                  uploadedDate: video.uploadDate ?? locals.noUploadDate,
+                  onChannelTap: channelId.isEmpty
+                      ? null
+                      : () => context.pushNamed(
+                            'channel',
+                            pathParameters: {'channelId': channelId},
+                            queryParameters: {
+                              if ((video.uploaderAvatarUrl ?? '').isNotEmpty)
+                                'avatarUrl': video.uploaderAvatarUrl!,
+                            },
                           ),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      video.uploaderName ??
-                                          locals.noUploaderName,
-                                      style:
-                                          theme.textTheme.bodyMedium?.copyWith(
-                                        fontWeight: FontWeight.w500,
-                                        color: isDark
-                                            ? AppColors.onSurfaceDark
-                                            : AppColors.onSurface,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  if (video.uploaderVerified == true)
-                                    Padding(
-                                      padding: const EdgeInsets.only(left: 4),
-                                      child: Icon(
-                                        CupertinoIcons.checkmark_seal_fill,
-                                        size: 14,
-                                        color: AppColors.primary,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              const SizedBox(height: 2),
-                              // Stats row
-                              Row(
-                                children: [
-                                  if (video.viewCount != null) ...[
-                                    Text(
-                                      '${formatCount(video.viewCount.toString())} views',
-                                      style:
-                                          theme.textTheme.bodySmall?.copyWith(
-                                        color: isDark
-                                            ? AppColors.onSurfaceVariantDark
-                                            : AppColors.onSurfaceVariant,
-                                        fontWeight: FontWeight.w400,
-                                      ),
-                                    ),
-                                  ],
-                                  if (video.viewCount != null &&
-                                      relativeDate.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 6),
-                                      child: Text(
-                                        '•',
-                                        style: TextStyle(
-                                          color: isDark
-                                              ? AppColors.onSurfaceVariantDark
-                                              : AppColors.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ),
-                                  if (relativeDate.isNotEmpty)
-                                    Flexible(
-                                      child: Text(
-                                        relativeDate,
-                                        style:
-                                            theme.textTheme.bodySmall?.copyWith(
-                                          color: isDark
-                                              ? AppColors.onSurfaceVariantDark
-                                              : AppColors.onSurfaceVariant,
-                                          fontWeight: FontWeight.w400,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
                 ),
               ),
             ],
@@ -856,19 +713,18 @@ class _LargeVideoCard extends StatelessWidget {
 
   Widget _buildThumbnail(BuildContext context, bool isDark) {
     final isLive = video.isLive == true;
-    final duration = video.duration ?? 0;
+    final rawDuration = video.duration;
+    final hasDuration = !isLive && rawDuration != null && rawDuration > 0;
+    final durationLabel =
+        isLive ? S.of(context).live : (hasDuration ? formatDuration(rawDuration) : null);
 
     return ClipRRect(
-      borderRadius: const BorderRadius.only(
-        topLeft: Radius.circular(16),
-        topRight: Radius.circular(16),
-      ),
+      borderRadius: BorderRadius.circular(12),
       child: AspectRatio(
         aspectRatio: 16 / 9,
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Image
             if (video.thumbnailUrl != null)
               ThumbnailImage.small(url: video.thumbnailUrl!)
             else
@@ -877,78 +733,52 @@ class _LargeVideoCard extends StatelessWidget {
                     ? AppColors.surfaceVariantDark
                     : AppColors.surfaceVariant,
               ),
-
-            // Subtle gradient for depth
-            Positioned.fill(
-              child: Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.transparent,
-                      kBlackColor.withValues(alpha: 0.05),
+            if (durationLabel != null)
+              Positioned(
+                bottom: 8,
+                right: 8,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isLive
+                        ? AppColors.youtubeRed
+                        : Colors.black.withValues(alpha: 0.8),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isLive) ...[
+                        Container(
+                          width: 6,
+                          height: 6,
+                          margin: const EdgeInsets.only(right: 4),
+                          decoration: const BoxDecoration(
+                            color: kWhiteColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ],
+                      Text(
+                        durationLabel,
+                        style: TextStyle(
+                          color: kWhiteColor,
+                          fontSize: 11,
+                          fontWeight:
+                              isLive ? FontWeight.w700 : FontWeight.w600,
+                        ),
+                      ),
                     ],
                   ),
                 ),
               ),
-            ),
-
-            // Duration or Live badge
-            Positioned(
-              bottom: 10,
-              right: 10,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: isLive
-                      ? AppColors.youtubeRed
-                      : kBlackColor.withValues(alpha: 0.85),
-                  borderRadius: BorderRadius.circular(6),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.3),
-                      blurRadius: 4,
-                      offset: const Offset(0, 1),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (isLive) ...[
-                      Container(
-                        width: 6,
-                        height: 6,
-                        margin: const EdgeInsets.only(right: 5),
-                        decoration: const BoxDecoration(
-                          color: kWhiteColor,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ],
-                    Text(
-                      isLive ? S.of(context).live.toUpperCase() : formatDuration(duration),
-                      style: const TextStyle(
-                        color: kWhiteColor,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.3,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-
-            // Content availability badge (top left)
             if (video.contentAvailability != null)
               Positioned(
-                top: 10,
-                left: 10,
+                top: 8,
+                left: 8,
                 child: ContentAvailabilityBadge(
                   availability: video.contentAvailability!,
                 ),
