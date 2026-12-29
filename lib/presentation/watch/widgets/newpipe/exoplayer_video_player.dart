@@ -16,8 +16,10 @@ import 'package:fluxtube/core/services/pip_service.dart';
 import 'package:fluxtube/domain/saved/models/local_store.dart';
 import 'package:fluxtube/domain/sponsorblock/models/sponsor_segment.dart';
 import 'package:fluxtube/presentation/watch/widgets/player/sponsor_segment_markers.dart';
+import 'package:fluxtube/domain/watch/models/basic_info.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_subtitle.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
+import 'package:fluxtube/widgets/thumbnail_image.dart';
 import 'package:fluxtube/domain/watch/playback/models/playback_configuration.dart';
 import 'package:fluxtube/domain/watch/playback/models/stream_quality_info.dart';
 import 'package:fluxtube/domain/watch/playback/newpipe_playback_resolver.dart';
@@ -118,6 +120,10 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   bool _isHoldSpeeding = false;
   SponsorSegment? _lastSkippedSegment;
   Timer? _sponsorChipTimer;
+  Timer? _nextCountdownTimer;
+  VideoBasicInfo? _nextCountdownTarget;
+  int _nextCountdownSeconds = 0;
+  static const int _nextCountdownDuration = 10;
   String? _errorMessage;
   String? _currentSubtitle;
   String? _currentCaptionText;
@@ -264,6 +270,7 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
     _sleepTimer?.cancel();
     _skipFlashTimer?.cancel();
     _sponsorChipTimer?.cancel();
+    _nextCountdownTimer?.cancel();
     _saveHistoryPosition();
     _channel?.setMethodCallHandler(null);
     // Entering system PiP replaces the route tree and disposes this inline
@@ -725,6 +732,9 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
             }
           } else if (!wasPlaying && _showControls) {
             _startHideTimer();
+          }
+          if (_isPlaying && _nextCountdownTarget != null) {
+            _cancelNextCountdown();
           }
           break;
         case 'onError':
@@ -1392,7 +1402,7 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   }
 
   void _handlePlaybackEnded() {
-    if (!mounted || _autoAdvanced) return;
+    if (!mounted || _autoAdvanced || _nextCountdownTarget != null) return;
     // "End of video" sleep timer: stop here instead of advancing.
     if (_sleepTimerMinutes == -1) {
       setState(() => _sleepTimerMinutes = null);
@@ -1402,7 +1412,52 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
     final next = PlaybackQueue().nextAfter(currentId);
     if (next == null || next.id.isEmpty || next.id == currentId) return;
 
+    setState(() {
+      _nextCountdownTarget = next;
+      _nextCountdownSeconds = _nextCountdownDuration;
+    });
+    _nextCountdownTimer?.cancel();
+    _nextCountdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted || _nextCountdownTarget == null) {
+        timer.cancel();
+        return;
+      }
+      if (_isPlaying) {
+        _cancelNextCountdown();
+        return;
+      }
+      if (_nextCountdownSeconds <= 1) {
+        timer.cancel();
+        _advanceToNext(next);
+      } else {
+        setState(() => _nextCountdownSeconds--);
+      }
+    });
+  }
+
+  void _cancelNextCountdown() {
+    _nextCountdownTimer?.cancel();
+    _nextCountdownTimer = null;
+    if (_nextCountdownTarget != null && mounted) {
+      setState(() {
+        _nextCountdownTarget = null;
+        _nextCountdownSeconds = 0;
+      });
+    } else {
+      _nextCountdownTarget = null;
+      _nextCountdownSeconds = 0;
+    }
+  }
+
+  void _advanceToNext(VideoBasicInfo next) {
+    if (!mounted || _autoAdvanced) return;
+    _nextCountdownTimer?.cancel();
+    _nextCountdownTimer = null;
     _autoAdvanced = true;
+    setState(() {
+      _nextCountdownTarget = null;
+      _nextCountdownSeconds = 0;
+    });
     PlaybackQueue().syncCurrent(next.id);
     BlocProvider.of<WatchBloc>(context)
         .add(WatchEvent.setSelectedVideoBasicDetails(details: next));
@@ -1415,6 +1470,19 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
         'channelId': next.channelId ?? '',
       });
     });
+  }
+
+  Future<void> _replayVideo() async {
+    _cancelNextCountdown();
+    _autoAdvanced = false;
+    await _seekTo(0);
+    await _channel?.invokeMethod('play');
+    if (mounted) {
+      setState(() {
+        _playIntent = true;
+        _isPlaying = true;
+      });
+    }
   }
 
   Future<void> _saveHistoryPosition() async {
@@ -1595,6 +1663,8 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
         if (_lastSkippedSegment != null)
           _buildSponsorSkipChip(_lastSkippedSegment!),
         if (_isHoldSpeeding) _buildHoldSpeedPill(),
+        if (_nextCountdownTarget != null)
+          _buildNextCountdownOverlay(_nextCountdownTarget!),
         if (_errorMessage != null) _errorBox(_errorMessage!),
       ],
     );
@@ -1754,6 +1824,129 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   void _toggleControls() {
     setState(() => _showControls = !_showControls);
     if (_showControls) _startHideTimer();
+  }
+
+  Widget _buildNextCountdownOverlay(VideoBasicInfo next) {
+    final progress =
+        (_nextCountdownSeconds / _nextCountdownDuration).clamp(0.0, 1.0);
+    return Positioned.fill(
+      child: ColoredBox(
+        color: Colors.black.withValues(alpha: 0.78),
+        child: Center(
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 360),
+            margin: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFF141414),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white12),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'A seguir em ${_nextCountdownSeconds}s',
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: SizedBox(
+                        width: 96,
+                        height: 54,
+                        child: (next.thumbnailUrl ?? '').isNotEmpty
+                            ? ThumbnailImage.small(
+                                url: next.thumbnailUrl!,
+                                errorWidget: (_, __, ___) => const ColoredBox(
+                                  color: Colors.black54,
+                                ),
+                              )
+                            : const ColoredBox(color: Colors.black54),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        next.title ?? '',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          height: 1.25,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 3,
+                    backgroundColor: Colors.white12,
+                    valueColor: const AlwaysStoppedAnimation<Color>(_accent),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () => _advanceToNext(next),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: Colors.black,
+                          minimumSize: const Size(0, 36),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        icon: const Icon(CupertinoIcons.play_fill, size: 15),
+                        label: const Text(
+                          'Agora',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filledTonal(
+                      onPressed: _replayVideo,
+                      tooltip: 'Repetir',
+                      style: IconButton.styleFrom(
+                        backgroundColor: Colors.white12,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(36, 36),
+                      ),
+                      icon: const Icon(CupertinoIcons.arrow_counterclockwise,
+                          size: 16),
+                    ),
+                    const SizedBox(width: 6),
+                    TextButton(
+                      onPressed: _cancelNextCountdown,
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white70,
+                        minimumSize: const Size(0, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      child: const Text('Cancelar'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   static const _accent = Color(0xFFFF525E);

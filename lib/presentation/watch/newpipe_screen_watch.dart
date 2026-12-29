@@ -1,11 +1,13 @@
+import 'dart:async';
+
 import 'package:dismissible_page/dismissible_page.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/colors.dart';
-import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/enums.dart';
+import 'package:fluxtube/core/operations/math_operations.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
 import 'package:fluxtube/core/player/playback_queue.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
@@ -46,6 +48,12 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
   String? _playerVideoId;
   String? _autoRetriedVideoId;
   bool _openedInitialComments = false;
+  // MeeTube-style staged rendering: keep heavy related cards off the first
+  // frame of player mount, and prefetch comments after playback settles.
+  bool _relatedReady = false;
+  String? _scheduledPrefetchVideoId;
+  Timer? _deferredUiTimer;
+  Timer? _commentsPrefetchTimer;
   void _enterAppPipAndPop() {
     GlobalPlayerController().enterPipMode();
     BlocProvider.of<WatchBloc>(context).add(WatchEvent.togglePip(value: true));
@@ -66,6 +74,8 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
 
   @override
   void dispose() {
+    _deferredUiTimer?.cancel();
+    _commentsPrefetchTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -94,11 +104,15 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
     if (oldWidget.id != widget.id) {
       debugPrint(
           '[NewPipeScreenWatch] Video ID changed from ${oldWidget.id} to ${widget.id}');
+      _deferredUiTimer?.cancel();
+      _commentsPrefetchTimer?.cancel();
       // Reset player visibility for new video
       setState(() {
         _showPlayer = false;
         _playerVideoId = null;
         _openedInitialComments = false;
+        _relatedReady = false;
+        _scheduledPrefetchVideoId = null;
       });
       _initializeVideo();
     }
@@ -177,15 +191,7 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
       ));
     }
 
-    // Saved state and subscription check can run in parallel
-    // Only fetch all videos list if not returning from PiP
-    if (!isReturningFromPip) {
-      savedBloc
-          .add(SavedEvent.getAllVideoInfoList(profileName: currentProfile));
-    }
-
-    // Only check video info if we don't already have it for this video
-    // This prevents flickering when returning from PiP
+    // Stage 1 (immediate): only essential checks alongside the stream fetch.
     if (savedBloc.state.videoInfo?.id != widget.id) {
       savedBloc.add(SavedEvent.checkVideoInfo(
           id: widget.id, profileName: currentProfile));
@@ -193,6 +199,42 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
 
     subscribeBloc.add(SubscribeEvent.checkSubscribeInfo(
         id: widget.channelId, profileName: currentProfile));
+
+    // Stage 2 (deferred off first-frame path, like MeeTube's WatchMetadataGate):
+    // load history list (for "Continuar assistindo") and mount related cards
+    // smoothly after the route transition & PlatformView initialize.
+    _deferredUiTimer?.cancel();
+    _deferredUiTimer = Timer(const Duration(milliseconds: 280), () {
+      if (!mounted) return;
+      if (!isReturningFromPip) {
+        savedBloc
+            .add(SavedEvent.getAllVideoInfoList(profileName: currentProfile));
+      }
+      if (!_relatedReady) {
+        setState(() => _relatedReady = true);
+      }
+    });
+  }
+
+  void _scheduleCommentsPrefetch({
+    required bool isLive,
+    required bool isHideComments,
+  }) {
+    if (isLive || isHideComments || _scheduledPrefetchVideoId == widget.id) {
+      return;
+    }
+    _scheduledPrefetchVideoId = widget.id;
+    _commentsPrefetchTimer?.cancel();
+    // Matches MeeTube's COMMENTS_PREFETCH_DELAY_MS = 2_000.
+    _commentsPrefetchTimer = Timer(const Duration(seconds: 2), () {
+      if (!mounted) return;
+      final watchBloc = BlocProvider.of<WatchBloc>(context);
+      if (watchBloc.state.fetchNewPipeCommentsStatus == ApiStatus.initial &&
+          watchBloc.state.newPipeWatchResp.id == widget.id &&
+          watchBloc.state.newPipeWatchResp.isLive != true) {
+        watchBloc.add(WatchEvent.forceFetchNewPipeComments(id: widget.id));
+      }
+    });
   }
 
   @override
@@ -206,9 +248,14 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
               current.fetchNewPipeWatchInfoStatus &&
           current.fetchNewPipeWatchInfoStatus == ApiStatus.loaded,
       listener: (context, state) {
+        final watchInfo = state.newPipeWatchResp;
+        _scheduleCommentsPrefetch(
+          isLive: watchInfo.isLive == true,
+          isHideComments:
+              BlocProvider.of<SettingsBloc>(context).state.isHideComments,
+        );
         // Set selectedVideoBasicDetails when video info is loaded
         // This ensures PIP works when navigating from external links
-        final watchInfo = state.newPipeWatchResp;
         if (watchInfo.id != null && watchInfo.id!.isNotEmpty) {
           final currentInfo = VideoBasicInfo(
             id: watchInfo.id!,
@@ -244,6 +291,7 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
             previous.isHlsPlayer != current.isHlsPlayer ||
             previous.isPipDisabled != current.isPipDisabled ||
             previous.isHideRelated != current.isHideRelated ||
+            previous.isHideComments != current.isHideComments ||
             previous.videoFitMode != current.videoFitMode ||
             previous.skipInterval != current.skipInterval ||
             previous.subtitleSize != current.subtitleSize ||
@@ -481,7 +529,7 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                   child: SingleChildScrollView(
                                     child: Padding(
                                       padding: const EdgeInsets.only(
-                                          top: 12, left: 20, right: 20),
+                                          top: 12, left: 16, right: 16),
                                       child: Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
@@ -495,6 +543,16 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                                           .selectedVideoBasicDetails
                                                           ?.title ??
                                                       locals.noVideoTitle,
+                                                  maxLines: 2,
+                                                  textStyle: Theme.of(context)
+                                                      .textTheme
+                                                      .titleMedium
+                                                      ?.copyWith(
+                                                        fontSize: 16.5,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        height: 1.25,
+                                                      ),
                                                   icon:
                                                       state.isDescriptionTapped
                                                           ? CupertinoIcons
@@ -510,6 +568,19 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                                   child: CaptionRowWidget(
                                                     caption: watchInfo.title ??
                                                         locals.noVideoTitle,
+                                                    maxLines: state
+                                                            .isDescriptionTapped
+                                                        ? null
+                                                        : 2,
+                                                    textStyle: Theme.of(context)
+                                                        .textTheme
+                                                        .titleMedium
+                                                        ?.copyWith(
+                                                          fontSize: 16.5,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          height: 1.25,
+                                                        ),
                                                     icon:
                                                         state.isDescriptionTapped
                                                             ? CupertinoIcons
@@ -518,7 +589,7 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                                                 .chevron_down,
                                                   ),
                                                 ),
-                                          kHeightBox5,
+                                          const SizedBox(height: 4),
                                           (state.fetchNewPipeWatchInfoStatus ==
                                                       ApiStatus.initial ||
                                                   state.fetchNewPipeWatchInfoStatus ==
@@ -530,22 +601,7 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                                           .textualUploadDate ??
                                                       '',
                                                 ),
-                                          kHeightBox10,
-                                          (state.fetchNewPipeWatchInfoStatus ==
-                                                      ApiStatus.initial ||
-                                                  state.fetchNewPipeWatchInfoStatus ==
-                                                      ApiStatus.loading)
-                                              ? const ShimmerLikeWidget()
-                                              : NewPipeLikeSection(
-                                                  id: widget.id,
-                                                  state: state,
-                                                  watchInfo: watchInfo,
-                                                  pipClicked: () {
-                                                    _enterAppPipAndPop();
-                                                  },
-                                                ),
-                                          kHeightBox10,
-                                          const Divider(),
+                                          const SizedBox(height: 12),
                                           (state.fetchNewPipeWatchInfoStatus ==
                                                       ApiStatus.initial ||
                                                   state.fetchNewPipeWatchInfoStatus ==
@@ -579,9 +635,47 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                                           .selectedVideoBasicDetails
                                                       : null,
                                                 ),
-                                          if (!state.isTapComments)
-                                            const Divider(),
-                                          kHeightBox10,
+                                          const SizedBox(height: 12),
+                                          (state.fetchNewPipeWatchInfoStatus ==
+                                                      ApiStatus.initial ||
+                                                  state.fetchNewPipeWatchInfoStatus ==
+                                                      ApiStatus.loading)
+                                              ? const ShimmerLikeWidget()
+                                              : NewPipeLikeSection(
+                                                  id: widget.id,
+                                                  state: state,
+                                                  watchInfo: watchInfo,
+                                                  pipClicked: () {
+                                                    _enterAppPipAndPop();
+                                                  },
+                                                ),
+                                          if (!state.isDescriptionTapped &&
+                                              !state.isTapComments &&
+                                              !settingsState.isHideComments &&
+                                              watchInfo.isLive != true &&
+                                              state.fetchNewPipeWatchInfoStatus ==
+                                                  ApiStatus.loaded) ...[
+                                            const SizedBox(height: 12),
+                                            _CommentsPreviewCard(
+                                              locals: locals,
+                                              commentCount: state
+                                                  .newPipeComments.commentCount,
+                                              previewText: state
+                                                      .newPipeComments
+                                                      .comments
+                                                      ?.isNotEmpty ==
+                                                  true
+                                                  ? state.newPipeComments
+                                                      .comments!.first.text
+                                                  : null,
+                                              onTap: () => BlocProvider.of<
+                                                      WatchBloc>(context)
+                                                  .add(WatchEvent
+                                                      .getNewPipeComments(
+                                                          id: widget.id)),
+                                            ),
+                                          ],
+                                          const SizedBox(height: 12),
                                           state.isDescriptionTapped
                                               ? NewPipeDescriptionSection(
                                                   height: height,
@@ -590,27 +684,38 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                               : state.isTapComments == false
                                                   ? settingsState.isHideRelated
                                                       ? const SizedBox()
-                                                      : (state.fetchNewPipeWatchInfoStatus ==
-                                                                  ApiStatus
-                                                                      .initial ||
-                                                              state.fetchNewPipeWatchInfoStatus ==
-                                                                  ApiStatus
-                                                                      .loading)
-                                                          ? ListView.builder(
-                                                              shrinkWrap: true,
-                                                              physics:
-                                                                  const NeverScrollableScrollPhysics(),
-                                                              itemCount: 3,
-                                                              itemBuilder:
-                                                                  (context,
-                                                                      index) {
-                                                                return const ShimmerRelatedVideoWidget();
-                                                              },
-                                                            )
-                                                          : NewPipeRelatedVideoSection(
-                                                              locals: locals,
-                                                              watchInfo:
-                                                                  watchInfo)
+                                                      : AnimatedSwitcher(
+                                                          duration: const Duration(
+                                                              milliseconds: 220),
+                                                          child: (state.fetchNewPipeWatchInfoStatus ==
+                                                                      ApiStatus
+                                                                          .initial ||
+                                                                  state.fetchNewPipeWatchInfoStatus ==
+                                                                      ApiStatus
+                                                                          .loading ||
+                                                                  !_relatedReady)
+                                                              ? ListView.builder(
+                                                                  key: const ValueKey(
+                                                                      'related-loading'),
+                                                                  shrinkWrap:
+                                                                      true,
+                                                                  physics:
+                                                                      const NeverScrollableScrollPhysics(),
+                                                                  itemCount: 3,
+                                                                  itemBuilder:
+                                                                      (context,
+                                                                          index) {
+                                                                    return const ShimmerRelatedVideoWidget();
+                                                                  },
+                                                                )
+                                                              : NewPipeRelatedVideoSection(
+                                                                  key: ValueKey(
+                                                                      'related-${widget.id}'),
+                                                                  locals:
+                                                                      locals,
+                                                                  watchInfo:
+                                                                      watchInfo),
+                                                        )
                                                   : watchInfo.isLive == true
                                                       ? LiveChatPanel(
                                                           videoId: widget.id)
@@ -653,5 +758,89 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
     if (url == null || url.isEmpty) return null;
     final parts = url.split('/').where((part) => part.isNotEmpty).toList();
     return parts.isEmpty ? null : parts.last;
+  }
+}
+
+class _CommentsPreviewCard extends StatelessWidget {
+  const _CommentsPreviewCard({
+    required this.locals,
+    this.commentCount,
+    this.previewText,
+    required this.onTap,
+  });
+
+  final S locals;
+  final int? commentCount;
+  final String? previewText;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final cleanPreview = previewText
+        ?.replaceAll(RegExp(r'<br\s*/?>'), ' ')
+        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&nbsp;', ' ')
+        .trim();
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  locals.comments,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                  ),
+                ),
+                if (commentCount != null && commentCount! > 0) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    formatCount('$commentCount'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+                const Spacer(),
+                Icon(
+                  CupertinoIcons.chevron_right,
+                  size: 14,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              (cleanPreview != null && cleanPreview.isNotEmpty)
+                  ? cleanPreview
+                  : 'Toque para ver ou adicionar um comentário…',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

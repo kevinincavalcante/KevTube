@@ -1,5 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:fluxtube/application/saved/saved_bloc.dart';
+import 'package:fluxtube/domain/saved/models/local_store.dart';
 import 'package:fluxtube/widgets/thumbnail_image.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/watch/watch_bloc.dart';
@@ -16,7 +18,9 @@ import 'package:fluxtube/presentation/search/widgets/newpipe/home_video_info_car
 import 'package:fluxtube/presentation/shorts/screen_shorts.dart';
 import 'package:go_router/go_router.dart';
 
-class NewPipeRelatedVideoSection extends StatelessWidget {
+enum _UpNextTab { all, channel, continueWatching }
+
+class NewPipeRelatedVideoSection extends StatefulWidget {
   const NewPipeRelatedVideoSection({
     super.key,
     required this.locals,
@@ -27,31 +31,193 @@ class NewPipeRelatedVideoSection extends StatelessWidget {
   final NewPipeWatchResp watchInfo;
 
   @override
-  Widget build(BuildContext context) {
-    final allRelated = watchInfo.relatedStreams ?? [];
+  State<NewPipeRelatedVideoSection> createState() =>
+      _NewPipeRelatedVideoSectionState();
+}
 
-    if (allRelated.isEmpty) {
-      return const SizedBox();
+class _NewPipeRelatedVideoSectionState
+    extends State<NewPipeRelatedVideoSection> {
+  _UpNextTab _tab = _UpNextTab.all;
+
+  @override
+  void didUpdateWidget(covariant NewPipeRelatedVideoSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.watchInfo.id != widget.watchInfo.id) {
+      _tab = _UpNextTab.all;
     }
+  }
 
-    // Separate shorts and regular videos
+  @override
+  Widget build(BuildContext context) {
+    final watchInfo = widget.watchInfo;
+    final locals = widget.locals;
+    final allRelated = watchInfo.relatedStreams ?? [];
     final shorts = allRelated.where((v) => v.isShort == true).toList();
     final videos = allRelated.where((v) => v.isShort != true).toList();
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Shorts section if available
-        if (shorts.isNotEmpty) ...[
-          _ShortsSection(shorts: shorts, locals: locals),
-          AppSpacing.height20,
-        ],
+    final currentChannelId = _extractChannelId(watchInfo.uploaderUrl);
+    final currentChannelName = watchInfo.uploaderName?.trim().toLowerCase();
+    final fromChannel = videos.where((v) {
+      final rid = _extractChannelId(v.uploaderUrl);
+      if (currentChannelId != null &&
+          currentChannelId.isNotEmpty &&
+          rid == currentChannelId) {
+        return true;
+      }
+      final rname = v.uploaderName?.trim().toLowerCase();
+      return currentChannelName != null &&
+          currentChannelName.isNotEmpty &&
+          rname == currentChannelName;
+    }).toList();
 
-        // Related Videos section
-        if (videos.isNotEmpty)
-          _RelatedVideosSection(videos: videos, locals: locals),
-      ],
+    return BlocBuilder<SavedBloc, SavedState>(
+      buildWhen: (prev, curr) =>
+          prev.localSavedHistoryVideos != curr.localSavedHistoryVideos,
+      builder: (context, savedState) {
+        final continueVideos = savedState.localSavedHistoryVideos
+            .where((v) =>
+                v.id != watchInfo.id &&
+                (v.playbackPosition ?? 0) > 0 &&
+                (v.isLive != true))
+            .take(15)
+            .toList();
+
+        final showTabs = fromChannel.isNotEmpty || continueVideos.isNotEmpty;
+        final activeTab = switch (_tab) {
+          _UpNextTab.channel when fromChannel.isEmpty => _UpNextTab.all,
+          _UpNextTab.continueWatching when continueVideos.isEmpty =>
+            _UpNextTab.all,
+          _ => _tab,
+        };
+
+        if (allRelated.isEmpty && continueVideos.isEmpty) {
+          return const SizedBox();
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (showTabs) ...[
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                child: Row(
+                  children: [
+                    _UpNextChip(
+                      label: 'Tudo',
+                      selected: activeTab == _UpNextTab.all,
+                      onTap: () => setState(() => _tab = _UpNextTab.all),
+                    ),
+                    if (fromChannel.isNotEmpty)
+                      _UpNextChip(
+                        label: (watchInfo.uploaderName ?? '').trim().isNotEmpty
+                            ? 'De ${watchInfo.uploaderName!.trim()}'
+                            : 'Do canal',
+                        selected: activeTab == _UpNextTab.channel,
+                        onTap: () => setState(() => _tab = _UpNextTab.channel),
+                      ),
+                    if (continueVideos.isNotEmpty)
+                      _UpNextChip(
+                        label: 'Continuar assistindo',
+                        selected: activeTab == _UpNextTab.continueWatching,
+                        onTap: () => setState(
+                            () => _tab = _UpNextTab.continueWatching),
+                      ),
+                  ],
+                ),
+              ),
+              AppSpacing.height16,
+            ],
+            if (activeTab == _UpNextTab.all) ...[
+              if (shorts.isNotEmpty) ...[
+                _ShortsSection(shorts: shorts, locals: locals),
+                AppSpacing.height20,
+              ],
+              if (videos.isNotEmpty)
+                _RelatedVideosSection(videos: videos, locals: locals),
+            ] else if (activeTab == _UpNextTab.channel) ...[
+              _RelatedVideosSection(videos: fromChannel, locals: locals),
+            ] else ...[
+              _ContinueWatchingSection(videos: continueVideos, locals: locals),
+            ],
+          ],
+        );
+      },
     );
+  }
+}
+
+class _UpNextChip extends StatelessWidget {
+  const _UpNextChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(right: AppSpacing.sm),
+      child: ScaleTap(
+        onTap: onTap,
+        scaleDown: 0.95,
+        child: AnimatedContainer(
+          duration: AppAnimations.fast,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: selected ? scheme.onSurface : scheme.surfaceContainerHigh,
+            borderRadius: AppRadius.borderFull,
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: selected ? scheme.surface : scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ContinueWatchingSection extends StatelessWidget {
+  const _ContinueWatchingSection({
+    required this.videos,
+    required this.locals,
+  });
+
+  final List<LocalStoreVideoInfo> videos;
+  final S locals;
+
+  @override
+  Widget build(BuildContext context) {
+    final mapped = videos
+        .map((v) => NewPipeRelatedStream(
+              url: 'https://www.youtube.com/watch?v=${v.id}',
+              name: v.title,
+              thumbnailUrl: v.thumbnail,
+              uploaderName: v.uploaderName,
+              uploaderUrl: (v.uploaderId ?? '').isNotEmpty
+                  ? 'https://www.youtube.com/channel/${v.uploaderId}'
+                  : null,
+              uploaderAvatarUrl: v.uploaderAvatar,
+              uploaderVerified: v.uploaderVerified,
+              viewCount: v.views,
+              uploadDate: v.uploadedDate,
+              duration: v.duration,
+              isLive: v.isLive,
+            ))
+        .toList();
+    return _RelatedVideosSection(videos: mapped, locals: locals);
   }
 }
 

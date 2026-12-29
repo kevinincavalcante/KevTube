@@ -560,6 +560,8 @@ class WatchBloc extends Bloc<WatchEvent, WatchState> {
       final requestSerial = ++_newPipeWatchRequestSerial;
       emit(state.copyWith(
         newPipeWatchResp: NewPipeWatchResp(),
+        newPipeComments: NewPipeCommentsResp(),
+        fetchNewPipeCommentsStatus: ApiStatus.initial,
         fetchNewPipeWatchInfoStatus: ApiStatus.loading,
         isTapComments: false,
         isDescriptionTapped: false,
@@ -593,6 +595,8 @@ class WatchBloc extends Bloc<WatchEvent, WatchState> {
       final requestSerial = ++_newPipeWatchRequestSerial;
       emit(state.copyWith(
         newPipeWatchResp: NewPipeWatchResp(),
+        newPipeComments: NewPipeCommentsResp(),
+        fetchNewPipeCommentsStatus: ApiStatus.initial,
         fetchNewPipeWatchInfoStatus: ApiStatus.loading,
         fetchSponsorSegmentsStatus: event.sponsorBlockCategories.isNotEmpty
             ? ApiStatus.loading

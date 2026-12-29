@@ -17,11 +17,15 @@ class CaptionRowWidget extends StatelessWidget {
     this.icon,
     required this.caption,
     this.onTap,
+    this.maxLines,
+    this.textStyle,
   });
 
   final String caption;
   final IconData? icon;
   final VoidCallback? onTap;
+  final int? maxLines;
+  final TextStyle? textStyle;
 
   @override
   Widget build(BuildContext context) {
@@ -33,12 +37,17 @@ class CaptionRowWidget extends StatelessWidget {
         Expanded(
           child: Text(
             caption,
-            style: theme.textTheme.titleMedium?.copyWith(height: 1.3),
-            overflow: TextOverflow.visible,
+            maxLines: maxLines,
+            style: textStyle ?? theme.textTheme.titleMedium?.copyWith(height: 1.3),
+            overflow:
+                maxLines == null ? TextOverflow.visible : TextOverflow.ellipsis,
           ),
         ),
         if (icon != null)
           IconButton(
+            padding: const EdgeInsets.only(left: 4, top: 2),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            iconSize: 20,
             icon: Icon(icon, color: theme.colorScheme.onSurfaceVariant),
             onPressed: onTap,
           ),

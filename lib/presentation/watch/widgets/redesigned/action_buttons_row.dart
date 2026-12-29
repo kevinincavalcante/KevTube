@@ -81,7 +81,7 @@ class ActionButtonsRow extends StatelessWidget {
         dislikes == -1 ? locals.dislike : formatCount(dislikes.toString());
 
     return SizedBox(
-      height: 70,
+      height: 40,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
@@ -221,26 +221,21 @@ class _ActionButton extends StatelessWidget {
         isActive ? (activeColor ?? colorScheme.primary) : defaultColor;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+      padding: const EdgeInsets.only(right: AppSpacing.sm),
       child: ScaleTap(
         onTap: onTap,
-        scaleDown: 0.9,
+        scaleDown: 0.94,
         child: AnimatedContainer(
           duration: AppAnimations.fast,
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm,
-          ),
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
           decoration: BoxDecoration(
             color: isActive
-                ? (activeColor ?? colorScheme.primary).withValues(alpha: 0.12)
+                ? (activeColor ?? colorScheme.primary).withValues(alpha: 0.14)
                 : colorScheme.surfaceContainerHigh,
-            // A tall icon-over-label chip reads oddly with a full pill
-            // radius (that shape assumes a wide, short chip) — a smaller
-            // rounded-rect radius matches the actual proportions here.
-            borderRadius: AppRadius.borderLg,
+            borderRadius: AppRadius.borderFull,
           ),
-          child: Column(
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               AnimatedSwitcher(
@@ -254,16 +249,16 @@ class _ActionButton extends StatelessWidget {
                 child: Icon(
                   icon,
                   key: ValueKey('$icon$isActive'),
-                  size: AppIconSize.md,
+                  size: 16,
                   color: iconColor,
                 ),
               ),
-              AppSpacing.height4,
+              const SizedBox(width: 6),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: AppFontSize.caption,
-                  fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
+                  fontSize: 12.5,
+                  fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
                   color: labelColor,
                 ),
               ),
@@ -291,40 +286,35 @@ class _YouTubeActionButton extends StatelessWidget {
     final defaultColor = colorScheme.onSurfaceVariant;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+      padding: const EdgeInsets.only(right: AppSpacing.sm),
       child: ScaleTap(
         onTap: onTap,
-        scaleDown: 0.9,
+        scaleDown: 0.94,
         child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm,
-          ),
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
           decoration: BoxDecoration(
             color: colorScheme.surfaceContainerHigh,
-            borderRadius: AppRadius.borderLg,
+            borderRadius: AppRadius.borderFull,
           ),
-          child: Column(
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Neutral, same as every other icon in this row by default —
-              // a permanently-brand-red icon stood out as the only "active
-              // looking" button while doing nothing active, breaking the
-              // row's own color-means-active-state convention.
+              // Neutral, same as every other icon in this row by default.
               SvgPicture.asset(
                 'assets/icons/youtube.svg',
-                height: AppIconSize.md,
+                height: 16,
                 colorFilter: ColorFilter.mode(
                   defaultColor,
                   BlendMode.srcIn,
                 ),
               ),
-              AppSpacing.height4,
+              const SizedBox(width: 6),
               Text(
                 'YouTube',
                 style: TextStyle(
-                  fontSize: AppFontSize.caption,
-                  fontWeight: FontWeight.w500,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
                   color: defaultColor,
                 ),
               ),

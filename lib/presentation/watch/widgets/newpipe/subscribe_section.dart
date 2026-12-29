@@ -69,6 +69,7 @@ class NewPipeChannelInfoSection extends StatelessWidget {
               _openChannel(context, channelId, avatarUrl);
             },
             child: SubscribeRowWidget(
+              radius: 20,
               subscribed: isSubscribed,
               uploaderUrl: avatarUrl,
               secondaryAvatarUrl: secondaryCollab?.avatarUrl,
