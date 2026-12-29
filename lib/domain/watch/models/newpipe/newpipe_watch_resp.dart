@@ -3,6 +3,7 @@ import 'newpipe_stream.dart';
 import 'newpipe_related.dart';
 import 'newpipe_subtitle.dart';
 import 'newpipe_chapter.dart';
+import 'newpipe_collaborator.dart';
 
 part 'newpipe_watch_resp.g.dart';
 
@@ -34,6 +35,7 @@ class NewPipeWatchResp {
   final List<NewPipeRelatedStream>? relatedStreams;
   final List<NewPipeChapter>? chapters;
   final List<NewPipeSubtitle>? subtitles;
+  final List<NewPipeCollaborator>? collaborators;
 
   NewPipeWatchResp({
     this.id,
@@ -62,6 +64,7 @@ class NewPipeWatchResp {
     this.relatedStreams,
     this.chapters,
     this.subtitles,
+    this.collaborators,
   });
 
   factory NewPipeWatchResp.fromJson(Map<String, dynamic> json) =>

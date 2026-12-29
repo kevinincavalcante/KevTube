@@ -45,6 +45,7 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.loadWatch
 import com.liskovsoft.youtubeapi.videoinfo.V2.rateComment
 import com.liskovsoft.youtubeapi.videoinfo.V2.replyVideoComment
 import com.liskovsoft.youtubeapi.videoinfo.V2.transportError
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -684,7 +685,7 @@ class SmartTubeEngine(private val appContext: Context) {
                     tvOutcome.userAgent,
                     null,
                 )
-                val mergedJson = mergeWatchMetadata(tvOutcome.responseJson, watch)
+                val mergedJson = mergeWatchMetadata(tvOutcome.responseJson, watch, videoId)
                 Log.d(
                     TAG,
                     "getStreamInfo($videoId, fast=$fast) TV_OAUTH OK in " +
@@ -986,7 +987,7 @@ class SmartTubeEngine(private val appContext: Context) {
             ?: answer.dashUrl?.takeIf { it.isNotBlank() }
     }
 
-    private fun mergeWatchMetadata(tvJson: String, watch: WatchPage?): String {
+    private fun mergeWatchMetadata(tvJson: String, watch: WatchPage?, videoId: String): String {
         if (watch == null) return tvJson
         return try {
             val root = com.google.gson.JsonParser.parseString(tvJson).asJsonObject
@@ -1037,12 +1038,224 @@ class SmartTubeEngine(private val appContext: Context) {
                 })
             }
             root.add("chapters", chapters)
+            attachCollaboratorsIfMissingOwner(root, videoId)
             gson.toJson(root)
         } catch (e: Exception) {
             Log.w(TAG, "mergeWatchMetadata failed: ${e.javaClass.simpleName}")
             tvJson
         }
     }
+
+    private data class CollabChannel(
+        val id: String,
+        val name: String,
+        val avatarUrl: String?,
+        val subtitle: String?,
+        val verified: Boolean,
+    )
+
+    /**
+     * YouTube omits `videoOwnerRenderer.title` / `thumbnail` on multi-channel
+     * collaborator videos (moving the owners into a Collaborators dialog under
+     * `navigationEndpoint`). Only runs when owner name or avatar is missing,
+     * so regular videos incur zero extra network cost.
+     */
+    private fun attachCollaboratorsIfMissingOwner(root: JsonObject, videoId: String) {
+        val existingName = root.get("uploaderName")
+            ?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+        val existingAvatar = root.get("uploaderAvatarUrl")
+            ?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+        if (!existingName.isNullOrBlank() && !existingAvatar.isNullOrBlank()) return
+
+        val collabs = fetchCollaborators(videoId)
+        if (collabs.isEmpty()) return
+
+        val primary = collabs.first()
+        if (existingName.isNullOrBlank()) {
+            root.addProperty("uploaderName", primary.name)
+        }
+        val existingUrl = root.get("uploaderUrl")
+            ?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+        if (existingUrl.isNullOrBlank() && primary.id.isNotBlank()) {
+            root.addProperty("uploaderUrl", "https://www.youtube.com/channel/${primary.id}")
+        }
+        if (existingAvatar.isNullOrBlank() && !primary.avatarUrl.isNullOrBlank()) {
+            root.addProperty("uploaderAvatarUrl", primary.avatarUrl)
+        }
+        val existingVerified = root.get("uploaderVerified")
+            ?.takeIf { it.isJsonPrimitive }?.asBoolean == true
+        if (!existingVerified && primary.verified) {
+            root.addProperty("uploaderVerified", true)
+        }
+
+        val arr = JsonArray()
+        for (c in collabs) {
+            arr.add(JsonObject().apply {
+                putStr("id", c.id)
+                putStr("name", c.name)
+                putStr("avatarUrl", c.avatarUrl)
+                putStr("subtitle", c.subtitle)
+                putBool("verified", c.verified)
+            })
+        }
+        root.add("collaborators", arr)
+        Log.d(TAG, "attachCollaborators($videoId): ${collabs.size} found -> primary=${primary.name}")
+    }
+
+    private fun fetchCollaborators(videoId: String): List<CollabChannel> {
+        return try {
+            val lang = Locale.getDefault().language.ifBlank { "en" }
+            val country = Locale.getDefault().country.ifBlank { "US" }
+            val payload = JsonObject().apply {
+                add("context", JsonObject().apply {
+                    add("client", JsonObject().apply {
+                        addProperty("clientName", "WEB")
+                        addProperty("clientVersion", "2.20260101.00.00")
+                        addProperty("hl", lang)
+                        addProperty("gl", country)
+                    })
+                })
+                addProperty("videoId", videoId)
+            }
+            val req = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/next")
+                .header("User-Agent", "Mozilla/5.0")
+                .header("Origin", "https://www.youtube.com")
+                .post(gson.toJson(payload).toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            val body = contextClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                resp.body?.string() ?: return emptyList()
+            }
+            val root = JsonParser.parseString(body).asJsonObject
+            val owner = findFirstJsonObject(root, "videoOwnerRenderer") ?: return emptyList()
+
+            val listItems = owner.getAsJsonObject("navigationEndpoint")
+                ?.getAsJsonObject("showDialogCommand")
+                ?.getAsJsonObject("panelLoadingStrategy")
+                ?.getAsJsonObject("inlineContent")
+                ?.getAsJsonObject("dialogViewModel")
+                ?.getAsJsonObject("customContent")
+                ?.getAsJsonObject("listViewModel")
+                ?.getAsJsonArray("listItems")
+
+            if (listItems != null && listItems.size() > 0) {
+                val out = mutableListOf<CollabChannel>()
+                for (el in listItems) {
+                    val vm = el.takeIf { it.isJsonObject }?.asJsonObject
+                        ?.getAsJsonObject("listItemViewModel") ?: continue
+                    val titleObj = vm.getAsJsonObject("title") ?: continue
+                    val name = titleObj.get("content")
+                        ?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                    if (name.isNullOrBlank()) continue
+
+                    var channelId = ""
+                    val commandRuns = titleObj.getAsJsonArray("commandRuns")
+                    if (commandRuns != null) {
+                        for (cr in commandRuns) {
+                            val browseId = cr.takeIf { it.isJsonObject }?.asJsonObject
+                                ?.getAsJsonObject("onTap")
+                                ?.getAsJsonObject("innertubeCommand")
+                                ?.getAsJsonObject("browseEndpoint")
+                                ?.get("browseId")
+                                ?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                            if (!browseId.isNullOrBlank()) {
+                                channelId = browseId
+                                break
+                            }
+                        }
+                    }
+
+                    val rawAvatar = vm.getAsJsonObject("leadingAccessory")
+                        ?.getAsJsonObject("avatarViewModel")
+                        ?.getAsJsonObject("image")
+                        ?.getAsJsonArray("sources")
+                        ?.firstOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
+                        ?.get("url")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                    val avatar = rawAvatar?.takeIf { it.startsWith("http") }
+                        ?.replace(Regex("=s\\d+-"), "=s176-")
+
+                    val subtitle = vm.getAsJsonObject("subtitle")
+                        ?.get("content")?.takeIf { it.isJsonPrimitive }?.asString
+                        ?.let(::cleanBidiMarks)?.trim()?.takeIf { it.isNotEmpty() }
+
+                    val hasBadge = titleObj.getAsJsonArray("attachmentRuns")?.let { it.size() > 0 } == true
+                    out.add(
+                        CollabChannel(
+                            id = channelId,
+                            name = name,
+                            avatarUrl = avatar,
+                            subtitle = subtitle,
+                            verified = hasBadge,
+                        ),
+                    )
+                }
+                if (out.isNotEmpty()) return out
+            }
+
+            // Fallback for regular single-owner videos missing avatar/name in MediaServiceCore.
+            val titleRuns = owner.getAsJsonObject("title")?.getAsJsonArray("runs")
+            val singleName = titleRuns?.joinToString("") {
+                it.takeIf { el -> el.isJsonObject }?.asJsonObject
+                    ?.get("text")?.takeIf { t -> t.isJsonPrimitive }?.asString.orEmpty()
+            }?.trim()
+            val singleId = owner.getAsJsonObject("navigationEndpoint")
+                ?.getAsJsonObject("browseEndpoint")
+                ?.get("browseId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                ?: titleRuns?.firstOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.getAsJsonObject("navigationEndpoint")
+                    ?.getAsJsonObject("browseEndpoint")
+                    ?.get("browseId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+            val singleAvatar = owner.getAsJsonObject("thumbnail")
+                ?.getAsJsonArray("thumbnails")
+                ?.lastOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("url")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                ?.let { if (it.startsWith("//")) "https:$it" else it }
+                ?.takeIf { it.startsWith("http") }
+            val singleSub = owner.getAsJsonObject("subscriberCountText")
+                ?.get("simpleText")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+            val singleVerified = owner.getAsJsonArray("badges")?.let { it.size() > 0 } == true
+            if (!singleName.isNullOrBlank()) {
+                listOf(
+                    CollabChannel(
+                        id = singleId.orEmpty(),
+                        name = singleName,
+                        avatarUrl = singleAvatar,
+                        subtitle = singleSub,
+                        verified = singleVerified,
+                    ),
+                )
+            } else {
+                emptyList()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchCollaborators($videoId) failed: ${e.javaClass.simpleName}: ${e.message}")
+            emptyList()
+        }
+    }
+
+    private fun findFirstJsonObject(node: com.google.gson.JsonElement?, targetKey: String): JsonObject? {
+        if (node == null) return null
+        if (node.isJsonObject) {
+            val obj = node.asJsonObject
+            if (obj.has(targetKey) && obj.get(targetKey).isJsonObject) {
+                return obj.getAsJsonObject(targetKey)
+            }
+            for ((_, value) in obj.entrySet()) {
+                val found = findFirstJsonObject(value, targetKey)
+                if (found != null) return found
+            }
+        } else if (node.isJsonArray) {
+            for (el in node.asJsonArray) {
+                val found = findFirstJsonObject(el, targetKey)
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    private fun cleanBidiMarks(value: String): String =
+        value.replace(Regex("[\u200E\u200F\u202A-\u202E\u2066-\u2069]"), "")
 
     /**
      * True when the CDN serves media for [url] under [userAgent]. Sends the
@@ -1477,6 +1690,7 @@ class SmartTubeEngine(private val appContext: Context) {
             })
         }
         root.add("chapters", chapters)
+        attachCollaboratorsIfMissingOwner(root, videoId)
 
         return gson.toJson(root)
     }

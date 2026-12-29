@@ -570,7 +570,15 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                               : NewPipeChannelInfoSection(
                                                   state: state,
                                                   watchInfo: watchInfo,
-                                                  locals: locals),
+                                                  locals: locals,
+                                                  fallbackInfo: state
+                                                              .selectedVideoBasicDetails
+                                                              ?.id ==
+                                                          widget.id
+                                                      ? state
+                                                          .selectedVideoBasicDetails
+                                                      : null,
+                                                ),
                                           if (!state.isTapComments)
                                             const Divider(),
                                           kHeightBox10,

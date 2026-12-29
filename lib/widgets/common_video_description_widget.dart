@@ -108,6 +108,9 @@ class SubscribeRowWidget extends StatelessWidget {
     this.subcount,
     required this.uploader,
     this.uploaderUrl,
+    this.secondaryAvatarUrl,
+    this.extraChannelCount = 0,
+    this.subtitleText,
     this.isVerified = false,
     this.onSubscribeTap,
   });
@@ -123,19 +126,25 @@ class SubscribeRowWidget extends StatelessWidget {
   final String? subcount;
   final String? uploader;
   final String? uploaderUrl;
+  final String? secondaryAvatarUrl;
+  final int extraChannelCount;
+  final String? subtitleText;
   final bool? isVerified;
   final VoidCallback? onSubscribeTap;
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildSingleAvatar({
+    required BuildContext context,
+    required String rawUrl,
+    required double diameter,
+    required String fallbackLabel,
+    bool showOuterRing = false,
+    Color? borderColor,
+    double borderWidth = 1.5,
+  }) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final formattedSubCount = formatCount(subcount ?? '0');
-    final normalizedAvatar =
-        (uploaderUrl != null && uploaderUrl!.trim().isNotEmpty)
-            ? normalizeImageUrl(uploaderUrl!)
-            : '';
-    final diameter = radius * 2;
+    final normalized =
+        rawUrl.trim().isNotEmpty ? normalizeImageUrl(rawUrl) : '';
     final cachePx = (diameter * 3).clamp(48, 240).toInt();
     final fallbackAvatar = Container(
       width: diameter,
@@ -143,8 +152,8 @@ class SubscribeRowWidget extends StatelessWidget {
       color: colorScheme.surfaceContainerHighest,
       alignment: Alignment.center,
       child: Text(
-        (uploader != null && uploader!.trim().isNotEmpty)
-            ? uploader!.trim().characters.first.toUpperCase()
+        fallbackLabel.trim().isNotEmpty
+            ? fallbackLabel.trim().characters.first.toUpperCase()
             : '?',
         style: theme.textTheme.titleSmall?.copyWith(
           color: colorScheme.onSurfaceVariant,
@@ -153,20 +162,22 @@ class SubscribeRowWidget extends StatelessWidget {
       ),
     );
 
-    return Row(
-      children: [
-        if (normalizedAvatar.isNotEmpty)
-          Container(
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: colorScheme.outlineVariant.withValues(alpha: 0.4),
-              ),
-            ),
-            padding: const EdgeInsets.all(1.5),
-            child: ClipOval(
-              child: CachedNetworkImage(
-                imageUrl: normalizedAvatar,
+    return Container(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: borderColor ??
+              (showOuterRing
+                  ? colorScheme.outlineVariant.withValues(alpha: 0.4)
+                  : Colors.transparent),
+          width: borderWidth,
+        ),
+      ),
+      padding: showOuterRing ? const EdgeInsets.all(1.5) : EdgeInsets.zero,
+      child: ClipOval(
+        child: normalized.isNotEmpty
+            ? CachedNetworkImage(
+                imageUrl: normalized,
                 width: diameter,
                 height: diameter,
                 fit: BoxFit.cover,
@@ -178,70 +189,133 @@ class SubscribeRowWidget extends StatelessWidget {
                   color: colorScheme.surfaceContainerHighest,
                 ),
                 errorWidget: (_, __, ___) => fallbackAvatar,
+              )
+            : fallbackAvatar,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final formattedSubCount = formatCount(subcount ?? '0');
+    final diameter = radius * 2;
+    final hasDualAvatar =
+        secondaryAvatarUrl != null && secondaryAvatarUrl!.trim().isNotEmpty;
+    final resolvedSubtitle = subtitleText?.trim().isNotEmpty == true
+        ? subtitleText!.trim()
+        : (subcount != null && subcount != '-1'
+            ? '${formattedSubCount == '0' ? '' : formattedSubCount} ${S.of(context).channelSubscribers(int.tryParse(subcount!) ?? 2)}'
+            : null);
+
+    Widget avatarWidget;
+    if (hasDualAvatar) {
+      final miniSize = diameter * 0.78;
+      final offset = diameter * 0.42;
+      final ringColor = theme.scaffoldBackgroundColor;
+      avatarWidget = SizedBox(
+        width: miniSize + offset + 4,
+        height: diameter,
+        child: Stack(
+          alignment: Alignment.centerLeft,
+          children: [
+            Positioned(
+              left: offset,
+              child: _buildSingleAvatar(
+                context: context,
+                rawUrl: secondaryAvatarUrl!,
+                diameter: miniSize,
+                fallbackLabel: '+',
+                borderColor: ringColor,
+                borderWidth: 2,
               ),
             ),
-          )
-        else
-          ClipOval(child: fallbackAvatar),
+            Positioned(
+              left: 0,
+              child: _buildSingleAvatar(
+                context: context,
+                rawUrl: uploaderUrl ?? '',
+                diameter: miniSize,
+                fallbackLabel: uploader ?? '',
+                borderColor: ringColor,
+                borderWidth: 2,
+              ),
+            ),
+          ],
+        ),
+      );
+    } else {
+      avatarWidget = _buildSingleAvatar(
+        context: context,
+        rawUrl: uploaderUrl ?? '',
+        diameter: diameter,
+        fallbackLabel: uploader ?? '',
+        showOuterRing: (uploaderUrl ?? '').trim().isNotEmpty,
+      );
+    }
+
+    final titleRow = Row(
+      children: [
+        Flexible(
+          child: Text(
+            uploader ?? '',
+            overflow: TextOverflow.ellipsis,
+            style: subTextStyle ??
+                theme.textTheme.titleSmall?.copyWith(
+                  color: colorScheme.onSurface,
+                ),
+          ),
+        ),
+        if (isVerified ?? false) ...[
+          AppSpacing.width4,
+          Icon(
+            Icons.verified,
+            color: colorScheme.primary,
+            size: 16,
+          ),
+        ],
+        if (extraChannelCount > 0) ...[
+          AppSpacing.width4,
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+            decoration: BoxDecoration(
+              color: colorScheme.surfaceContainerHigh,
+              borderRadius: AppRadius.borderFull,
+            ),
+            child: Text(
+              '+$extraChannelCount',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+                fontSize: 11,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+
+    return Row(
+      children: [
+        avatarWidget,
         spacing ?? AppSpacing.width12,
         Expanded(
-          child: subcount == null || subcount == '-1'
-              ? Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        uploader ?? '',
-                        overflow: TextOverflow.ellipsis,
-                        style: subTextStyle ??
-                            theme.textTheme.titleSmall?.copyWith(
-                              color: colorScheme.onSurface,
-                            ),
-                      ),
-                    ),
-                    if (isVerified ?? false) ...[
-                      AppSpacing.width4,
-                      Icon(
-                        Icons.verified,
-                        color: colorScheme.primary,
-                        size: 18,
-                      ),
-                    ],
-                  ],
-                )
+          child: resolvedSubtitle == null
+              ? titleRow
               : Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            uploader ?? '',
-                            overflow: TextOverflow.ellipsis,
-                            style: subTextStyle ??
-                                theme.textTheme.titleSmall?.copyWith(
-                                  color: colorScheme.onSurface,
-                                ),
-                          ),
-                        ),
-                        if (isVerified ?? false) ...[
-                          AppSpacing.width4,
-                          Icon(
-                            Icons.verified,
-                            color: colorScheme.primary,
-                            size: 18,
-                          ),
-                        ],
-                      ],
-                    ),
+                    titleRow,
                     Text(
-                      '${formattedSubCount == '0' ? '' : formattedSubCount} ${S.of(context).channelSubscribers(int.tryParse(subcount!) ?? 2)}',
+                      resolvedSubtitle,
                       overflow: TextOverflow.ellipsis,
                       style: subCountTextStyle ??
                           theme.textTheme.bodySmall?.copyWith(
                             color: colorScheme.onSurfaceVariant,
                           ),
-                    )
+                    ),
                   ],
                 ),
         ),

@@ -50,6 +50,10 @@ NewPipeWatchResp _$NewPipeWatchRespFromJson(Map<String, dynamic> json) =>
       subtitles: (json['subtitles'] as List<dynamic>?)
           ?.map((e) => NewPipeSubtitle.fromJson(e as Map<String, dynamic>))
           .toList(),
+      // Hand-added (same reason as `chapters` above).
+      collaborators: (json['collaborators'] as List<dynamic>?)
+          ?.map((e) => NewPipeCollaborator.fromJson(e as Map<String, dynamic>))
+          .toList(),
     );
 
 Map<String, dynamic> _$NewPipeWatchRespToJson(NewPipeWatchResp instance) =>
@@ -80,4 +84,5 @@ Map<String, dynamic> _$NewPipeWatchRespToJson(NewPipeWatchResp instance) =>
       'relatedStreams': instance.relatedStreams,
       'chapters': instance.chapters,
       'subtitles': instance.subtitles,
+      'collaborators': instance.collaborators,
     };
