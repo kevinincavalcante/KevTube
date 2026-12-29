@@ -19,23 +19,27 @@ class NewPipeDescriptionSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final description = watchInfo.description ?? locals.noVideoDescription;
+    final rawDescription = watchInfo.description?.trim() ?? '';
+    final hasDescription = rawDescription.isNotEmpty;
+    final dateText = (watchInfo.textualUploadDate ?? '').trim();
 
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainer,
         borderRadius: AppRadius.borderLg,
       ),
-      child: SizedBox(
-        height: _height * 0.40,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: _height * 0.45),
         child: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              if ((watchInfo.textualUploadDate ?? '').trim().isNotEmpty) ...[
+              if (dateText.isNotEmpty) ...[
                 Text(
-                  watchInfo.textualUploadDate!.trim(),
+                  dateText,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                     fontWeight: FontWeight.w600,
@@ -43,10 +47,18 @@ class NewPipeDescriptionSection extends StatelessWidget {
                 ),
                 const SizedBox(height: AppSpacing.sm),
               ],
-              DescriptionRichText(
-                text: description,
-                durationSeconds: watchInfo.duration,
-              ),
+              if (hasDescription)
+                DescriptionRichText(
+                  text: rawDescription,
+                  durationSeconds: watchInfo.duration,
+                )
+              else
+                Text(
+                  locals.noVideoDescription,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
             ],
           ),
         ),

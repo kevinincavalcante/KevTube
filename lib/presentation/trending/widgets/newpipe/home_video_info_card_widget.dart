@@ -1,6 +1,5 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show Colors, Theme;
-import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
 import 'package:fluxtube/domain/trending/models/newpipe/newpipe_trending_resp.dart';
 import 'package:fluxtube/generated/l10n.dart';
@@ -35,89 +34,77 @@ class NewPipeTrendingVideoInfoCardWidget extends StatelessWidget {
     final String? duration =
         isLive ? locals.live : (hasDuration ? formatDuration(rawDuration) : null);
     return Padding(
-      padding: const EdgeInsets.only(top: 5, left: 20, right: 20, bottom: 10),
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Same fix as the search card: DecorationImage.onError could not
-          // replace a failed thumbnail, leaving a 230dp empty rectangle in
-          // the trending list. Only reserve the box when there is a URL,
-          // and let ThumbnailImage show its placeholder/icon on errors.
           if (cardInfo?.thumbnailUrl != null &&
               cardInfo!.thumbnailUrl!.isNotEmpty)
-            Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              width: double.infinity,
-              height: 230,
+            Padding(
+              padding: const EdgeInsets.only(bottom: 9),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    ThumbnailImage(
-                      url: cardInfo!.thumbnailUrl!,
-                      fit: BoxFit.cover,
-                      width: double.infinity,
-                      height: 230,
-                    ),
-                    if (duration != null)
-                      Align(
-                        alignment: const Alignment(0.85, 0.85),
-                        child: Container(
-                          color: isLive ? scheme.error : Colors.black87,
-                          padding: const EdgeInsets.only(right: 5, left: 5),
-                          child: Text(
-                            duration,
-                            style: const TextStyle(color: Colors.white),
+                borderRadius: BorderRadius.circular(12),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ThumbnailImage(
+                        url: cardInfo!.thumbnailUrl!,
+                        fit: BoxFit.cover,
+                      ),
+                      if (duration != null)
+                        Positioned(
+                          bottom: 8,
+                          right: 8,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: isLive
+                                  ? scheme.error
+                                  : Colors.black.withValues(alpha: 0.8),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2.5),
+                            child: Text(
+                              duration,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight:
+                                    isLive ? FontWeight.w700 : FontWeight.w600,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
           Padding(
-            padding: const EdgeInsets.only(right: 12, left: 12),
-            child: Column(
-              children: [
-                // * caption row
-                CaptionRowWidget(
-                  caption: cardInfo?.name ?? locals.noVideoTitle,
-                ),
-
-                kHeightBox5,
-
-                // * views row
-                ViewRowWidget(
-                  views: cardInfo?.viewCount ?? 0,
-                  uploadedDate: cardInfo?.uploadDate ?? locals.noUploadDate,
-                ),
-
-                kHeightBox10,
-
-                // * channel info row
-                subscribeRowVisible
-                    ? GestureDetector(
-                        onTap: () =>
-                            context.goNamed('channel', pathParameters: {
-                          'channelId': channelId
-                        }, queryParameters: {
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: CompactVideoMetaRow(
+              title: cardInfo?.name ?? locals.noVideoTitle,
+              channelName: subscribeRowVisible ? cardInfo?.uploaderName : null,
+              avatarUrl: (cardInfo?.uploaderAvatarUrl != null &&
+                      cardInfo!.uploaderAvatarUrl!.trim().isNotEmpty)
+                  ? cardInfo!.uploaderAvatarUrl
+                  : avatarUrlOverride,
+              isVerified: cardInfo?.uploaderVerified == true,
+              views: cardInfo?.viewCount ?? 0,
+              uploadedDate: cardInfo?.uploadDate ?? locals.noUploadDate,
+              onChannelTap: !subscribeRowVisible
+                  ? null
+                  : () => context.goNamed(
+                        'channel',
+                        pathParameters: {'channelId': channelId},
+                        queryParameters: {
                           'avatarUrl': cardInfo?.uploaderAvatarUrl,
-                        }),
-                        child: SubscribeRowWidget(
-                          uploaderUrl: (cardInfo?.uploaderAvatarUrl != null &&
-                                  cardInfo!.uploaderAvatarUrl!.trim().isNotEmpty)
-                              ? cardInfo!.uploaderAvatarUrl
-                              : avatarUrlOverride,
-                          uploader: cardInfo?.uploaderName ?? locals.noUploaderName,
-                          isVerified: cardInfo?.uploaderVerified,
-                          subscribed: isSubscribed,
-                          onSubscribeTap: onSubscribeTap,
-                        ),
-                      )
-                    : const SizedBox(),
-              ],
+                        },
+                      ),
             ),
-          )
+          ),
         ],
       ),
     );

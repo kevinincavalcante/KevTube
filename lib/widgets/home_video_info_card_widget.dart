@@ -2,17 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:fluxtube/widgets/thumbnail_image.dart';
 import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/colors.dart';
-import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/kev_theme.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:go_router/go_router.dart';
 import 'common_video_description_widget.dart';
 
-/// Video card widget for home, trending, and search screens.
-/// Uses elevation-by-contrast (`KevTheme.surface` + subtle 1px hairline border)
-/// instead of heavy shadows or blur for smooth scrolling and visual cohesion
-/// with KEVTUNE.
+/// Compact, minimalist video card widget for home, trending, and search screens.
 class HomeVideoInfoCardWidget extends StatelessWidget {
   const HomeVideoInfoCardWidget({
     super.key,
@@ -44,128 +40,83 @@ class HomeVideoInfoCardWidget extends StatelessWidget {
     final bool hasDuration = !isLive && rawDuration != null && rawDuration > 0;
     final String? duration =
         isLive ? locals.live : (hasDuration ? formatDuration(rawDuration) : null);
-    final isLiveVideo = isLive;
 
     return AnimatedListItem(
       index: index,
       child: ScaleTap(
-        scaleDown: 0.98,
+        scaleDown: 0.985,
         enableHaptic: false,
         onTap: onTap,
-        child: Container(
-          margin: const EdgeInsets.only(
-            top: AppSpacing.xs,
-            left: AppSpacing.lg,
-            right: AppSpacing.lg,
-            bottom: AppSpacing.md,
-          ),
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: isDark
-                ? KevTheme.surface
-                : theme.colorScheme.surfaceContainerLow,
-            borderRadius: KevTheme.borderCard,
-            border: Border.all(
-              color: isDark
-                  ? KevTheme.borderSubtle
-                  : Colors.black.withValues(alpha: 0.06),
-              width: 1,
-            ),
-          ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Thumbnail container
-              Container(
-                width: double.infinity,
-                height: 204,
-                color: isDark
-                    ? KevTheme.surfaceElevated
-                    : AppColors.surfaceVariant,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // Thumbnail image
-                    if (cardInfo?.thumbnail != null)
-                      ThumbnailImage(url: cardInfo!.thumbnail!),
-
-                    // Duration badge
-                    if (duration != null)
-                      Positioned(
-                        bottom: AppSpacing.sm,
-                        right: AppSpacing.sm,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isLiveVideo
-                                ? KevTheme.accent
-                                : Colors.black.withValues(alpha: 0.78),
-                            borderRadius: AppRadius.borderFull,
-                          ),
-                          child: Text(
-                            duration,
-                            style: TextStyle(
-                              color: kWhiteColor,
-                              fontSize: 11,
-                              fontWeight:
-                                  isLiveVideo ? FontWeight.w700 : FontWeight.w600,
+              // 16:9 thumbnail
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (cardInfo?.thumbnail != null)
+                        ThumbnailImage(url: cardInfo!.thumbnail!)
+                      else
+                        ColoredBox(
+                          color: isDark
+                              ? KevTheme.surfaceElevated
+                              : AppColors.surfaceVariant,
+                        ),
+                      if (duration != null)
+                        Positioned(
+                          bottom: 8,
+                          right: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isLive
+                                  ? KevTheme.accent
+                                  : Colors.black.withValues(alpha: 0.8),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              duration,
+                              style: TextStyle(
+                                color: kWhiteColor,
+                                fontSize: 11,
+                                fontWeight:
+                                    isLive ? FontWeight.w700 : FontWeight.w600,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-
-              // Video info section
+              const SizedBox(height: 9),
               Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md,
-                  AppSpacing.sm + 2,
-                  AppSpacing.md,
-                  AppSpacing.md,
-                ),
-                child: Column(
-                  children: [
-                    // Title
-                    CaptionRowWidget(
-                      caption: cardInfo?.title ?? locals.noVideoTitle,
-                    ),
-
-                    AppSpacing.height4,
-
-                    // Views and date
-                    ViewRowWidget(
-                      views: cardInfo?.views ?? 0,
-                      uploadedDate:
-                          cardInfo?.uploadedDate ?? locals.noUploadDate,
-                    ),
-
-                    AppSpacing.height8,
-
-                    // Channel info row
-                    if (subscribeRowVisible)
-                      ScaleTap(
-                        onTap: () => context.goNamed(
-                          'channel',
-                          pathParameters: {'channelId': channelId},
-                          queryParameters: {
-                            'avatarUrl': cardInfo?.uploaderAvatar
-                          },
-                        ),
-                        enableHaptic: false,
-                        child: SubscribeRowWidget(
-                          uploaderUrl: cardInfo?.uploaderAvatar ?? '',
-                          uploader:
-                              cardInfo?.uploaderName ?? locals.noUploaderName,
-                          isVerified: cardInfo.uploaderVerified,
-                          subscribed: isSubscribed,
-                          onSubscribeTap: onSubscribeTap,
-                        ),
-                      ),
-                  ],
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: CompactVideoMetaRow(
+                  title: cardInfo?.title ?? locals.noVideoTitle,
+                  channelName: cardInfo?.uploaderName ?? locals.noUploaderName,
+                  avatarUrl: cardInfo?.uploaderAvatar,
+                  isVerified: cardInfo?.uploaderVerified == true,
+                  views: cardInfo?.views ?? 0,
+                  uploadedDate: cardInfo?.uploadedDate ?? locals.noUploadDate,
+                  onChannelTap: (channelId.isEmpty || channelId == 'unknown')
+                      ? null
+                      : () => context.goNamed(
+                            'channel',
+                            pathParameters: {'channelId': channelId},
+                            queryParameters: {
+                              'avatarUrl': cardInfo?.uploaderAvatar
+                            },
+                          ),
                 ),
               ),
             ],

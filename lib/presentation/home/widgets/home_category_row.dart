@@ -72,12 +72,12 @@ class HomeCategoryRow extends StatelessWidget {
     final locals = S.of(context);
 
     return SizedBox(
-      height: 44,
+      height: 34,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         itemCount: HomeCategory.values.length,
-        separatorBuilder: (_, __) => AppSpacing.width8,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
           final category = HomeCategory.values[index];
           return _CategoryChip(
@@ -113,18 +113,19 @@ class _CategoryChip extends StatelessWidget {
         duration: AppAnimations.fast,
         curve: AppAnimations.defaultCurve,
         alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        padding: const EdgeInsets.symmetric(horizontal: 13),
         decoration: BoxDecoration(
           color: selected
-              ? theme.colorScheme.primaryContainer
+              ? theme.colorScheme.onSurface
               : theme.colorScheme.surfaceContainerHigh,
           borderRadius: AppRadius.borderFull,
         ),
         child: Text(
           label,
-          style: theme.textTheme.labelLarge?.copyWith(
+          style: theme.textTheme.labelMedium?.copyWith(
+            fontSize: 12.5,
             color: selected
-                ? theme.colorScheme.onPrimaryContainer
+                ? theme.colorScheme.surface
                 : theme.colorScheme.onSurfaceVariant,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),

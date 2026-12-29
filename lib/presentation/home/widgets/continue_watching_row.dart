@@ -138,7 +138,7 @@ class _ResumeCard extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 5, vertical: 2),
                           child: Text(
-                            '${_format(remaining)} left',
+                            '${_format(remaining)} rest.',
                             style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 10,

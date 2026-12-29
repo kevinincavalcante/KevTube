@@ -3,16 +3,13 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/application.dart';
-import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/enums.dart';
-import 'package:fluxtube/core/operations/math_operations.dart';
 import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/domain/search/models/newpipe/newpipe_search_resp.dart';
 import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
 import 'package:fluxtube/generated/l10n.dart';
-import 'package:fluxtube/presentation/home/widgets/home_hero_card.dart';
 import 'package:fluxtube/presentation/search/widgets/newpipe/home_video_info_card_widget.dart';
 import 'package:fluxtube/presentation/shorts/screen_shorts.dart';
 import 'package:fluxtube/widgets/shimmers/shimmer_home_video_card.dart';
@@ -181,8 +178,6 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
       }
     }
 
-    // First video is rendered as the hero card, the rest as regular cards.
-    final showHero = videos.isNotEmpty;
     final shortsRow = shorts.isNotEmpty ? 1 : 0;
     final shimmerRows =
         widget.trendingState.isLoadingMorePersonalizedFeed ? 2 : 0;
@@ -192,41 +187,10 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
     return ListView.separated(
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      separatorBuilder: (_, __) => kHeightBox10,
-      // The hero *is* videos[0], so it replaces the first row rather than
-      // adding one — otherwise the first video showed up twice. Shorts
-      // used to be injected from separatorBuilder behind `index % 6 == 0`;
-      // with a 6-video page there are only 5 separators (0..4), so the
-      // shelf never appeared and ~8 of the 14 home items vanished.
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      separatorBuilder: (_, __) => const SizedBox(height: 16),
       itemCount: videos.length + shortsRow + shimmerRows,
       itemBuilder: (context, index) {
-        // Hero card from the first feed video
-        if (showHero && index == 0) {
-          final heroVideo = videos.first;
-          final heroVideoId = heroVideo.videoId ??
-              heroVideo.url?.split('v=').last.split('&').first ??
-              '';
-          final heroChannelId = heroVideo.uploaderUrl?.split('/').last ?? '';
-          return AnimatedListItem(
-            index: 0,
-            child: HomeHeroCard(
-              thumbnailUrl: heroVideo.thumbnailUrl,
-              title: heroVideo.name ?? widget.locals.noVideoTitle,
-              channelName:
-                  heroVideo.uploaderName ?? widget.locals.noUploaderName,
-              views: heroVideo.viewCount,
-              uploadedDate: heroVideo.uploadDate,
-              isLive: heroVideo.isLive ?? false,
-              durationLabel: (heroVideo.isLive ?? false)
-                  ? null
-                  : formatDuration(heroVideo.duration),
-              onTap: () =>
-                  _openVideo(context, heroVideoId, heroChannelId, heroVideo),
-            ),
-          );
-        }
-
         final contentIndex = index;
 
         // Shorts shelf gets its own row right after the video cards.

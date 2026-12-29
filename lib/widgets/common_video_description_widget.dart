@@ -338,6 +338,147 @@ class SubscribeRowWidget extends StatelessWidget {
   }
 }
 
+/// Minimalist YouTube / MeeTube-style metadata footer used under feed,
+/// search, and trending video thumbnails:
+///   [36px avatar]  Title (max 2 lines, 14.5px w600)
+///                  Channel ✓ • views • relative date (12px muted)
+class CompactVideoMetaRow extends StatelessWidget {
+  const CompactVideoMetaRow({
+    super.key,
+    required this.title,
+    this.channelName,
+    this.avatarUrl,
+    this.isVerified = false,
+    this.views,
+    this.uploadedDate,
+    this.onChannelTap,
+  });
+
+  final String title;
+  final String? channelName;
+  final String? avatarUrl;
+  final bool isVerified;
+  final int? views;
+  final String? uploadedDate;
+  final VoidCallback? onChannelTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final locals = S.of(context);
+
+    final viewCount = views ?? -1;
+    final viewsText = viewCount < 0
+        ? ''
+        : '${viewCount >= 1000 ? NumberFormat.compact().format(viewCount) : viewCount} ${locals.videoViews(viewCount)}';
+    final rawDate = uploadedDate ?? '';
+    final dateText = rawDate.isEmpty || rawDate == locals.noUploadDate
+        ? ''
+        : formatRelativeDate(context, rawDate);
+    final name = (channelName ?? '').trim();
+
+    final metaParts = <String>[
+      if (name.isNotEmpty) name,
+      if (viewsText.isNotEmpty) viewsText,
+      if (dateText.isNotEmpty) dateText,
+    ];
+
+    final normalizedAvatar = (avatarUrl ?? '').trim().isNotEmpty
+        ? normalizeImageUrl(avatarUrl!.trim())
+        : '';
+    const avatarSize = 36.0;
+    final fallbackAvatar = Container(
+      width: avatarSize,
+      height: avatarSize,
+      color: scheme.surfaceContainerHighest,
+      alignment: Alignment.center,
+      child: Text(
+        name.isNotEmpty ? name.characters.first.toUpperCase() : '?',
+        style: theme.textTheme.labelMedium?.copyWith(
+          color: scheme.onSurfaceVariant,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+
+    final avatar = ClipOval(
+      child: normalizedAvatar.isNotEmpty
+          ? CachedNetworkImage(
+              imageUrl: normalizedAvatar,
+              width: avatarSize,
+              height: avatarSize,
+              fit: BoxFit.cover,
+              memCacheWidth: 120,
+              memCacheHeight: 120,
+              placeholder: (_, __) => Container(
+                width: avatarSize,
+                height: avatarSize,
+                color: scheme.surfaceContainerHighest,
+              ),
+              errorWidget: (_, __, ___) => fallbackAvatar,
+            )
+          : fallbackAvatar,
+    );
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GestureDetector(
+          onTap: onChannelTap,
+          child: avatar,
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w600,
+                  height: 1.25,
+                  color: scheme.onSurface,
+                ),
+              ),
+              if (metaParts.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        metaParts.join(' • '),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 12,
+                          height: 1.25,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    if (isVerified && name.isNotEmpty) ...[
+                      const SizedBox(width: 3),
+                      Icon(
+                        Icons.verified,
+                        size: 13,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// A pill-shaped subscribe/subscribed toggle matching the app's Kinetic
 /// design tokens instead of the old hardcoded-color flat [ElevatedButton].
 class _SubscribeButton extends StatelessWidget {

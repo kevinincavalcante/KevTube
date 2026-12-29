@@ -22,13 +22,14 @@ class DescriptionSection extends StatelessWidget {
     final description = watchInfo.description ?? locals.noVideoDescription;
 
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainer,
         borderRadius: AppRadius.borderLg,
       ),
-      child: SizedBox(
-        height: _height * 0.40,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: _height * 0.45),
         child: SingleChildScrollView(
           child: DescriptionRichText(
             text: description,
