@@ -645,6 +645,8 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                                   id: widget.id,
                                                   state: state,
                                                   watchInfo: watchInfo,
+                                                  showCommentButton:
+                                                      watchInfo.isLive == true,
                                                   pipClicked: () {
                                                     _enterAppPipAndPop();
                                                   },

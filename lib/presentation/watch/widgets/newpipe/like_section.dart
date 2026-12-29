@@ -24,12 +24,14 @@ class NewPipeLikeSection extends StatefulWidget {
     required this.watchInfo,
     required this.state,
     required this.pipClicked,
+    this.showCommentButton = true,
   });
 
   final String id;
   final NewPipeWatchResp watchInfo;
   final WatchState state;
   final VoidCallback pipClicked;
+  final bool showCommentButton;
 
   @override
   State<NewPipeLikeSection> createState() => _NewPipeLikeSectionState();
@@ -155,6 +157,7 @@ class _NewPipeLikeSectionState extends State<NewPipeLikeSection> {
       onTapLike: () => _onTapLike(context, settingsState),
       isCommentActive: state.isTapComments,
       showPip: !settingsState.isPipDisabled,
+      showCommentButton: widget.showCommentButton,
       isSaved: isSaved,
       isLive: watchInfo.isLive ?? false,
       onTapComment: () {

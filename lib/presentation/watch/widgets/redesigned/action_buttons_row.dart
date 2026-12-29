@@ -33,6 +33,7 @@ class ActionButtonsRow extends StatelessWidget {
     this.isDownloaded = false,
     this.showDislike = false,
     this.showPip = true,
+    this.showCommentButton = true,
     this.isLive = false,
     this.videoId,
   });
@@ -54,6 +55,7 @@ class ActionButtonsRow extends StatelessWidget {
   final bool isDownloaded;
   final bool showDislike;
   final bool showPip;
+  final bool showCommentButton;
   final bool isLive;
 
   /// When set and the backend has no dislike count, the count is looked up
@@ -124,29 +126,30 @@ class ActionButtonsRow extends StatelessWidget {
               isActive: isSaved,
             ),
 
-            // Comments button (controlled by settings)
-            BlocBuilder<SettingsBloc, SettingsState>(
-              buildWhen: (previous, current) =>
-                  previous.isHideComments != current.isHideComments,
-              builder: (context, settingsState) {
-                if (!settingsState.isHideComments) {
-                  return _ActionButton(
-                    index: showDislike ? 3 : 2,
-                    icon: isCommentActive
-                        ? CupertinoIcons.bubble_left_bubble_right_fill
-                        : CupertinoIcons.bubble_left_bubble_right,
-                    label: isLive
-                        ? liveChatStringsFor(
-                                Localizations.localeOf(context).languageCode)
-                            .liveChat
-                        : S.of(context).comments,
-                    onTap: onTapComment,
-                    isActive: isCommentActive,
-                  );
-                }
-                return const SizedBox.shrink();
-              },
-            ),
+            // Comments button (controlled by settings and preview card presence)
+            if (showCommentButton)
+              BlocBuilder<SettingsBloc, SettingsState>(
+                buildWhen: (previous, current) =>
+                    previous.isHideComments != current.isHideComments,
+                builder: (context, settingsState) {
+                  if (!settingsState.isHideComments) {
+                    return _ActionButton(
+                      index: showDislike ? 3 : 2,
+                      icon: isCommentActive
+                          ? CupertinoIcons.bubble_left_bubble_right_fill
+                          : CupertinoIcons.bubble_left_bubble_right,
+                      label: isLive
+                          ? liveChatStringsFor(
+                                  Localizations.localeOf(context).languageCode)
+                              .liveChat
+                          : S.of(context).comments,
+                      onTap: onTapComment,
+                      isActive: isCommentActive,
+                    );
+                  }
+                  return const SizedBox.shrink();
+                },
+              ),
 
             // Share button
             _ActionButton(

@@ -439,10 +439,9 @@ class _NewPipeCommentSectionState extends State<NewPipeCommentSection> {
     final commentCount = widget.state.newPipeComments.commentCount ?? 0;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Text(
             widget.locals.comments,
@@ -461,6 +460,19 @@ class _NewPipeCommentSectionState extends State<NewPipeCommentSection> {
               ),
             ),
           ],
+          const Spacer(),
+          IconButton(
+            onPressed: () {
+              BlocProvider.of<WatchBloc>(context)
+                  .add(WatchEvent.getNewPipeComments(id: widget.videoId));
+            },
+            tooltip: widget.locals.close,
+            icon: Icon(
+              CupertinoIcons.xmark,
+              size: 18,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
         ],
       ),
     );
