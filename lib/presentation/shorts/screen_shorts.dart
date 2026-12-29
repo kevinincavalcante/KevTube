@@ -1012,7 +1012,8 @@ class _ShortVideoPage extends StatelessWidget {
   }
 }
 
-/// Progress bar widget for shorts
+/// Interactive progress bar widget for Shorts: supports tap-to-seek and
+/// smooth drag scrubbing with a floating time preview pill.
 class _VideoProgressBar extends StatefulWidget {
   final _ShortVideoController controller;
 
@@ -1023,20 +1024,171 @@ class _VideoProgressBar extends StatefulWidget {
 }
 
 class _VideoProgressBarState extends State<_VideoProgressBar> {
+  bool _isDragging = false;
+  double _dragFraction = 0.0;
+
+  double _fractionFor(double dx, double width) {
+    if (width <= 0) return 0.0;
+    return (dx / width).clamp(0.0, 1.0);
+  }
+
+  String _formatMs(int ms) {
+    final totalSeconds = (ms / 1000).floor().clamp(0, 1 << 30);
+    final minutes = totalSeconds ~/ 60;
+    final seconds = totalSeconds % 60;
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  }
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<(int, int)>(
       valueListenable: widget.controller.progress,
       builder: (context, value, _) {
-        final progress = value.$2 > 0 ? value.$1 / value.$2 : 0.0;
-        return SizedBox(
-          height: 3,
-          child: LinearProgressIndicator(
-            value: progress.clamp(0.0, 1.0),
-            backgroundColor: kWhiteColor.withValues(alpha: 0.3),
-            valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
-            minHeight: 3,
-          ),
+        final durationMs = value.$2;
+        final canSeek = durationMs > 0;
+        final rawFraction = canSeek ? (value.$1 / durationMs).clamp(0.0, 1.0) : 0.0;
+        final fraction = _isDragging ? _dragFraction : rawFraction;
+        final currentMs = (fraction * durationMs).round();
+
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            final trackHeight = _isDragging ? 6.0 : 3.0;
+            final thumbRadius = _isDragging ? 7.0 : 0.0;
+            final thumbX = (fraction * width).clamp(0.0, width);
+            const pillWidth = 92.0;
+            final pillLeft = (thumbX - pillWidth / 2)
+                .clamp(8.0, (width - pillWidth - 8.0).clamp(8.0, width));
+
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: !canSeek
+                  ? null
+                  : (details) {
+                      final f = _fractionFor(details.localPosition.dx, width);
+                      HapticFeedback.selectionClick();
+                      widget.controller.seekTo((f * durationMs).round());
+                    },
+              onHorizontalDragStart: !canSeek
+                  ? null
+                  : (details) {
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        _isDragging = true;
+                        _dragFraction =
+                            _fractionFor(details.localPosition.dx, width);
+                      });
+                    },
+              onHorizontalDragUpdate: !canSeek
+                  ? null
+                  : (details) {
+                      setState(() {
+                        _dragFraction =
+                            _fractionFor(details.localPosition.dx, width);
+                      });
+                    },
+              onHorizontalDragEnd: !canSeek
+                  ? null
+                  : (_) {
+                      final targetMs = (_dragFraction * durationMs).round();
+                      setState(() => _isDragging = false);
+                      widget.controller.seekTo(targetMs);
+                    },
+              onHorizontalDragCancel: () {
+                if (_isDragging) setState(() => _isDragging = false);
+              },
+              child: SizedBox(
+                height: _isDragging ? 60 : 28,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.bottomLeft,
+                  children: [
+                    if (_isDragging && canSeek)
+                      Positioned(
+                        left: pillLeft,
+                        bottom: 20,
+                        child: Container(
+                          width: pillWidth,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.78),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.16),
+                            ),
+                          ),
+                          child: Text(
+                            '${_formatMs(currentMs)} / ${_formatMs(durationMs)}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: SizedBox(
+                        height: 16,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          alignment: Alignment.bottomLeft,
+                          children: [
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 120),
+                                height: trackHeight,
+                                child: LinearProgressIndicator(
+                                  value: fraction,
+                                  backgroundColor:
+                                      kWhiteColor.withValues(alpha: 0.3),
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                      AppColors.primary),
+                                  minHeight: trackHeight,
+                                ),
+                              ),
+                            ),
+                            if (thumbRadius > 0)
+                              Positioned(
+                                left: (thumbX - thumbRadius)
+                                    .clamp(0.0, width - thumbRadius * 2),
+                                bottom: (trackHeight / 2) - thumbRadius,
+                                child: Container(
+                                  width: thumbRadius * 2,
+                                  height: thumbRadius * 2,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.primary,
+                                    shape: BoxShape.circle,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black
+                                            .withValues(alpha: 0.45),
+                                        blurRadius: 4,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
         );
       },
     );
@@ -1592,6 +1744,15 @@ class _ShortVideoController extends ChangeNotifier {
   void pause() {
     _shouldPlay = false;
     _channel?.invokeMethod('pause');
+  }
+
+  void seekTo(int positionMs) {
+    final durationMs = progress.value.$2;
+    final bounded = durationMs > 0
+        ? positionMs.clamp(0, durationMs)
+        : positionMs.clamp(0, 1 << 30);
+    progress.value = (bounded, durationMs);
+    _channel?.invokeMethod('seekTo', {'positionMs': bounded});
   }
 
   bool _isHoldSpeeding = false;
