@@ -1,7 +1,9 @@
 import 'dart:developer' as dev;
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:fluxtube/core/settings.dart';
 import 'package:fluxtube/domain/update/update_info.dart';
 import 'package:fluxtube/infrastructure/database/database.dart';
@@ -21,6 +23,13 @@ import 'package:package_info_plus/package_info_plus.dart';
 ///    "never show again" flag (an explicit tap is explicit consent), and
 ///    always gives feedback — the 2-button dialog (Close / Download) when
 ///    there's an update, a snackbar when the app is already current.
+enum UpdateInstallStatus {
+  launchedInstaller,
+  needsPermission,
+  noAsset,
+  installFailed,
+}
+
 class UpdateChecker {
   static final UpdateChecker _instance = UpdateChecker._();
   factory UpdateChecker() => _instance;
@@ -32,11 +41,19 @@ class UpdateChecker {
   // upstream FluxTube build as an "update".
   static const _repo = 'kevinincavalcante/KevTube';
   static const _minCheckInterval = Duration(hours: 12);
+  static const _updaterChannel = MethodChannel('com.fazilvk.fluxtube/updater');
 
   final _dio = Dio(BaseOptions(
     connectTimeout: const Duration(seconds: 10),
     receiveTimeout: const Duration(seconds: 10),
     headers: {'Accept': 'application/vnd.github+json'},
+  ));
+
+  final _downloadDio = Dio(BaseOptions(
+    connectTimeout: const Duration(seconds: 20),
+    receiveTimeout: const Duration(minutes: 10),
+    followRedirects: true,
+    maxRedirects: 8,
   ));
 
   AppDatabase get _db => AppDatabase.instance;
@@ -95,6 +112,82 @@ class UpdateChecker {
 
   Future<void> openRelease(String htmlUrl) =>
       urlLaunch(htmlUrl, openInBrowser: true);
+
+  /// Downloads the best matching APK for this device directly into the app's
+  /// private `cacheDir/updates/` folder. Returns the local file path, or
+  /// `null` if no APK asset is attached or the platform isn't Android.
+  Future<String?> downloadUpdateApk({
+    required UpdateInfo info,
+    required void Function(double progress, int received, int total) onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    if (!Platform.isAndroid) return null;
+
+    final rawAbis =
+        await _updaterChannel.invokeListMethod<String>('getDeviceAbis');
+    final abis = rawAbis ?? const <String>[];
+    final asset = info.pickApkAsset(abis);
+    if (asset == null) return null;
+
+    final updatesDirPath =
+        await _updaterChannel.invokeMethod<String>('getUpdatesDir');
+    if (updatesDirPath == null || updatesDirPath.isEmpty) {
+      throw Exception('Could not access updates cache directory');
+    }
+
+    final dir = Directory(updatesDirPath);
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    // Remove stale APKs so cacheDir doesn't accumulate old builds.
+    await for (final entity in dir.list()) {
+      if (entity is File && entity.path.toLowerCase().endsWith('.apk')) {
+        try {
+          await entity.delete();
+        } catch (_) {}
+      }
+    }
+
+    final safeVersion = info.version.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final savePath = '${dir.path}/kevtube-$safeVersion.apk';
+    final expectedTotal = asset.size > 0 ? asset.size : -1;
+
+    await _downloadDio.download(
+      asset.downloadUrl,
+      savePath,
+      cancelToken: cancelToken,
+      deleteOnError: true,
+      onReceiveProgress: (received, total) {
+        final effectiveTotal = total > 0 ? total : expectedTotal;
+        final progress = effectiveTotal > 0
+            ? (received / effectiveTotal).clamp(0.0, 1.0)
+            : 0.0;
+        onProgress(progress, received, effectiveTotal);
+      },
+    );
+
+    return savePath;
+  }
+
+  /// Hands a downloaded APK to Android's system package installer, asking the
+  /// user for "Install unknown apps" permission first when not yet granted.
+  Future<UpdateInstallStatus> installApk(String apkPath) async {
+    if (!Platform.isAndroid) return UpdateInstallStatus.noAsset;
+    final allowed =
+        await _updaterChannel.invokeMethod<bool>('canInstallPackages') ?? false;
+    if (!allowed) {
+      await _updaterChannel.invokeMethod<bool>('openInstallSettings');
+      return UpdateInstallStatus.needsPermission;
+    }
+    final ok = await _updaterChannel.invokeMethod<bool>(
+          'installApk',
+          {'path': apkPath},
+        ) ??
+        false;
+    return ok
+        ? UpdateInstallStatus.launchedInstaller
+        : UpdateInstallStatus.installFailed;
+  }
 
   Future<UpdateInfo?> _fetchNewerRelease() async {
     final response =

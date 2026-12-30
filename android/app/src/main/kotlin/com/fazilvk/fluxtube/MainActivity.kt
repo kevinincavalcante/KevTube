@@ -7,18 +7,24 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Rational
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import java.io.File
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.util.UnstableApi
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
@@ -42,6 +48,7 @@ class MainActivity: AudioServiceFragmentActivity() {
         private const val PIP_CHANNEL = "com.fazilvk.fluxtube/pip"
         private const val MUXER_CHANNEL = "com.fazilvk.fluxtube/muxer"
         private const val LIFECYCLE_CHANNEL = "com.fazilvk.fluxtube/lifecycle"
+        private const val UPDATE_CHANNEL = "com.fazilvk.fluxtube/updater"
         private const val ACTION_PIP_AUDIO = "com.fazilvk.fluxtube.action.PIP_AUDIO"
         private const val ACTION_PIP_TOGGLE = "com.fazilvk.fluxtube.action.PIP_TOGGLE"
         private const val PIP_REQUEST_AUDIO = 701
@@ -130,6 +137,52 @@ class MainActivity: AudioServiceFragmentActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "minimizeApp" -> result.success(moveTaskToBack(true))
+                    else -> result.notImplemented()
+                }
+            }
+
+        // In-app APK updater channel (mirrors MeeTube's AppUpdates): picks
+        // ABI, checks install permission, and opens the system package installer.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getDeviceAbis" -> result.success(Build.SUPPORTED_ABIS.toList())
+                    "getUpdatesDir" -> {
+                        val dir = File(cacheDir, "updates").apply { mkdirs() }
+                        result.success(dir.absolutePath)
+                    }
+                    "canInstallPackages" -> {
+                        val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            packageManager.canRequestPackageInstalls()
+                        } else {
+                            true
+                        }
+                        result.success(allowed)
+                    }
+                    "openInstallSettings" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            try {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:$packageName"),
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                startActivity(intent)
+                                result.success(true)
+                            } catch (_: Exception) {
+                                result.success(false)
+                            }
+                        } else {
+                            result.success(true)
+                        }
+                    }
+                    "installApk" -> {
+                        val path = call.argument<String>("path")
+                        if (path.isNullOrBlank()) {
+                            result.error("MISSING_PATH", "APK path is required", null)
+                        } else {
+                            result.success(installDownloadedApk(path))
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -415,6 +468,51 @@ class MainActivity: AudioServiceFragmentActivity() {
             return
         }
         super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun installDownloadedApk(path: String): Boolean {
+        return try {
+            val file = File(path)
+            if (!file.exists()) return false
+            val uri = FileProvider.getUriForFile(this, "$packageName.update_provider", file)
+            val viewIntent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val installer = findSystemInstaller(packageManager, viewIntent)
+            if (installer != null) {
+                viewIntent.setPackage(installer)
+            }
+            startActivity(viewIntent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Resolves the system package installer (matching MeeTube's AppUpdates.systemInstaller)
+     * so file managers or Termux don't hijack the APK with an "Open with" chooser.
+     */
+    @Suppress("DEPRECATION")
+    private fun findSystemInstaller(pm: PackageManager, view: Intent): String? {
+        val install = Intent(Intent.ACTION_INSTALL_PACKAGE)
+            .setDataAndType(view.data, view.type)
+        val installers = systemPackageHandlers(pm, install)
+        if (installers.isNotEmpty()) return installers.first()
+        val viewers = systemPackageHandlers(pm, view)
+        return if (viewers.size == 1) viewers.first() else null
+    }
+
+    private fun systemPackageHandlers(pm: PackageManager, intent: Intent): List<String> {
+        val out = mutableListOf<String>()
+        for (info in pm.queryIntentActivities(intent, 0)) {
+            val act = info.activityInfo ?: continue
+            val app = act.applicationInfo ?: continue
+            if ((app.flags and ApplicationInfo.FLAG_SYSTEM) != 0 && act.packageName !in out) {
+                out.add(act.packageName)
+            }
+        }
+        return out
     }
 
     override fun onDestroy() {
