@@ -38,27 +38,37 @@ Toque na logo **KEVTUBE** no topo da Home para entrar no **KEVTUNE** (e na logo 
   - Adicione qualquer faixa em uma playlist existente ou crie uma nova direto pelo menu `⋮` da música ou pelo `⋯` do player.
   - Remova faixas de dentro da própria playlist e exclua playlists do usuário na Biblioteca ou na barra superior da playlist.
   - Oculta automaticamente listas exclusivas de vídeo (*Assistir mais tarde / `WL`* e *Vídeos com gostei / `LL`*) dentro do KEVTUNE.
-- **Player de áudio dedicado (`KevTuneAudioPlayer.kt`)**: Media3 `ExoPlayer` só de áudio em segundo plano com pré-carregamento da próxima faixa (transições sem engasgos), reprodução direta dos arquivos offline quando baixados, foco de áudio, controles na notificação/tela de bloqueio e pausa automática quando um vídeo é iniciado (e vice-versa).
+- **Player de áudio dedicado (`KevTuneAudioPlayer.kt`)**: Media3 `ExoPlayer` só de áudio em segundo plano com pré-carregamento da próxima faixa, estabilidade reforçada nas trocas de faixa (`WakeLock`/`WifiLock` de transição, buffer maior e `NetworkCallback`), reprodução direta dos arquivos offline quando baixados, foco de áudio, controles na notificação/tela de bloqueio e pausa automática quando um vídeo é iniciado (e vice-versa).
 
 ## Recursos principais (vídeo)
 
 - **Reprodução rápida com SmartTube (`MediaServiceCore` V2)**: múltiplos clientes Innertube, solver de cipher **EJS** e minter de PoToken **BgUtils/BotGuard** em WebViews ocultas. O primeiro vídeo após abrir o app começa em poucos segundos.
 - **Busca e autocomplete instantâneos**: com SmartTube selecionado, pesquisa (`loadSearch`) e sugestões (`suggestqueries.google.com`) vão direto via OkHttp, sem precisar acordar o runtime QuickJS no cold start.
+- **Home minimalista e navegação imersiva**:
+  - Cards compactos padronizados na **Home**, **Busca**, **Em alta**, **Relacionados** e **Canal**, com selo de verificado inline ao lado do nome do canal e sem Shorts misturados na Home (Shorts ficam na aba própria e nos resultados de pesquisa).
+  - Faixa **Continuar assistindo** rolando junto com o feed (sem ocupar espaço fixo).
+  - **Header e dock flutuantes** que se ocultam ao rolar para baixo e reaparecem ao rolar para cima (dock sempre visível nos Shorts), com barras do sistema 100% transparentes (*edge-to-edge*).
+- **Chips personalizados da Home**: com sessão Web ativa, carrega diretamente os filtros personalizados da Home Web do YouTube (suporte a `lockupViewModel` e paginação própria), substituindo os tópicos fixos. Sem sessão Web, mantém fallback para **Jogos**, **Podcasts**, **Ao vivo** e **Notícias** (alimentados pelo feed TV OAuth2 quando conectado).
+- **Página de vídeo redesenhada**:
+  - Carregamento em etapas, título compacto expansível, pílulas de ação enxutas e suporte a **vídeos em colaboração** (avatares duplos sobrepostos e folha **Colaboradores**).
+  - **Prévia rotativa de comentários** que abre em largura/altura total abaixo do player com botão fechar (**X**).
+  - Seção *A seguir* com abas (**Tudo**, **De `<canal>`** e **Continuar assistindo**), **contagem regressiva de 10s** para o próximo vídeo e **timestamps clicáveis na descrição**.
 - **Login opcional via FUTO / GrayJay**: disponível em *Configurações → Vídeo → YouTube Account (Optional)* via WebView (`GrayJayLoginActivity`), mantendo cookies e credenciais apenas no dispositivo.
 - **Sincronização real da conta Google (FUTO)**:
   - **Home e Shorts personalizados** pelo feed da conta logada (com carregamento inicial rápido e prefetch em segundo plano).
   - **Inscrições** e **Histórico** sincronizados automaticamente nas abas do app.
   - **Playlists públicas e privadas** (incluindo *Assistir mais tarde / `WL`*), com leitura autenticada via `SAPISIDHASH` e ocultação automática de playlists vazias/inacessíveis.
   - **Ações reais na conta**: botão **Salvar** espelha no *Assistir mais tarde (`WL`)* e **Inscrever/Desinscrever** espelha diretamente no YouTube (`GrayJayAccountClient.kt`).
-- **Chat ao vivo interativo**: em transmissões ao vivo, o painel de comentários vira **Live chat** com polling guiado pelo servidor via MediaServiceCore e envio de mensagens via cookies Web (com aviso claro quando o chat é exclusivo para membros).
-- **Shorts interativos**: rolagem infinita, curtida (com duplo toque), salvar em playlist, comentários e respostas direto no app.
+- **Chat ao vivo interativo**: em transmissões ao vivo, o painel de comentários vira **Live chat** em altura total (com cabeçalho e botão **X** para fechar), polling guiado pelo servidor via MediaServiceCore e envio de mensagens via cookies Web (com aviso claro quando o chat é exclusivo para membros).
+- **Shorts interativos**: rolagem infinita, **barra de progresso arrastável** (toque/arraste com prévia de tempo), curtida (com duplo toque), salvar em playlist, comentários (com curtida) e respostas direto no app.
 - **Notificações reais do YouTube**: sino integrado na dock com leitura persistida e abertura direta no comentário quando aplicável.
-- **Categorias personalizadas**: abas **Ao vivo**, **Notícias** e **Jogos** alimentadas pelo feed TV OAuth2 quando conectado.
+- **SponsorBlock integrado**: pule trechos configuráveis (patrocínio, introdução, encerramento, autopromoção e mais) com preferências persistidas localmente.
 - **Qualidade por tipo de conexão**: defina resoluções padrão independentes para **Wi-Fi** e **dados móveis**.
 - **Tradução offline de comentários (ML Kit)**: botão de traduzir em comentários em outro idioma (baixa o par de idiomas uma vez e depois traduz 100% no aparelho).
 - **Canais e playlists no idioma do aparelho**: `FluxTubeDownloader` fixa `Accept-Language`, cookie `PREF` e `context.client.hl` no locale do dispositivo; playlists carregam via extractor nativo (com fallback autenticado FUTO para privadas/`WL`).
-- **Player nativo e PiP aprimorado**: ExoPlayer compartilhado entre inline, tela cheia e Picture-in-Picture, com rotação automática para paisagem, retomada confiável ao maximizar o PiP e parada automática ao fechar o app nos Recentes.
-- **Build automático via GitHub Actions**: workflows em [.github/workflows/android-ci.yml](.github/workflows/android-ci.yml) e [.github/workflows/android-draft-release.yml](.github/workflows/android-draft-release.yml) geram os APKs (`release` assinado por ABI) automaticamente ao subir tags `v*`.
+- **Player nativo e PiP aprimorado**: ExoPlayer compartilhado entre inline, tela cheia e Picture-in-Picture, com rotação automática para paisagem, **controles no PiP** (Play/Pause e botão de **fone de ouvido** para ocultar a janela e continuar ouvindo em segundo plano), retomada confiável ao maximizar e parada automática ao fechar nos Recentes.
+- **Atualização automática dentro do app**: consulta o GitHub Releases, baixa automaticamente o APK da arquitetura do celular (`arm64-v8a`, `armeabi-v7a`, `x86_64` ou universal) com barra de progresso e abre o instalador nativo do Android via `FileProvider` — sem precisar abrir o navegador.
+- **Build automático via GitHub Actions**: workflows em [.github/workflows/android-ci.yml](.github/workflows/android-ci.yml) e [.github/workflows/android-draft-release.yml](.github/workflows/android-draft-release.yml) geram os APKs assinados por ABI e publicam releases públicas automaticamente ao subir tags `v*` (consumidas pelo atualizador in-app).
 
 ## Como os motores se dividem (modo SmartTube + login FUTO)
 
@@ -66,11 +76,15 @@ Toque na logo **KEVTUBE** no topo da Home para entrar no **KEVTUNE** (e na logo 
 | --- | --- |
 | Login e sessão | GrayJay / FUTO (`GrayJayAuthStore`) |
 | Feed Home e Shorts | GrayJay / FUTO (personalizado pela conta) |
+| Chips personalizados da Home Web | SmartTube (`SmartTubeEngine.getHomeChips` / `getHomeChipFeed`, `lockupViewModel`) |
+| Tópicos TV (`Ao vivo`, `Notícias`, `Jogos`) | SmartTube TV OAuth2 (`SmartTubeAccountClient`) |
 | Streaming (vídeo/áudio) | SmartTube V2 → ExoPlayer |
 | Busca e sugestões | SmartTube V2 |
 | Comentários e chat ao vivo | SmartTube V2 (fallback GrayJay) |
 | Canais e playlists públicas | NewPipe Extractor (locale do aparelho) |
 | Playlists privadas (`WL`), Salvar, Inscrever | InnerTube autenticado (`GrayJayAccountClient` + `SAPISIDHASH`) |
+| SponsorBlock | API pública `sponsor.ajay.app` (configuração persistida no SQLite) |
+| Atualizador in-app | `UpdateChecker` (GitHub Releases API) + `FileProvider` / instalador nativo |
 | **KEVTUNE** — Catálogo, Home, Explorar, Busca, Rádio | YouTube Music InnerTube (`WEB_REMIX` em `KevTuneMusicClient.kt`) |
 | **KEVTUNE** — Letras sincronizadas | [LRCLIB](https://lrclib.net) (LRC com timestamps) + fallback YouTube Music |
 | **KEVTUNE** — Downloads e músicas offline | `KevTuneDownloadStore.kt` + `KevTuneDownloadService` (Músicas, Álbuns, Artistas e Playlists) |
@@ -79,10 +93,13 @@ Toque na logo **KEVTUBE** no topo da Home para entrar no **KEVTUNE** (e na logo 
 ## Estrutura principal
 
 - `assets/grayjay/` — `YoutubeScript.js`, `YoutubeConfig.json`, `qjs-bootstrap.js`, `host-bridge.js` e `kev-adapter.js` (adaptador para o contrato `NewPipe*Resp`).
+- `android/app/src/main/kotlin/com/fazilvk/fluxtube/MainActivity.kt` — modo *edge-to-edge* transparente, `RemoteAction`s no PiP (fone de ouvido / Play-Pause) e canal `com.fazilvk.fluxtube/updater` (seleção de ABI, permissão e instalador nativo).
+- `android/app/src/main/res/xml/update_file_paths.xml` — escopo privado do `FileProvider` (`cacheDir/updates/`) para APKs baixados.
 - `android/app/src/main/kotlin/com/fazilvk/fluxtube/grayjay/` — `GrayJayEngine.kt`, `GrayJayMethodHandler.kt`, `GrayJayAuthStore.kt`, `GrayJayLoginActivity.kt`, `GrayJayAccountClient.kt` (InnerTube autenticado com `SAPISIDHASH`).
-- `android/app/src/main/kotlin/com/fazilvk/fluxtube/smarttube/` — `SmartTubeEngine.kt` (stream, busca, sugestões, comentários e live chat), `SmartTubeCipherSolver.kt` (EJS), `SmartTubePoTokenMinter.kt` (BgUtils/BotGuard), `HiddenWebRuntime.kt`, `SmartTubeMethodHandler.kt`.
+- `android/app/src/main/kotlin/com/fazilvk/fluxtube/smarttube/` — `SmartTubeEngine.kt` (stream, busca, sugestões, comentários, live chat, chips da Home Web e colaboradores), `SmartTubeAccountClient.kt` (OAuth2 TV), `SmartTubeCipherSolver.kt` (EJS), `SmartTubePoTokenMinter.kt` (BgUtils/BotGuard), `HiddenWebRuntime.kt`, `SmartTubeMethodHandler.kt`.
 - `android/app/src/main/assets/smarttube/` — `yt.solver.lib.min.js`, `yt.solver.core.js` (EJS) e `bgutils.js` (MIT).
 - `android/app/src/main/kotlin/com/fazilvk/fluxtube/kevtune/` — `KevTuneMusicClient.kt` (InnerTube `WEB_REMIX` híbrido, LRCLIB e exclusão de playlists), `KevTuneDownloadStore.kt` (downloads offline persistentes e metadados de álbuns/playlists), `KevTuneAudioPlayer.kt` (ExoPlayer só de áudio) e `KevTuneMethodHandler.kt`.
+- `lib/core/services/update_checker.dart`, `lib/domain/update/update_info.dart` e `lib/widgets/update_available_dialog.dart` — checagem de releases, download com progresso e instalação in-app.
 - `lib/core/app_mode.dart`, `lib/core/player/kevtune_player_controller.dart`, `lib/core/services/kevtune_download_service.dart`, `lib/domain/kevtune/`, `lib/infrastructure/kevtune/` e `lib/presentation/kevtune/` — modo KEVTUNE, downloads organizados por abas, fila, rádio automático, letras sincronizadas e telas *glass*.
 - `lib/core/services/futo_account_sync_service.dart` — sincronização de inscrições, histórico, playlists, *Assistir mais tarde* e inscrições na conta FUTO.
 - `lib/infrastructure/smarttube/smarttube_channel.dart`, `lib/infrastructure/grayjay/grayjay_channel.dart`, `lib/infrastructure/newpipe/newpipe_channel.dart` — pontes Dart e roteamento.
