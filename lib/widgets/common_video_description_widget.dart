@@ -486,8 +486,8 @@ class CompactVideoMetaRow extends StatelessWidget {
   }
 }
 
-/// A pill-shaped subscribe/subscribed toggle matching the app's Kinetic
-/// design tokens instead of the old hardcoded-color flat [ElevatedButton].
+/// Minimalist pill-shaped subscribe/subscribed toggle matching the app's
+/// active chip style (`onSurface` / `surface`) and compact action row height.
 class _SubscribeButton extends StatelessWidget {
   const _SubscribeButton({required this.subscribed, this.onTap});
 
@@ -509,13 +509,13 @@ class _SubscribeButton extends StatelessWidget {
       child: AnimatedContainer(
         duration: AppAnimations.medium,
         curve: AppAnimations.defaultCurve,
-        height: 40,
-        width: subscribed ? 44 : 118,
+        height: 34,
+        padding: EdgeInsets.symmetric(horizontal: subscribed ? 12 : 16),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: subscribed
               ? colorScheme.surfaceContainerHigh
-              : colorScheme.primary,
+              : colorScheme.onSurface,
           borderRadius: AppRadius.borderFull,
         ),
         child: AnimatedSwitcher(
@@ -525,16 +525,16 @@ class _SubscribeButton extends StatelessWidget {
                   CupertinoIcons.check_mark,
                   key: const ValueKey('subscribed'),
                   color: colorScheme.onSurfaceVariant,
-                  size: 18,
+                  size: 16,
                 )
               : Text(
                   locals.subscribe,
                   key: const ValueKey('subscribe'),
                   overflow: TextOverflow.clip,
                   style: TextStyle(
-                    color: colorScheme.onPrimary,
+                    color: colorScheme.surface,
                     fontWeight: FontWeight.w700,
-                    fontSize: 14,
+                    fontSize: 13,
                   ),
                 ),
         ),
