@@ -331,14 +331,17 @@ class SmartTubeEngine(private val appContext: Context) {
         val videos = JsonArray()
         val seen = HashSet<String>()
         root.get("onResponseReceivedActions")?.let { collectWebChipVideos(it, videos, seen) }
+        root.get("onResponseReceivedEndpoints")?.let { collectWebChipVideos(it, videos, seen) }
         root.get("contents")?.let { collectWebChipVideos(it, videos, seen) }
 
         val nextPage = findLastContinuationToken(root.get("onResponseReceivedActions"))
+            ?: findLastContinuationToken(root.get("onResponseReceivedEndpoints"))
             ?: findLastContinuationToken(root.get("contents"))
 
         Log.d(
             TAG,
-            "getHomeChipFeed() -> ${videos.size()} videos, nextPage=${nextPage != null}",
+            "getHomeChipFeed() -> ${videos.size()} videos, nextPage=${nextPage != null}, " +
+                "keys=${root.keySet().joinToString(",")}",
         )
         return gson.toJson(
             JsonObject().apply {
@@ -426,8 +429,10 @@ class SmartTubeEngine(private val appContext: Context) {
     }
 
     private fun bestWebThumbnail(node: com.google.gson.JsonElement?): String? {
-        val thumbs = node?.takeIf { it.isJsonObject }?.asJsonObject
-            ?.getAsJsonArray("thumbnails") ?: return null
+        val objNode = node?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        val thumbs = objNode.getAsJsonArray("thumbnails")
+            ?: objNode.getAsJsonArray("sources")
+            ?: return null
         var bestUrl: String? = null
         var bestWidth = -1
         for (t in thumbs) {
@@ -463,13 +468,187 @@ class SmartTubeEngine(private val appContext: Context) {
             }
             return
         }
+        val lockup = obj.get("lockupViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+        if (lockup != null) {
+            runCatching { parseWebLockupViewModel(lockup) }.getOrNull()?.let { (id, item) ->
+                if (seen.add(id)) out.add(item)
+            }
+            return
+        }
         for ((key, value) in obj.entrySet()) {
-            // Skip Mix/radio/playlist cards so the Home feed stays clean.
-            if (key == "radioRenderer" || key == "playlistRenderer" || key == "reelItemRenderer") {
+            // Skip Mix/radio/playlist/Shorts cards so the Home feed stays clean.
+            if (
+                key == "radioRenderer" ||
+                key == "playlistRenderer" ||
+                key == "reelItemRenderer" ||
+                key == "shortsLockupViewModel" ||
+                key == "richShelfRenderer"
+            ) {
                 continue
             }
             collectWebChipVideos(value, out, seen)
         }
+    }
+
+    private fun parseWebLockupViewModel(vm: JsonObject): Pair<String, JsonObject>? {
+        val contentType = vm.get("contentType")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+        if (
+            contentType.contains("PLAYLIST") ||
+            contentType.contains("SHORT") ||
+            contentType.contains("PODCAST") ||
+            contentType.contains("COURSE")
+        ) {
+            return null
+        }
+
+        val onTapCmd = vm.get("rendererContext")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.get("commandContext")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.get("onTap")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.get("innertubeCommand")?.takeIf { it.isJsonObject }?.asJsonObject
+        if (onTapCmd?.has("reelWatchEndpoint") == true) return null
+
+        val id = vm.get("contentId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+            ?.takeIf { it.length == 11 }
+            ?: onTapCmd?.get("watchEndpoint")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("videoId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                ?.takeIf { it.length == 11 }
+            ?: return null
+
+        val metaVm = vm.get("metadata")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.get("lockupMetadataViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: return null
+        val title = readWebText(metaVm.get("title"))?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
+
+        val thumbVm = vm.get("contentImage")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.get("thumbnailViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+        val thumb = bestWebThumbnail(thumbVm?.get("image"))
+            ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+
+        var duration: Int? = null
+        var isLive = false
+        val overlays = thumbVm?.get("overlays")?.takeIf { it.isJsonArray }?.asJsonArray
+        if (overlays != null) {
+            fun inspectBadges(arr: JsonArray?) {
+                if (arr == null) return
+                for (b in arr) {
+                    val bvm = b.takeIf { it.isJsonObject }?.asJsonObject
+                        ?.get("thumbnailBadgeViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+                        ?: continue
+                    val style = bvm.get("badgeStyle")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+                    val text = bvm.get("text")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                    if (style.contains("LIVE")) {
+                        isLive = true
+                    } else if (duration == null && !text.isNullOrEmpty()) {
+                        duration = parseDurationText(text)
+                    }
+                }
+            }
+            for (ov in overlays) {
+                val ovObj = ov.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                inspectBadges(
+                    ovObj.get("thumbnailOverlayBadgeViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+                        ?.get("thumbnailBadges")?.takeIf { it.isJsonArray }?.asJsonArray,
+                )
+                inspectBadges(
+                    ovObj.get("thumbnailBottomOverlayViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+                        ?.get("badges")?.takeIf { it.isJsonArray }?.asJsonArray,
+                )
+            }
+        }
+
+        val imageObj = metaVm.get("image")?.takeIf { it.isJsonObject }?.asJsonObject
+        val decorated = imageObj?.get("decoratedAvatarViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+        val avatar = bestWebThumbnail(
+            decorated?.get("avatar")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("avatarViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("image"),
+        ) ?: bestWebThumbnail(
+            imageObj?.get("avatarStackViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("avatars")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?.firstOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("avatarViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("image"),
+        )
+
+        var uploaderName: String? = null
+        var channelId: String? = null
+        var verified = false
+        var viewText: String? = null
+        var published: String? = null
+
+        val rows = metaVm.get("metadata")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.get("contentMetadataViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.get("metadataRows")?.takeIf { it.isJsonArray }?.asJsonArray
+        if (rows != null) {
+            for (rowIdx in 0 until rows.size()) {
+                val parts = rows.get(rowIdx)?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.get("metadataParts")?.takeIf { it.isJsonArray }?.asJsonArray ?: continue
+                if (rowIdx == 0) {
+                    val firstPart = parts.firstOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
+                    val textObj = firstPart?.get("text")?.takeIf { it.isJsonObject }?.asJsonObject
+                    uploaderName = readWebText(textObj)?.trim()?.takeIf { it.isNotEmpty() }
+                    val attachmentRuns = textObj?.get("attachmentRuns")
+                        ?.takeIf { it.isJsonArray }?.asJsonArray
+                    if (attachmentRuns != null && attachmentRuns.size() > 0) {
+                        verified = true
+                    }
+                    val cmdRuns = textObj?.get("commandRuns")
+                        ?.takeIf { it.isJsonArray }?.asJsonArray
+                    if (cmdRuns != null) {
+                        for (cr in cmdRuns) {
+                            val bid = cr.takeIf { it.isJsonObject }?.asJsonObject
+                                ?.get("onTap")?.takeIf { it.isJsonObject }?.asJsonObject
+                                ?.get("innertubeCommand")?.takeIf { it.isJsonObject }?.asJsonObject
+                                ?.get("browseEndpoint")?.takeIf { it.isJsonObject }?.asJsonObject
+                                ?.get("browseId")?.takeIf { it.isJsonPrimitive }?.asString
+                            if (!bid.isNullOrBlank()) {
+                                channelId = bid
+                                break
+                            }
+                        }
+                    }
+                } else {
+                    for (p in parts) {
+                        val t = readWebText(
+                            p.takeIf { it.isJsonObject }?.asJsonObject?.get("text"),
+                        )?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                        if (viewText == null && looksLikeViewCount(t)) {
+                            viewText = t
+                        } else if (published == null && !looksLikeViewCount(t)) {
+                            published = t
+                        }
+                    }
+                }
+            }
+        }
+        if (channelId.isNullOrBlank()) {
+            channelId = decorated?.get("rendererContext")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("commandContext")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("onTap")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("innertubeCommand")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("browseEndpoint")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("browseId")?.takeIf { it.isJsonPrimitive }?.asString
+                ?.takeIf { it.isNotBlank() }
+        }
+
+        val item = JsonObject().apply {
+            putStr("url", "https://www.youtube.com/watch?v=$id")
+            putStr("name", cleanBidiMarks(title))
+            putStr("thumbnailUrl", thumb)
+            putStr("type", "STREAM")
+            putStr("uploaderName", uploaderName?.let(::cleanBidiMarks))
+            putStr("uploaderUrl", channelId?.let { "https://www.youtube.com/channel/$it" })
+            putStr("uploaderAvatarUrl", avatar)
+            putBool("uploaderVerified", verified)
+            putNum("duration", duration ?: -1)
+            putNum("viewCount", viewText?.let(::parseCount) ?: -1)
+            putDate("uploadDate", published)
+            putBool("isLive", isLive)
+            putBool("isShort", false)
+            putStr("contentAvailability", "AVAILABLE")
+        }
+        return id to item
     }
 
     private fun parseWebVideoRenderer(vr: JsonObject): Pair<String, JsonObject>? {

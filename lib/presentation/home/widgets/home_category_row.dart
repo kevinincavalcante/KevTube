@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/constants.dart';
-import 'package:fluxtube/domain/saved/models/local_store.dart';
 import 'package:fluxtube/generated/l10n.dart';
 
 /// The real NewPipeExtractor "kiosk" categories for YouTube (verified
@@ -55,10 +54,10 @@ enum HomeCategory {
       };
 }
 
-/// Kind of chip shown in [HomeCategoryRow], matching MeeTube's 3-tier strip:
-/// `home` (All/Início), YouTube Web personalized chips (`ytChip`), most-watched
-/// channels from watch history (`channel`), and built-in fallback `topic` chips.
-enum HomeChipType { home, ytChip, channel, topic }
+/// Kind of chip shown in [HomeCategoryRow]:
+/// `home` (Início), YouTube Web personalized chips (`ytChip`), and built-in
+/// fallback `topic` chips when Web chips are unavailable.
+enum HomeChipType { home, ytChip, topic }
 
 class HomeChipItem {
   const HomeChipItem({
@@ -67,7 +66,6 @@ class HomeChipItem {
     required this.type,
     this.category,
     this.token,
-    this.channelId,
   });
 
   final String id;
@@ -75,7 +73,6 @@ class HomeChipItem {
   final HomeChipType type;
   final HomeCategory? category;
   final String? token;
-  final String? channelId;
 
   bool get isHome => type == HomeChipType.home;
 
@@ -108,59 +105,10 @@ class HomeChipItem {
         type: HomeChipType.ytChip,
         token: token,
       );
-
-  factory HomeChipItem.channel({
-    required String channelId,
-    required String name,
-  }) =>
-      HomeChipItem(
-        id: 'ch:$channelId',
-        label: name,
-        type: HomeChipType.channel,
-        channelId: channelId,
-      );
-
-  /// Mirrors MeeTube's `topChannels(history, HOME_CHIPS_MAX)`: picks the
-  /// [max] channels with the most watches in [history], breaking ties in
-  /// favor of the most recently watched channel.
-  static List<HomeChipItem> topChannelsFromHistory(
-    List<LocalStoreVideoInfo> history, {
-    int max = 10,
-  }) {
-    if (history.isEmpty) return const [];
-    final sorted = List<LocalStoreVideoInfo>.from(history)
-      ..sort((a, b) => (b.time ?? DateTime(0)).compareTo(a.time ?? DateTime(0)));
-
-    final count = <String, int>{};
-    final newestName = <String, String>{};
-    final newestTime = <String, DateTime>{};
-    for (final v in sorted) {
-      final cid = v.uploaderId?.trim() ?? '';
-      final name = v.uploaderName?.trim() ?? '';
-      if (cid.isEmpty || cid == 'unknown' || name.isEmpty) continue;
-      count[cid] = (count[cid] ?? 0) + 1;
-      newestName.putIfAbsent(cid, () => name);
-      newestTime.putIfAbsent(cid, () => v.time ?? DateTime(0));
-    }
-
-    final ids = newestName.keys.toList()
-      ..sort((a, b) {
-        final byCount = (count[b] ?? 0).compareTo(count[a] ?? 0);
-        if (byCount != 0) return byCount;
-        return (newestTime[b] ?? DateTime(0))
-            .compareTo(newestTime[a] ?? DateTime(0));
-      });
-
-    return ids
-        .take(max)
-        .map((id) => HomeChipItem.channel(channelId: id, name: newestName[id]!))
-        .toList();
-  }
 }
 
-/// Rounded category-selector row shown under Home's header. Combines
-/// personalized YouTube Web chips (when signed in via Web cookies), the
-/// user's most-watched channels from local history, and built-in fallback
+/// Rounded category-selector row shown under Home's header. Shows personalized
+/// YouTube Web chips when signed in via Web cookies, falling back to built-in
 /// topics when Web chips are unavailable.
 class HomeCategoryRow extends StatelessWidget {
   const HomeCategoryRow({

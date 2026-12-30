@@ -9,7 +9,6 @@ import 'package:fluxtube/core/services/onboarding_interests_service.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 import 'package:fluxtube/presentation/onboarding/interest_picker_sheet.dart';
-import 'package:fluxtube/domain/saved/models/local_store.dart';
 import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/trending/models/newpipe/newpipe_trending_resp.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
@@ -133,11 +132,7 @@ class _ScreenHomeState extends State<ScreenHome> {
     }
   }
 
-  List<HomeChipItem> _buildChips(
-    BuildContext context,
-    S locals,
-    List<LocalStoreVideoInfo> history,
-  ) {
+  List<HomeChipItem> _buildChips(BuildContext context, S locals) {
     final homeChip = HomeChipItem.home(context, locals);
     final seenLabels = <String>{homeChip.label.trim().toLowerCase()};
     final out = <HomeChipItem>[homeChip];
@@ -148,20 +143,12 @@ class _ScreenHomeState extends State<ScreenHome> {
       out.add(chip);
     }
 
-    final topChannels = HomeChipItem.topChannelsFromHistory(history, max: 10);
     if (_ytChips.isNotEmpty) {
-      // MeeTube behavior: YouTube Web's own personalized chips replace the
-      // built-in fallback topics, followed by most-watched channels.
+      // YouTube Web's own personalized chips replace the built-in topics.
       for (final c in _ytChips) {
         addUnique(HomeChipItem.ytChip(title: c.title, token: c.token));
       }
-      for (final ch in topChannels) {
-        addUnique(ch);
-      }
     } else {
-      for (final ch in topChannels) {
-        addUnique(ch);
-      }
       for (final cat in HomeCategory.values) {
         if (cat == HomeCategory.home) continue;
         addUnique(HomeChipItem.topic(context, locals, cat));
@@ -232,42 +219,6 @@ class _ScreenHomeState extends State<ScreenHome> {
           final res = await SmartTubeChannel.getHomeChipFeed(chip.token ?? '');
           videos = res.$1;
           nextPage = res.$2;
-        case HomeChipType.channel:
-          final cid = chip.channelId ?? '';
-          final resp = await NewPipeChannel.getChannel(cid);
-          final chName = resp.name?.trim().isNotEmpty == true
-              ? resp.name
-              : chip.label;
-          final chUrl = 'https://www.youtube.com/channel/${resp.id ?? cid}';
-          videos = (resp.videos ?? const [])
-              .where((v) =>
-                  v.isShort != true && !(v.url?.contains('/shorts/') ?? false))
-              .map(
-                (v) => NewPipeTrendingResp(
-                  url: v.url,
-                  name: v.name,
-                  thumbnailUrl: v.thumbnailUrl,
-                  type: v.type ?? 'STREAM',
-                  uploaderName: (v.uploaderName?.trim().isNotEmpty == true)
-                      ? v.uploaderName
-                      : chName,
-                  uploaderUrl: (v.uploaderUrl?.trim().isNotEmpty == true)
-                      ? v.uploaderUrl
-                      : chUrl,
-                  uploaderAvatarUrl:
-                      (v.uploaderAvatarUrl?.trim().isNotEmpty == true)
-                          ? v.uploaderAvatarUrl
-                          : resp.avatarUrl,
-                  uploaderVerified: v.uploaderVerified ?? resp.isVerified,
-                  duration: v.duration,
-                  viewCount: v.viewCount,
-                  uploadDate: v.uploadDate,
-                  isLive: v.isLive,
-                  isShort: false,
-                  contentAvailability: v.contentAvailability,
-                ),
-              )
-              .toList();
         case HomeChipType.topic:
           final category = chip.category ?? HomeCategory.home;
           tvSignedIn = await SmartTubeChannel.getTvAuthStatus();
@@ -346,23 +297,10 @@ class _ScreenHomeState extends State<ScreenHome> {
             MainNavigationLayout.headerSpacer(context),
             if (isNewPipe) ...[
               AppSpacing.height8,
-              BlocBuilder<SavedBloc, SavedState>(
-                buildWhen: (p, c) =>
-                    !identical(
-                        p.localSavedHistoryVideos, c.localSavedHistoryVideos),
-                builder: (context, savedState) {
-                  final chips = _buildChips(
-                    context,
-                    locals,
-                    savedState.localSavedHistoryVideos,
-                  );
-                  final selectedId = _selectedChip?.id ?? 'home';
-                  return HomeCategoryRow(
-                    chips: chips,
-                    selectedId: selectedId,
-                    onSelected: (chip) => _selectChip(chip, settingsState),
-                  );
-                },
+              HomeCategoryRow(
+                chips: _buildChips(context, locals),
+                selectedId: _selectedChip?.id ?? 'home',
+                onSelected: (chip) => _selectChip(chip, settingsState),
               ),
               AppSpacing.height8,
             ],
@@ -558,18 +496,22 @@ class _ScreenHomeState extends State<ScreenHome> {
                 final video = _kioskVideos[index];
                 final videoId = video.videoId ?? '';
                 final channelId = video.uploaderUrl?.split('/').last ?? '';
-                if (videoId.isEmpty || channelId.isEmpty) {
+                if (videoId.isEmpty) {
                   return const SizedBox.shrink();
                 }
 
-                final matchedSub = subscribeState.subscribedChannels
-                    .where((channel) => channel.id == channelId)
-                    .firstOrNull;
+                final matchedSub = channelId.isEmpty
+                    ? null
+                    : subscribeState.subscribedChannels
+                        .where((channel) => channel.id == channelId)
+                        .firstOrNull;
                 final isSubscribed = matchedSub != null;
                 final effectiveAvatar = (video.uploaderAvatarUrl != null &&
                         video.uploaderAvatarUrl!.trim().isNotEmpty)
                     ? video.uploaderAvatarUrl
                     : matchedSub?.avatarUrl;
+                final routeChannelId =
+                    channelId.isEmpty ? 'unknown' : channelId;
 
                 final card = GestureDetector(
                   key: ValueKey('kiosk_${_selectedChip?.id ?? "home"}_$videoId'),
@@ -589,15 +531,16 @@ class _ScreenHomeState extends State<ScreenHome> {
                         );
                     context.goNamed('watch', pathParameters: {
                       'videoId': videoId,
-                      'channelId': channelId,
+                      'channelId': routeChannelId,
                     });
                   },
                   child: NewPipeTrendingVideoInfoCardWidget(
-                    channelId: channelId,
+                    channelId: routeChannelId,
                     cardInfo: video,
                     avatarUrlOverride: effectiveAvatar,
                     isSubscribed: isSubscribed,
                     onSubscribeTap: () {
+                      if (channelId.isEmpty) return;
                       if (isSubscribed) {
                         context.read<SubscribeBloc>().add(
                               SubscribeEvent.deleteSubscribeInfo(id: channelId),
