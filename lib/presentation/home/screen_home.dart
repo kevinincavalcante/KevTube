@@ -186,8 +186,6 @@ class _ScreenHomeState extends State<ScreenHome> {
               ),
               AppSpacing.height8,
             ],
-            if (_selectedCategory == HomeCategory.home)
-              const ContinueWatchingRow(),
             Expanded(
               child: _selectedCategory != HomeCategory.home
                   ? _buildKioskSection(context, locals)
@@ -618,6 +616,7 @@ class _ScreenHomeState extends State<ScreenHome> {
           trendingState: trendingState,
           locals: locals,
           settingsState: settingsState,
+          header: const ContinueWatchingRow(),
         ),
       ),
     );
@@ -763,17 +762,20 @@ class _ScreenHomeState extends State<ScreenHome> {
       return NewPipeTrendingVideosSection(
         locals: locals,
         state: trendingState,
+        header: const ContinueWatchingRow(),
       );
     } else if (settingsState.ytService == YouTubeServices.invidious.name) {
       return InvidiousTrendingVideosSection(
         locals: locals,
         state: trendingState,
+        header: const ContinueWatchingRow(),
       );
     }
 
     return TrendingVideosSection(
       locals: locals,
       state: trendingState,
+      header: const ContinueWatchingRow(),
     );
   }
 
@@ -796,6 +798,7 @@ class _ScreenHomeState extends State<ScreenHome> {
           trendingState: trendingState,
           locals: locals,
           subscribeState: subscribeState,
+          header: const ContinueWatchingRow(),
         ),
       ),
     );

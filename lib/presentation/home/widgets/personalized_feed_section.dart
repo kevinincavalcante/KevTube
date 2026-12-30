@@ -19,11 +19,13 @@ class PersonalizedFeedSection extends StatefulWidget {
     required this.trendingState,
     required this.locals,
     required this.settingsState,
+    this.header,
   });
 
   final TrendingState trendingState;
   final S locals;
   final SettingsState settingsState;
+  final Widget? header;
 
   @override
   State<PersonalizedFeedSection> createState() =>
@@ -175,87 +177,98 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
 
     _maybeLoadMoreIfNotScrollable();
 
-    return ListView.separated(
+    return CustomScrollView(
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      separatorBuilder: (_, __) => const SizedBox(height: 16),
-      itemCount: videos.length + shimmerRows,
-      itemBuilder: (context, index) {
-        final contentIndex = index;
+      slivers: [
+        if (widget.header != null)
+          SliverToBoxAdapter(child: widget.header!),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          sliver: SliverList.separated(
+            separatorBuilder: (_, __) => const SizedBox(height: 16),
+            itemCount: videos.length + shimmerRows,
+            itemBuilder: (context, index) {
+              final contentIndex = index;
 
-        // Shimmer loading cards at the end
-        if (contentIndex >= videos.length) {
-          return const ShimmerHomeVideoInfoCard();
-        }
+              // Shimmer loading cards at the end
+              if (contentIndex >= videos.length) {
+                return const ShimmerHomeVideoInfoCard();
+              }
 
-        final video = videos[contentIndex];
-        final videoId =
-            video.videoId ?? video.url?.split('v=').last.split('&').first ?? '';
-        final channelId = video.uploaderUrl?.split('/').last ?? '';
+              final video = videos[contentIndex];
+              final videoId = video.videoId ??
+                  video.url?.split('v=').last.split('&').first ??
+                  '';
+              final channelId = video.uploaderUrl?.split('/').last ?? '';
 
-        // Only a missing video id is fatal. TV hero/regular items can carry
-        // no channelId (the engine omits uploaderUrl for those); dropping
-        // them here silently shortened the page. `_openVideo` substitutes a
-        // placeholder segment for the watch route instead.
-        if (videoId.isEmpty) {
-          return const SizedBox.shrink();
-        }
+              // Only a missing video id is fatal. TV hero/regular items can carry
+              // no channelId (the engine omits uploaderUrl for those); dropping
+              // them here silently shortened the page. `_openVideo` substitutes a
+              // placeholder segment for the watch route instead.
+              if (videoId.isEmpty) {
+                return const SizedBox.shrink();
+              }
 
-        return BlocBuilder<SubscribeBloc, SubscribeState>(
-          buildWhen: (p, c) =>
-              !identical(p.subscribedChannels, c.subscribedChannels),
-          builder: (context, subscribeState) {
-            final isSubscribed = channelId.isNotEmpty &&
-                (subscribeState.subscribedChannels
-                        .any((channel) => channel.id == channelId) ||
-                    FutoAccountSyncService.instance
-                        .isChannelSubscribedRemote(channelId));
+              return BlocBuilder<SubscribeBloc, SubscribeState>(
+                buildWhen: (p, c) =>
+                    !identical(p.subscribedChannels, c.subscribedChannels),
+                builder: (context, subscribeState) {
+                  final isSubscribed = channelId.isNotEmpty &&
+                      (subscribeState.subscribedChannels
+                              .any((channel) => channel.id == channelId) ||
+                          FutoAccountSyncService.instance
+                              .isChannelSubscribedRemote(channelId));
 
-            return GestureDetector(
-              key: ValueKey('personalized_$videoId'),
-              onTap: () => _openVideo(context, videoId, channelId, video),
-              child: NewPipeSearchVideoInfoCardWidget(
-                channelId: channelId.isEmpty ? 'unknown' : channelId,
-                cardInfo: video,
-                isSubscribed: isSubscribed,
-                subscribeRowVisible:
-                    channelId.isNotEmpty ||
-                        (video.uploaderName ?? '').trim().isNotEmpty,
-                onSubscribeTap: () {
-                  // No channel id on the card (TV Home tiles without a menu):
-                  // nothing to subscribe to, the button is hidden anyway.
-                  if (channelId.isEmpty || channelId == 'unknown') return;
-                  if (isSubscribed) {
-                    context.read<SubscribeBloc>().add(
-                          SubscribeEvent.deleteSubscribeInfo(id: channelId),
+                  return GestureDetector(
+                    key: ValueKey('personalized_$videoId'),
+                    onTap: () => _openVideo(context, videoId, channelId, video),
+                    child: NewPipeSearchVideoInfoCardWidget(
+                      channelId: channelId.isEmpty ? 'unknown' : channelId,
+                      cardInfo: video,
+                      isSubscribed: isSubscribed,
+                      subscribeRowVisible: channelId.isNotEmpty ||
+                          (video.uploaderName ?? '').trim().isNotEmpty,
+                      onSubscribeTap: () {
+                        // No channel id on the card (TV Home tiles without a menu):
+                        // nothing to subscribe to, the button is hidden anyway.
+                        if (channelId.isEmpty || channelId == 'unknown') return;
+                        if (isSubscribed) {
+                          context.read<SubscribeBloc>().add(
+                                SubscribeEvent.deleteSubscribeInfo(
+                                    id: channelId),
+                              );
+                        } else {
+                          context.read<SubscribeBloc>().add(
+                                SubscribeEvent.addSubscribe(
+                                  channelInfo: Subscribe(
+                                    id: channelId,
+                                    channelName: video.uploaderName ?? '',
+                                    avatarUrl: video.uploaderAvatarUrl,
+                                    isVerified: video.uploaderVerified,
+                                    profileName:
+                                        widget.settingsState.currentProfile,
+                                  ),
+                                  profileName:
+                                      widget.settingsState.currentProfile,
+                                ),
+                              );
+                        }
+                        FutoAccountSyncService.instance.syncSubscribeChannel(
+                          channelId: channelId,
+                          subscribe: !isSubscribed,
+                          ytService: widget.settingsState.ytService,
                         );
-                  } else {
-                    context.read<SubscribeBloc>().add(
-                          SubscribeEvent.addSubscribe(
-                            channelInfo: Subscribe(
-                              id: channelId,
-                              channelName: video.uploaderName ?? '',
-                              avatarUrl: video.uploaderAvatarUrl,
-                              isVerified: video.uploaderVerified,
-                              profileName: widget.settingsState.currentProfile,
-                            ),
-                            profileName: widget.settingsState.currentProfile,
-                          ),
-                        );
-                  }
-                  FutoAccountSyncService.instance.syncSubscribeChannel(
-                    channelId: channelId,
-                    subscribe: !isSubscribed,
-                    ytService: widget.settingsState.ytService,
+                        setState(() {});
+                      },
+                    ),
                   );
-                  setState(() {});
                 },
-              ),
-            );
-          },
-        );
-      },
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }

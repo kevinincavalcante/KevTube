@@ -14,10 +14,12 @@ class NewPipeTrendingVideosSection extends StatefulWidget {
     super.key,
     required this.locals,
     required this.state,
+    this.header,
   });
 
   final S locals;
   final TrendingState state;
+  final Widget? header;
 
   @override
   State<NewPipeTrendingVideosSection> createState() =>
@@ -68,73 +70,80 @@ class _NewPipeTrendingVideosSectionState
       buildWhen: (previous, current) =>
           previous.subscribedChannels != current.subscribedChannels,
       builder: (context, subscribeState) {
-        return ListView.separated(
+        return CustomScrollView(
           controller: _scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
           scrollCacheExtent: const ScrollCacheExtent.pixels(500),
-          separatorBuilder: (context, index) => kHeightBox10,
-          itemBuilder: (context, index) {
-            // Show loading indicator at the end
-            if (index >= itemCount) {
-              return _buildLoadingIndicator(hasMore, isLoading);
-            }
+          slivers: [
+            if (widget.header != null)
+              SliverToBoxAdapter(child: widget.header!),
+            SliverList.separated(
+              separatorBuilder: (context, index) => kHeightBox10,
+              itemBuilder: (context, index) {
+                // Show loading indicator at the end
+                if (index >= itemCount) {
+                  return _buildLoadingIndicator(hasMore, isLoading);
+                }
 
-            final trending = widget.state.newPipeTrendingResult[index];
-            final String? videoId = trending.videoId;
+                final trending = widget.state.newPipeTrendingResult[index];
+                final String? videoId = trending.videoId;
 
-            if (videoId == null || videoId.isEmpty) {
-              return const SizedBox.shrink();
-            }
+                if (videoId == null || videoId.isEmpty) {
+                  return const SizedBox.shrink();
+                }
 
-            final String channelId =
-                trending.uploaderUrl?.split("/").last ?? '';
+                final String channelId =
+                    trending.uploaderUrl?.split("/").last ?? '';
 
-            if (channelId.isEmpty) {
-              return const SizedBox.shrink();
-            }
+                if (channelId.isEmpty) {
+                  return const SizedBox.shrink();
+                }
 
-            final bool isSubscribed = subscribeState.subscribedChannels
-                .any((channel) => channel.id == channelId);
-            return GestureDetector(
-              key: ValueKey('trending_$videoId'),
-              onTap: () {
-                BlocProvider.of<WatchBloc>(context).add(
-                    WatchEvent.setSelectedVideoBasicDetails(
-                        details: VideoBasicInfo(
-                            id: videoId,
-                            title: trending.name,
-                            thumbnailUrl: trending.thumbnailUrl,
-                            channelName: trending.uploaderName,
-                            channelThumbnailUrl: trending.uploaderAvatarUrl,
-                            channelId: channelId,
-                            uploaderVerified: trending.uploaderVerified)));
-                context.goNamed('watch', pathParameters: {
-                  'videoId': videoId,
-                  'channelId': channelId,
-                });
+                final bool isSubscribed = subscribeState.subscribedChannels
+                    .any((channel) => channel.id == channelId);
+                return GestureDetector(
+                  key: ValueKey('trending_$videoId'),
+                  onTap: () {
+                    BlocProvider.of<WatchBloc>(context).add(
+                        WatchEvent.setSelectedVideoBasicDetails(
+                            details: VideoBasicInfo(
+                                id: videoId,
+                                title: trending.name,
+                                thumbnailUrl: trending.thumbnailUrl,
+                                channelName: trending.uploaderName,
+                                channelThumbnailUrl: trending.uploaderAvatarUrl,
+                                channelId: channelId,
+                                uploaderVerified: trending.uploaderVerified)));
+                    context.goNamed('watch', pathParameters: {
+                      'videoId': videoId,
+                      'channelId': channelId,
+                    });
+                  },
+                  child: NewPipeTrendingVideoInfoCardWidget(
+                    channelId: channelId,
+                    cardInfo: trending,
+                    isSubscribed: isSubscribed,
+                    onSubscribeTap: () {
+                      if (isSubscribed) {
+                        BlocProvider.of<SubscribeBloc>(context).add(
+                            SubscribeEvent.deleteSubscribeInfo(id: channelId));
+                      } else {
+                        BlocProvider.of<SubscribeBloc>(context).add(
+                            SubscribeEvent.addSubscribe(
+                                channelInfo: Subscribe(
+                                    id: channelId,
+                                    channelName: trending.uploaderName ??
+                                        widget.locals.noUploaderName,
+                                    isVerified:
+                                        trending.uploaderVerified ?? false)));
+                      }
+                    },
+                  ),
+                );
               },
-              child: NewPipeTrendingVideoInfoCardWidget(
-                channelId: channelId,
-                cardInfo: trending,
-                isSubscribed: isSubscribed,
-                onSubscribeTap: () {
-                  if (isSubscribed) {
-                    BlocProvider.of<SubscribeBloc>(context)
-                        .add(SubscribeEvent.deleteSubscribeInfo(id: channelId));
-                  } else {
-                    BlocProvider.of<SubscribeBloc>(context).add(
-                        SubscribeEvent.addSubscribe(
-                            channelInfo: Subscribe(
-                                id: channelId,
-                                channelName: trending.uploaderName ??
-                                    widget.locals.noUploaderName,
-                                isVerified:
-                                    trending.uploaderVerified ?? false)));
-                  }
-                },
-              ),
-            );
-          },
-          itemCount: hasMore ? itemCount + 1 : itemCount,
+              itemCount: hasMore ? itemCount + 1 : itemCount,
+            ),
+          ],
         );
       },
     );

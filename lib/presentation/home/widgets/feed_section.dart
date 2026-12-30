@@ -14,11 +14,13 @@ class FeedVideoSection extends StatefulWidget {
     required this.locals,
     required this.trendingState,
     required this.subscribeState,
+    this.header,
   });
 
   final S locals;
   final TrendingState trendingState;
   final SubscribeState subscribeState;
+  final Widget? header;
 
   @override
   State<FeedVideoSection> createState() => _FeedVideoSectionState();
@@ -62,33 +64,42 @@ class _FeedVideoSectionState extends State<FeedVideoSection> {
     final hasMore = displayCount < totalCount;
     final isLoading = widget.trendingState.isLoadingMoreFeed;
 
-    return ListView.separated(
+    return CustomScrollView(
       controller: _scrollController,
+      physics: const AlwaysScrollableScrollPhysics(),
       scrollCacheExtent: const ScrollCacheExtent.pixels(500),
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      separatorBuilder: (context, index) => const SizedBox(height: 16),
-      itemBuilder: (context, index) {
-        if (index >= listCount) {
-          return _buildLoadingIndicator(hasMore, isLoading);
-        }
+      slivers: [
+        if (widget.header != null)
+          SliverToBoxAdapter(child: widget.header!),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          sliver: SliverList.separated(
+            separatorBuilder: (context, index) => const SizedBox(height: 16),
+            itemBuilder: (context, index) {
+              if (index >= listCount) {
+                return _buildLoadingIndicator(hasMore, isLoading);
+              }
 
-        final feed = widget.trendingState.feedResult[index];
-        final String videoId = feed.url!.split('=').last;
-        final String channelId = feed.uploaderUrl?.split("/").last ?? '';
-        final bool isSubscribed = widget.subscribeState.subscribedChannels
-            .any((channel) => channel.id == channelId);
-        return HomeVideoInfoCardWidget(
-          key: ValueKey('feed_$videoId'),
-          channelId: channelId,
-          cardInfo: feed,
-          isSubscribed: isSubscribed,
-          index: index,
-          onTap: () => _openVideo(context, videoId, channelId, feed),
-          onSubscribeTap: () => onSubscribeTapped(
-              context, isSubscribed, channelId, feed, widget.locals),
-        );
-      },
-      itemCount: listCount + (hasMore ? 1 : 0),
+              final feed = widget.trendingState.feedResult[index];
+              final String videoId = feed.url!.split('=').last;
+              final String channelId = feed.uploaderUrl?.split("/").last ?? '';
+              final bool isSubscribed = widget.subscribeState.subscribedChannels
+                  .any((channel) => channel.id == channelId);
+              return HomeVideoInfoCardWidget(
+                key: ValueKey('feed_$videoId'),
+                channelId: channelId,
+                cardInfo: feed,
+                isSubscribed: isSubscribed,
+                index: index,
+                onTap: () => _openVideo(context, videoId, channelId, feed),
+                onSubscribeTap: () => onSubscribeTapped(
+                    context, isSubscribed, channelId, feed, widget.locals),
+              );
+            },
+            itemCount: listCount + (hasMore ? 1 : 0),
+          ),
+        ),
+      ],
     );
   }
 

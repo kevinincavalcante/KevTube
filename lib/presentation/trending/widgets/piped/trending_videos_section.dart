@@ -14,10 +14,12 @@ class TrendingVideosSection extends StatefulWidget {
     super.key,
     required this.locals,
     required this.state,
+    this.header,
   });
 
   final S locals;
   final TrendingState state;
+  final Widget? header;
 
   @override
   State<TrendingVideosSection> createState() => _TrendingVideosSectionState();
@@ -66,72 +68,79 @@ class _TrendingVideosSectionState extends State<TrendingVideosSection> {
       buildWhen: (previous, current) =>
           previous.subscribedChannels != current.subscribedChannels,
       builder: (context, subscribeState) {
-        return ListView.separated(
+        return CustomScrollView(
           controller: _scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
           scrollCacheExtent: const ScrollCacheExtent.pixels(500),
-          separatorBuilder: (context, index) => kHeightBox10,
-          itemBuilder: (context, index) {
-            // Show loading indicator at the end
-            if (index >= itemCount) {
-              return _buildLoadingIndicator(hasMore, isLoading);
-            }
-
-            final trending = widget.state.trendingResult[index];
-            final String videoId = trending.url?.split('=').last ?? '';
-
-            if (videoId.isEmpty) {
-              return const SizedBox.shrink();
-            }
-
-            final String channelId =
-                trending.uploaderUrl?.split("/").last ?? '';
-
-            if (channelId.isEmpty) {
-              return const SizedBox.shrink();
-            }
-
-            final bool isSubscribed = subscribeState.subscribedChannels
-                .any((channel) => channel.id == channelId);
-            return HomeVideoInfoCardWidget(
-              key: ValueKey('trending_$videoId'),
-              channelId: channelId,
-              cardInfo: trending,
-              isSubscribed: isSubscribed,
-              index: index,
-              onTap: () {
-                BlocProvider.of<WatchBloc>(context).add(
-                    WatchEvent.setSelectedVideoBasicDetails(
-                        details: VideoBasicInfo(
-                            id: videoId,
-                            title: trending.title,
-                            thumbnailUrl: trending.thumbnail,
-                            channelName: trending.uploaderName,
-                            channelThumbnailUrl: trending.uploaderAvatar,
-                            channelId: channelId,
-                            uploaderVerified: trending.uploaderVerified)));
-                context.goNamed('watch', pathParameters: {
-                  'videoId': videoId,
-                  'channelId': channelId,
-                });
-              },
-              onSubscribeTap: () {
-                if (isSubscribed) {
-                  BlocProvider.of<SubscribeBloc>(context)
-                      .add(SubscribeEvent.deleteSubscribeInfo(id: channelId));
-                } else {
-                  BlocProvider.of<SubscribeBloc>(context).add(
-                      SubscribeEvent.addSubscribe(
-                          channelInfo: Subscribe(
-                              id: channelId,
-                              channelName: trending.uploaderName ??
-                                  widget.locals.noUploaderName,
-                              isVerified:
-                                  trending.uploaderVerified ?? false)));
+          slivers: [
+            if (widget.header != null)
+              SliverToBoxAdapter(child: widget.header!),
+            SliverList.separated(
+              separatorBuilder: (context, index) => kHeightBox10,
+              itemBuilder: (context, index) {
+                // Show loading indicator at the end
+                if (index >= itemCount) {
+                  return _buildLoadingIndicator(hasMore, isLoading);
                 }
+
+                final trending = widget.state.trendingResult[index];
+                final String videoId = trending.url?.split('=').last ?? '';
+
+                if (videoId.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+
+                final String channelId =
+                    trending.uploaderUrl?.split("/").last ?? '';
+
+                if (channelId.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+
+                final bool isSubscribed = subscribeState.subscribedChannels
+                    .any((channel) => channel.id == channelId);
+                return HomeVideoInfoCardWidget(
+                  key: ValueKey('trending_$videoId'),
+                  channelId: channelId,
+                  cardInfo: trending,
+                  isSubscribed: isSubscribed,
+                  index: index,
+                  onTap: () {
+                    BlocProvider.of<WatchBloc>(context).add(
+                        WatchEvent.setSelectedVideoBasicDetails(
+                            details: VideoBasicInfo(
+                                id: videoId,
+                                title: trending.title,
+                                thumbnailUrl: trending.thumbnail,
+                                channelName: trending.uploaderName,
+                                channelThumbnailUrl: trending.uploaderAvatar,
+                                channelId: channelId,
+                                uploaderVerified: trending.uploaderVerified)));
+                    context.goNamed('watch', pathParameters: {
+                      'videoId': videoId,
+                      'channelId': channelId,
+                    });
+                  },
+                  onSubscribeTap: () {
+                    if (isSubscribed) {
+                      BlocProvider.of<SubscribeBloc>(context).add(
+                          SubscribeEvent.deleteSubscribeInfo(id: channelId));
+                    } else {
+                      BlocProvider.of<SubscribeBloc>(context).add(
+                          SubscribeEvent.addSubscribe(
+                              channelInfo: Subscribe(
+                                  id: channelId,
+                                  channelName: trending.uploaderName ??
+                                      widget.locals.noUploaderName,
+                                  isVerified:
+                                      trending.uploaderVerified ?? false)));
+                    }
+                  },
+                );
               },
-            );
-          },
-          itemCount: hasMore ? itemCount + 1 : itemCount,
+              itemCount: hasMore ? itemCount + 1 : itemCount,
+            ),
+          ],
         );
       },
     );

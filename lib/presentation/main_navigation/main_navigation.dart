@@ -244,17 +244,20 @@ class MainNavigationState extends State<MainNavigation> {
                                   child: ValueListenableBuilder<bool>(
                                     valueListenable: headerVisibleNotifier,
                                     builder: (context, visible, child) =>
-                                        AnimatedSlide(
-                                      offset: visible
-                                          ? Offset.zero
-                                          : const Offset(0, -1),
-                                      duration: AppAnimations.medium,
-                                      curve: AppAnimations.defaultCurve,
-                                      child: AnimatedOpacity(
-                                        opacity: visible ? 1 : 0,
+                                        IgnorePointer(
+                                      ignoring: !visible,
+                                      child: AnimatedSlide(
+                                        offset: visible
+                                            ? Offset.zero
+                                            : const Offset(0, -1),
                                         duration: AppAnimations.medium,
                                         curve: AppAnimations.defaultCurve,
-                                        child: child,
+                                        child: AnimatedOpacity(
+                                          opacity: visible ? 1 : 0,
+                                          duration: AppAnimations.medium,
+                                          curve: AppAnimations.defaultCurve,
+                                          child: child,
+                                        ),
                                       ),
                                     ),
                                     child: Stack(
@@ -274,25 +277,63 @@ class MainNavigationState extends State<MainNavigation> {
                                   left: 0,
                                   right: 0,
                                   bottom: 0,
-                                  child: KevBottomScrim(
-                                    height: MediaQuery.paddingOf(context)
-                                            .bottom +
-                                        96,
+                                  child: ValueListenableBuilder<bool>(
+                                    valueListenable: headerVisibleNotifier,
+                                    builder: (context, visible, child) =>
+                                        IgnorePointer(
+                                      child: AnimatedOpacity(
+                                        opacity: visible ? 1 : 0,
+                                        duration: AppAnimations.medium,
+                                        curve: AppAnimations.defaultCurve,
+                                        child: child,
+                                      ),
+                                    ),
+                                    child: KevBottomScrim(
+                                      height: MediaQuery.paddingOf(context)
+                                              .bottom +
+                                          96,
+                                    ),
                                   ),
                                 ),
                               Align(
                                 alignment: Alignment.bottomCenter,
-                                child: Padding(
-                                  padding: EdgeInsets.only(
-                                    bottom:
-                                        MediaQuery.paddingOf(context).bottom +
-                                            14,
-                                  ),
-                                  child: KevDock(
-                                    items: items,
-                                    currentIndex: safeIndex,
-                                    accent: KevDockAccent.video,
-                                    onTap: (i) => indexChangeNotifier.value = i,
+                                child: ValueListenableBuilder<bool>(
+                                  valueListenable: headerVisibleNotifier,
+                                  builder: (context, visible, child) {
+                                    // Shorts uses vertical swipe to change videos,
+                                    // not a scrollable feed — keep the dock visible.
+                                    final showDock =
+                                        visible || safeIndex == _shortsIndex;
+                                    return IgnorePointer(
+                                      ignoring: !showDock,
+                                      child: AnimatedSlide(
+                                        offset: showDock
+                                            ? Offset.zero
+                                            : const Offset(0, 1),
+                                        duration: AppAnimations.medium,
+                                        curve: AppAnimations.defaultCurve,
+                                        child: AnimatedOpacity(
+                                          opacity: showDock ? 1 : 0,
+                                          duration: AppAnimations.medium,
+                                          curve: AppAnimations.defaultCurve,
+                                          child: child,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  child: Padding(
+                                    padding: EdgeInsets.only(
+                                      bottom:
+                                          MediaQuery.paddingOf(context).bottom +
+                                              14,
+                                    ),
+                                    child: KevDock(
+                                      items: items,
+                                      currentIndex: safeIndex,
+                                      accent: KevDockAccent.video,
+                                      onTap: (i) =>
+                                          indexChangeNotifier.value = i,
+                                    ),
                                   ),
                                 ),
                               ),
