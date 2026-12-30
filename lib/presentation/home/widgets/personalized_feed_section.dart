@@ -1,9 +1,6 @@
-import 'package:fluxtube/widgets/thumbnail_image.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/application.dart';
-import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/enums.dart';
 import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/domain/search/models/newpipe/newpipe_search_resp.dart';
@@ -11,11 +8,11 @@ import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/presentation/search/widgets/newpipe/home_video_info_card_widget.dart';
-import 'package:fluxtube/presentation/shorts/screen_shorts.dart';
 import 'package:fluxtube/widgets/shimmers/shimmer_home_video_card.dart';
 import 'package:go_router/go_router.dart';
 
-/// Personalized home feed with mixed content (videos and shorts)
+/// Personalized home feed (long-form videos only; Shorts live in their dock tab
+/// and in search results).
 class PersonalizedFeedSection extends StatefulWidget {
   const PersonalizedFeedSection({
     super.key,
@@ -166,19 +163,13 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
       );
     }
 
-    // Separate shorts and videos for mixed layout
-    final shorts = <NewPipeSearchItem>[];
-    final videos = <NewPipeSearchItem>[];
+    // Keep the Home feed strictly long-form: Shorts already have a dedicated
+    // dock tab and remain available in search results.
+    final videos = items
+        .where((item) =>
+            item.isShort != true && !(item.url?.contains('/shorts/') ?? false))
+        .toList();
 
-    for (final item in items) {
-      if (item.isShort == true) {
-        shorts.add(item);
-      } else {
-        videos.add(item);
-      }
-    }
-
-    final shortsRow = shorts.isNotEmpty ? 1 : 0;
     final shimmerRows =
         widget.trendingState.isLoadingMorePersonalizedFeed ? 2 : 0;
 
@@ -189,20 +180,12 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(vertical: 8),
       separatorBuilder: (_, __) => const SizedBox(height: 16),
-      itemCount: videos.length + shortsRow + shimmerRows,
+      itemCount: videos.length + shimmerRows,
       itemBuilder: (context, index) {
         final contentIndex = index;
 
-        // Shorts shelf gets its own row right after the video cards.
-        if (shortsRow == 1 && contentIndex == videos.length) {
-          return _ShortsSection(
-            shorts: shorts.take(10).toList(),
-            locals: widget.locals,
-          );
-        }
-
         // Shimmer loading cards at the end
-        if (contentIndex >= videos.length + shortsRow) {
+        if (contentIndex >= videos.length) {
           return const ShimmerHomeVideoInfoCard();
         }
 
@@ -274,243 +257,5 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
         );
       },
     );
-  }
-}
-
-/// Horizontal shorts section
-class _ShortsSection extends StatelessWidget {
-  const _ShortsSection({
-    required this.shorts,
-    required this.locals,
-  });
-
-  final List<NewPipeSearchItem> shorts;
-  final S locals;
-
-  @override
-  Widget build(BuildContext context) {
-    if (shorts.isEmpty) return const SizedBox.shrink();
-
-    // Convert NewPipeSearchItem to ShortItem. Shorts URLs are
-    // /shorts/<id>, so `split('v=')` would hand the whole URL to the
-    // shorts player as an id.
-    final shortItems = shorts.map((s) {
-      final url = s.url ?? '';
-      final videoId = url.contains('/shorts/')
-          ? url.split('/shorts/').last.split('?').first.split('/').first
-          : s.videoId ?? url.split('v=').last.split('&').first;
-      return ShortItem(
-        id: videoId,
-        title: s.name,
-        thumbnailUrl: s.thumbnailUrl,
-        uploaderName: s.uploaderName,
-        uploaderAvatar: s.uploaderAvatarUrl,
-        uploaderId: s.uploaderUrl?.split('/').last,
-        viewCount: s.viewCount,
-        duration: s.duration,
-        uploaderVerified: s.uploaderVerified,
-      );
-    }).toList();
-
-    final theme = Theme.of(context);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Header
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.lg,
-            vertical: AppSpacing.sm,
-          ),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primaryContainer,
-                  borderRadius: AppRadius.borderSm,
-                ),
-                child: Icon(
-                  CupertinoIcons.play_rectangle_fill,
-                  color: theme.colorScheme.onPrimaryContainer,
-                  size: 18,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                locals.shorts,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
-          ),
-        ),
-
-        // Horizontal shorts list
-        SizedBox(
-          height: 200,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-            itemCount: shortItems.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 10),
-            itemBuilder: (context, index) {
-              final short = shortItems[index];
-              return _ShortCard(
-                short: short,
-                onTap: () => _openShorts(context, shortItems, index),
-              );
-            },
-          ),
-        ),
-        AppSpacing.height12,
-      ],
-    );
-  }
-
-  void _openShorts(
-      BuildContext context, List<ShortItem> shortItems, int index) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => ScreenShorts(
-          shorts: shortItems,
-          initialIndex: index,
-        ),
-      ),
-    );
-  }
-}
-
-/// Individual short card matching search result design
-class _ShortCard extends StatelessWidget {
-  const _ShortCard({
-    required this.short,
-    required this.onTap,
-  });
-
-  final ShortItem short;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 120,
-        height: 200,
-        decoration: BoxDecoration(
-          borderRadius: AppRadius.borderMd,
-          boxShadow: [
-            BoxShadow(
-              color: theme.colorScheme.scrim.withValues(alpha: 0.1),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: AppRadius.borderMd,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // Thumbnail
-              if (short.thumbnailUrl != null)
-                ThumbnailImage.small(
-                  url: short.thumbnailUrl!,
-                  fit: BoxFit.cover,
-                  errorWidget: (_, __, ___) => ColoredBox(
-                    color: theme.colorScheme.surfaceContainerHigh,
-                    child: Icon(
-                      Icons.video_library,
-                      size: 40,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                )
-              else
-                ColoredBox(
-                  color: theme.colorScheme.surfaceContainerHigh,
-                  child: Icon(
-                    Icons.video_library,
-                    size: 40,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-
-              // Gradient overlay for text readability
-              Positioned(
-                bottom: 0,
-                left: 0,
-                right: 0,
-                child: Container(
-                  height: 60,
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.bottomCenter,
-                      end: Alignment.topCenter,
-                      colors: [
-                        theme.colorScheme.scrim.withValues(alpha: 0.7),
-                        Colors.transparent,
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-
-              // View count
-              if (short.viewCount != null)
-                Positioned(
-                  bottom: 8,
-                  left: 8,
-                  right: 8,
-                  child: Text(
-                    _formatViews(short.viewCount!),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onPrimary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-
-              // Shorts icon indicator
-              Positioned(
-                top: 8,
-                right: 8,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.scrim.withValues(alpha: 0.6),
-                    borderRadius: AppRadius.borderXs,
-                  ),
-                  child: const Icon(
-                    CupertinoIcons.play_rectangle_fill,
-                    size: 14,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _formatViews(int views) {
-    if (views >= 1000000) {
-      return '${(views / 1000000).toStringAsFixed(1)}M views';
-    } else if (views >= 1000) {
-      return '${(views / 1000).toStringAsFixed(1)}K views';
-    }
-    return '$views views';
   }
 }
