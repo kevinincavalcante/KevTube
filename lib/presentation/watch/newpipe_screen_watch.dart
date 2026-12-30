@@ -530,7 +530,15 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                 Expanded(
                                   child: state.isTapComments
                                       ? (watchInfo.isLive == true
-                                          ? LiveChatPanel(videoId: widget.id)
+                                          ? LiveChatPanel(
+                                              videoId: widget.id,
+                                              onClose: () => context
+                                                  .read<WatchBloc>()
+                                                  .add(WatchEvent
+                                                      .getNewPipeComments(
+                                                    id: widget.id,
+                                                  )),
+                                            )
                                           : NewPipeCommentSection(
                                               videoId: widget.id,
                                               state: state,

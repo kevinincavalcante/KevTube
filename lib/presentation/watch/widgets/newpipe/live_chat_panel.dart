@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:fluxtube/core/kev_theme.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_live_chat_resp.dart';
@@ -120,9 +121,10 @@ LiveChatStrings liveChatStringsFor(String languageCode) =>
 /// messages is out of scope for this iteration (requires a signed-in
 /// SmartTube session).
 class LiveChatPanel extends StatefulWidget {
-  const LiveChatPanel({super.key, required this.videoId});
+  const LiveChatPanel({super.key, required this.videoId, this.onClose});
 
   final String videoId;
+  final VoidCallback? onClose;
 
   @override
   State<LiveChatPanel> createState() => _LiveChatPanelState();
@@ -452,21 +454,43 @@ class _LiveChatPanelState extends State<LiveChatPanel> {
       );
     }
 
-    // Keep composer pinned at the TOP so it is always visible without
-    // scrolling past the video info + chat feed, and size the panel to fit
-    // comfortably below the player on typical phone screens.
-    final panelHeight =
-        (MediaQuery.sizeOf(context).height * 0.44).clamp(280.0, 420.0);
-
-    return SizedBox(
-      height: panelHeight,
-      child: Column(
-        children: [
-          _buildComposer(),
-          const Divider(height: 1, color: KevTheme.borderSubtle),
-          Expanded(child: body),
-        ],
-      ),
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 4, 4),
+          child: Row(
+            children: [
+              Icon(
+                Icons.chat_bubble_outline_rounded,
+                size: 16,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                strings.liveChat,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const Spacer(),
+              if (widget.onClose != null)
+                IconButton(
+                  onPressed: widget.onClose,
+                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    CupertinoIcons.xmark,
+                    size: 18,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        _buildComposer(),
+        const Divider(height: 1, color: KevTheme.borderSubtle),
+        Expanded(child: body),
+      ],
     );
   }
 }
