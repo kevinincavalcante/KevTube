@@ -9,6 +9,7 @@ import 'package:fluxtube/core/services/onboarding_interests_service.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
 import 'package:fluxtube/presentation/onboarding/interest_picker_sheet.dart';
+import 'package:fluxtube/domain/saved/models/local_store.dart';
 import 'package:fluxtube/domain/subscribes/models/subscribe.dart';
 import 'package:fluxtube/domain/trending/models/newpipe/newpipe_trending_resp.dart';
 import 'package:fluxtube/domain/watch/models/basic_info.dart';
@@ -38,21 +39,135 @@ class _ScreenHomeState extends State<ScreenHome> {
   /// category's videos, fetched directly (kiosks are a NewPipeExtractor-only
   /// concept, so this bypasses `TrendingBloc` entirely rather than
   /// stretching its Piped/Invidious-shaped state to fit).
-  HomeCategory _selectedCategory = HomeCategory.home;
+  HomeChipItem? _selectedChip;
+  HomeCategory get _selectedCategory =>
+      _selectedChip?.type == HomeChipType.topic
+          ? (_selectedChip?.category ?? HomeCategory.home)
+          : HomeCategory.home;
+  List<({String title, String token})> _ytChips = const [];
+  bool _ytChipsLoaded = false;
   bool _kioskLoading = false;
+  bool _chipLoadingMore = false;
+  String? _chipNextPage;
   Object? _kioskError;
   List<NewPipeTrendingResp> _kioskVideos = [];
   int _subscribedLiveCount = 0;
   bool _tvSignedIn = false;
   bool _onboardingChecked = false;
+  int _chipRequestId = 0;
+  final ScrollController _chipScrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _chipScrollController.addListener(_onChipScroll);
+  }
+
+  @override
+  void dispose() {
+    _chipScrollController.removeListener(_onChipScroll);
+    _chipScrollController.dispose();
+    super.dispose();
+  }
+
+  void _onChipScroll() {
+    if (_chipLoadingMore || _chipNextPage == null) return;
+    if (_selectedChip?.type != HomeChipType.ytChip) return;
+    if (!_chipScrollController.hasClients) return;
+    final pos = _chipScrollController.position;
+    if (pos.pixels >= pos.maxScrollExtent * 0.8) {
+      _loadMoreYtChipFeed();
+    }
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!_onboardingChecked) {
       _onboardingChecked = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowOnboarding());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _maybeShowOnboarding();
+        _loadYtHomeChips();
+      });
     }
+  }
+
+  Future<void> _loadYtHomeChips({bool force = false}) async {
+    if (!mounted) return;
+    if (_ytChipsLoaded && !force) return;
+    final settingsState = context.read<SettingsBloc>().state;
+    if (!isOnDeviceYouTubeService(settingsState.ytService)) return;
+    _ytChipsLoaded = true;
+    final chips = await SmartTubeChannel.getHomeChips();
+    if (!mounted) return;
+    setState(() {
+      _ytChips = chips;
+    });
+  }
+
+  Future<void> _loadMoreYtChipFeed() async {
+    final token = _chipNextPage;
+    final chip = _selectedChip;
+    if (token == null || token.isEmpty || chip?.type != HomeChipType.ytChip) {
+      return;
+    }
+    final reqId = _chipRequestId;
+    setState(() => _chipLoadingMore = true);
+    try {
+      final (more, next) = await SmartTubeChannel.getHomeChipFeed(token);
+      if (!mounted || reqId != _chipRequestId) return;
+      final seen = _kioskVideos.map((v) => v.videoId ?? '').toSet();
+      final deduped = more.where((v) {
+        final id = v.videoId ?? '';
+        return id.isNotEmpty && seen.add(id);
+      });
+      setState(() {
+        _kioskVideos = [..._kioskVideos, ...deduped];
+        _chipNextPage = next;
+        _chipLoadingMore = false;
+      });
+    } catch (e) {
+      debugPrint('[HomeChip] loadMore failed: $e');
+      if (!mounted || reqId != _chipRequestId) return;
+      setState(() => _chipLoadingMore = false);
+    }
+  }
+
+  List<HomeChipItem> _buildChips(
+    BuildContext context,
+    S locals,
+    List<LocalStoreVideoInfo> history,
+  ) {
+    final homeChip = HomeChipItem.home(context, locals);
+    final seenLabels = <String>{homeChip.label.trim().toLowerCase()};
+    final out = <HomeChipItem>[homeChip];
+
+    void addUnique(HomeChipItem chip) {
+      final key = chip.label.trim().toLowerCase();
+      if (key.isEmpty || !seenLabels.add(key)) return;
+      out.add(chip);
+    }
+
+    final topChannels = HomeChipItem.topChannelsFromHistory(history, max: 10);
+    if (_ytChips.isNotEmpty) {
+      // MeeTube behavior: YouTube Web's own personalized chips replace the
+      // built-in fallback topics, followed by most-watched channels.
+      for (final c in _ytChips) {
+        addUnique(HomeChipItem.ytChip(title: c.title, token: c.token));
+      }
+      for (final ch in topChannels) {
+        addUnique(ch);
+      }
+    } else {
+      for (final ch in topChannels) {
+        addUnique(ch);
+      }
+      for (final cat in HomeCategory.values) {
+        if (cat == HomeCategory.home) continue;
+        addUnique(HomeChipItem.topic(context, locals, cat));
+      }
+    }
+    return out;
   }
 
   Future<void> _maybeShowOnboarding() async {
@@ -75,75 +190,128 @@ class _ScreenHomeState extends State<ScreenHome> {
     }
   }
 
-  Future<void> _selectCategory(
-    HomeCategory category,
+  Future<void> _selectChip(
+    HomeChipItem chip,
     SettingsState settingsState,
   ) async {
-    if (category == HomeCategory.home) {
+    final reqId = ++_chipRequestId;
+    if (chip.isHome) {
       setState(() {
-        _selectedCategory = category;
+        _selectedChip = null;
         _kioskError = null;
+        _chipNextPage = null;
+        _chipLoadingMore = false;
       });
       return;
     }
 
     setState(() {
-      _selectedCategory = category;
+      _selectedChip = chip;
       _kioskLoading = true;
+      _chipLoadingMore = false;
+      _chipNextPage = null;
       _kioskError = null;
-      // Without this, the previous category's videos were still sitting in
-      // _kioskVideos, so the "loading" check below (`_kioskVideos.isEmpty`)
-      // was false and the old list stayed on screen — no spinner, and it
-      // looked like the tap did nothing until the new data landed.
       _kioskVideos = [];
       _subscribedLiveCount = 0;
     });
 
+    if (_chipScrollController.hasClients) {
+      _chipScrollController.jumpTo(0);
+    }
+
     try {
       List<NewPipeTrendingResp> videos = const [];
       int subLiveCount = 0;
-      final tvSignedIn = await SmartTubeChannel.getTvAuthStatus();
+      bool tvSignedIn = _tvSignedIn;
+      String? nextPage;
 
-      // Prefer authenticated YouTube TV OAuth2 topic feeds (matching MeeTube's
-      // BrowseService2 FEtopics_live / FEtopics_gaming / FEtopics_news) so the
-      // Live/News/Gaming tabs reflect the user's account instead of an
-      // anonymous region-only kiosk.
-      if (category.tvBrowseId != null && tvSignedIn) {
-        try {
-          final tvRes = await SmartTubeChannel.getTvTopicFeed(
-            browseId: category.tvBrowseId!,
-            includeSubscribedLive: category == HomeCategory.live,
-          );
-          videos = tvRes.videos;
-          subLiveCount = tvRes.subscribedLiveCount;
-          debugPrint(
-            '[HomeCategory] TV feed ${category.tvBrowseId} OK: ${videos.length} videos (subLive=$subLiveCount)',
-          );
-        } catch (e) {
-          debugPrint(
-            '[HomeCategory] TV feed failed for ${category.name} (${category.tvBrowseId}): $e',
-          );
-        }
+      switch (chip.type) {
+        case HomeChipType.home:
+          return;
+        case HomeChipType.ytChip:
+          final res = await SmartTubeChannel.getHomeChipFeed(chip.token ?? '');
+          videos = res.$1;
+          nextPage = res.$2;
+        case HomeChipType.channel:
+          final cid = chip.channelId ?? '';
+          final resp = await NewPipeChannel.getChannel(cid);
+          final chName = resp.name?.trim().isNotEmpty == true
+              ? resp.name
+              : chip.label;
+          final chUrl = 'https://www.youtube.com/channel/${resp.id ?? cid}';
+          videos = (resp.videos ?? const [])
+              .where((v) =>
+                  v.isShort != true && !(v.url?.contains('/shorts/') ?? false))
+              .map(
+                (v) => NewPipeTrendingResp(
+                  url: v.url,
+                  name: v.name,
+                  thumbnailUrl: v.thumbnailUrl,
+                  type: v.type ?? 'STREAM',
+                  uploaderName: (v.uploaderName?.trim().isNotEmpty == true)
+                      ? v.uploaderName
+                      : chName,
+                  uploaderUrl: (v.uploaderUrl?.trim().isNotEmpty == true)
+                      ? v.uploaderUrl
+                      : chUrl,
+                  uploaderAvatarUrl:
+                      (v.uploaderAvatarUrl?.trim().isNotEmpty == true)
+                          ? v.uploaderAvatarUrl
+                          : resp.avatarUrl,
+                  uploaderVerified: v.uploaderVerified ?? resp.isVerified,
+                  duration: v.duration,
+                  viewCount: v.viewCount,
+                  uploadDate: v.uploadDate,
+                  isLive: v.isLive,
+                  isShort: false,
+                  contentAvailability: v.contentAvailability,
+                ),
+              )
+              .toList();
+        case HomeChipType.topic:
+          final category = chip.category ?? HomeCategory.home;
+          tvSignedIn = await SmartTubeChannel.getTvAuthStatus();
+          // Prefer authenticated YouTube TV OAuth2 topic feeds (matching
+          // MeeTube's BrowseService2 FEtopics_live / FEtopics_gaming /
+          // FEtopics_news) so the Live/News/Gaming tabs reflect the user's
+          // account instead of an anonymous region-only kiosk.
+          if (category.tvBrowseId != null && tvSignedIn) {
+            try {
+              final tvRes = await SmartTubeChannel.getTvTopicFeed(
+                browseId: category.tvBrowseId!,
+                includeSubscribedLive: category == HomeCategory.live,
+              );
+              videos = tvRes.videos;
+              subLiveCount = tvRes.subscribedLiveCount;
+              debugPrint(
+                '[HomeCategory] TV feed ${category.tvBrowseId} OK: ${videos.length} videos (subLive=$subLiveCount)',
+              );
+            } catch (e) {
+              debugPrint(
+                '[HomeCategory] TV feed failed for ${category.name} (${category.tvBrowseId}): $e',
+              );
+            }
+          }
+
+          if (videos.isEmpty && category.kioskId != null) {
+            videos = await NewPipeChannel.getTrending(
+              settingsState.defaultRegion,
+              kioskId: category.kioskId,
+            );
+          }
       }
 
-      if (videos.isEmpty && category.kioskId != null) {
-        videos = await NewPipeChannel.getTrending(
-          settingsState.defaultRegion,
-          kioskId: category.kioskId,
-        );
-      }
-
-      if (!mounted) return;
+      if (!mounted || reqId != _chipRequestId) return;
       setState(() {
         _kioskVideos = videos;
         _subscribedLiveCount = subLiveCount;
         _tvSignedIn = tvSignedIn;
+        _chipNextPage = nextPage;
         _kioskLoading = false;
       });
     } catch (e) {
-      debugPrint(
-          '[HomeCategory] Failed to load ${category.name} (kiosk ${category.kioskId}): $e');
-      if (!mounted) return;
+      debugPrint('[HomeChip] Failed to load ${chip.id} (${chip.label}): $e');
+      if (!mounted || reqId != _chipRequestId) return;
       setState(() {
         _kioskError = e;
         _kioskLoading = false;
@@ -164,11 +332,10 @@ class _ScreenHomeState extends State<ScreenHome> {
       builder: (context, settingsState) {
         final isNewPipe =
             isOnDeviceYouTubeService(settingsState.ytService);
-        // Kiosks (Music/Gaming/Movies & Shows/Podcasts/Live) don't exist on
-        // Piped/Invidious, so switching away from NewPipe mid-selection
-        // would otherwise leave a stuck, uncallable category selected.
-        if (!isNewPipe && _selectedCategory != HomeCategory.home) {
-          _selectedCategory = HomeCategory.home;
+        // Dynamic chips / kiosks don't exist on Piped/Invidious, so switching
+        // away from NewPipe mid-selection would leave a stuck chip selected.
+        if (!isNewPipe && _selectedChip != null) {
+          _selectedChip = null;
         }
 
         return Column(
@@ -179,15 +346,28 @@ class _ScreenHomeState extends State<ScreenHome> {
             MainNavigationLayout.headerSpacer(context),
             if (isNewPipe) ...[
               AppSpacing.height8,
-              HomeCategoryRow(
-                selected: _selectedCategory,
-                onSelected: (category) =>
-                    _selectCategory(category, settingsState),
+              BlocBuilder<SavedBloc, SavedState>(
+                buildWhen: (p, c) =>
+                    !identical(
+                        p.localSavedHistoryVideos, c.localSavedHistoryVideos),
+                builder: (context, savedState) {
+                  final chips = _buildChips(
+                    context,
+                    locals,
+                    savedState.localSavedHistoryVideos,
+                  );
+                  final selectedId = _selectedChip?.id ?? 'home';
+                  return HomeCategoryRow(
+                    chips: chips,
+                    selectedId: selectedId,
+                    onSelected: (chip) => _selectChip(chip, settingsState),
+                  );
+                },
               ),
               AppSpacing.height8,
             ],
             Expanded(
-              child: _selectedCategory != HomeCategory.home
+              child: _selectedChip != null
                   ? _buildKioskSection(context, locals)
                   : BlocBuilder<SubscribeBloc, SubscribeState>(
                       buildWhen: (previous, current) =>
@@ -313,10 +493,12 @@ class _ScreenHomeState extends State<ScreenHome> {
           // failing) instead of a generic message with no way to tell
           // which category broke or why.
           customMessage: _kioskError.toString(),
-          onTap: () => _selectCategory(
-            _selectedCategory,
-            context.read<SettingsBloc>().state,
-          ),
+          onTap: () {
+            final chip = _selectedChip;
+            if (chip != null) {
+              _selectChip(chip, context.read<SettingsBloc>().state);
+            }
+          },
         ),
       );
     }
@@ -340,10 +522,12 @@ class _ScreenHomeState extends State<ScreenHome> {
     }
 
     return RefreshIndicator(
-      onRefresh: () => _selectCategory(
-        _selectedCategory,
-        context.read<SettingsBloc>().state,
-      ),
+      onRefresh: () async {
+        final chip = _selectedChip;
+        if (chip != null) {
+          await _selectChip(chip, context.read<SettingsBloc>().state);
+        }
+      },
       child: _padForNavBar(
         context,
         BlocBuilder<SubscribeBloc, SubscribeState>(
@@ -351,11 +535,26 @@ class _ScreenHomeState extends State<ScreenHome> {
             final showSubLiveHeaders =
                 _selectedCategory == HomeCategory.live &&
                     _subscribedLiveCount > 0;
+            final extraRow = _chipLoadingMore ? 1 : 0;
             return ListView.separated(
+              controller: _chipScrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.only(top: AppSpacing.sm),
-              itemCount: _kioskVideos.length,
+              itemCount: _kioskVideos.length + extraRow,
               separatorBuilder: (context, index) => kHeightBox10,
               itemBuilder: (context, index) {
+                if (index >= _kioskVideos.length) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Center(
+                      child: SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  );
+                }
                 final video = _kioskVideos[index];
                 final videoId = video.videoId ?? '';
                 final channelId = video.uploaderUrl?.split('/').last ?? '';
@@ -373,7 +572,7 @@ class _ScreenHomeState extends State<ScreenHome> {
                     : matchedSub?.avatarUrl;
 
                 final card = GestureDetector(
-                  key: ValueKey('kiosk_${_selectedCategory.name}_$videoId'),
+                  key: ValueKey('kiosk_${_selectedChip?.id ?? "home"}_$videoId'),
                   onTap: () {
                     context.read<WatchBloc>().add(
                           WatchEvent.setSelectedVideoBasicDetails(
@@ -585,6 +784,7 @@ class _ScreenHomeState extends State<ScreenHome> {
       // Wrap with RefreshIndicator to allow retrying personalized feed
       return RefreshIndicator(
         onRefresh: () async {
+          _loadYtHomeChips(force: true);
           trendingBloc.add(TrendingEvent.getForcedPersonalizedFeed(
             profileName: settingsState.currentProfile,
             serviceType: settingsState.ytService,
@@ -605,6 +805,7 @@ class _ScreenHomeState extends State<ScreenHome> {
     // Show personalized feed
     return RefreshIndicator(
       onRefresh: () async {
+        _loadYtHomeChips(force: true);
         trendingBloc.add(TrendingEvent.getForcedPersonalizedFeed(
           profileName: settingsState.currentProfile,
           serviceType: settingsState.ytService,

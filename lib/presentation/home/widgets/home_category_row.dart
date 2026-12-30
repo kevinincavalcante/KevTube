@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/constants.dart';
+import 'package:fluxtube/domain/saved/models/local_store.dart';
 import 'package:fluxtube/generated/l10n.dart';
 
 /// The real NewPipeExtractor "kiosk" categories for YouTube (verified
@@ -54,36 +55,142 @@ enum HomeCategory {
       };
 }
 
-/// Rounded category-selector row shown under Home's header. Kiosks are a
-/// NewPipeExtractor-only concept, so the caller should only show this for
-/// the NewPipe backend.
+/// Kind of chip shown in [HomeCategoryRow], matching MeeTube's 3-tier strip:
+/// `home` (All/Início), YouTube Web personalized chips (`ytChip`), most-watched
+/// channels from watch history (`channel`), and built-in fallback `topic` chips.
+enum HomeChipType { home, ytChip, channel, topic }
+
+class HomeChipItem {
+  const HomeChipItem({
+    required this.id,
+    required this.label,
+    required this.type,
+    this.category,
+    this.token,
+    this.channelId,
+  });
+
+  final String id;
+  final String label;
+  final HomeChipType type;
+  final HomeCategory? category;
+  final String? token;
+  final String? channelId;
+
+  bool get isHome => type == HomeChipType.home;
+
+  factory HomeChipItem.home(BuildContext context, S locals) => HomeChipItem(
+        id: 'home',
+        label: HomeCategory.home.label(context, locals),
+        type: HomeChipType.home,
+        category: HomeCategory.home,
+      );
+
+  factory HomeChipItem.topic(
+    BuildContext context,
+    S locals,
+    HomeCategory category,
+  ) =>
+      HomeChipItem(
+        id: 'topic:${category.name}',
+        label: category.label(context, locals),
+        type: HomeChipType.topic,
+        category: category,
+      );
+
+  factory HomeChipItem.ytChip({
+    required String title,
+    required String token,
+  }) =>
+      HomeChipItem(
+        id: 'yt:$token',
+        label: title,
+        type: HomeChipType.ytChip,
+        token: token,
+      );
+
+  factory HomeChipItem.channel({
+    required String channelId,
+    required String name,
+  }) =>
+      HomeChipItem(
+        id: 'ch:$channelId',
+        label: name,
+        type: HomeChipType.channel,
+        channelId: channelId,
+      );
+
+  /// Mirrors MeeTube's `topChannels(history, HOME_CHIPS_MAX)`: picks the
+  /// [max] channels with the most watches in [history], breaking ties in
+  /// favor of the most recently watched channel.
+  static List<HomeChipItem> topChannelsFromHistory(
+    List<LocalStoreVideoInfo> history, {
+    int max = 10,
+  }) {
+    if (history.isEmpty) return const [];
+    final sorted = List<LocalStoreVideoInfo>.from(history)
+      ..sort((a, b) => (b.time ?? DateTime(0)).compareTo(a.time ?? DateTime(0)));
+
+    final count = <String, int>{};
+    final newestName = <String, String>{};
+    final newestTime = <String, DateTime>{};
+    for (final v in sorted) {
+      final cid = v.uploaderId?.trim() ?? '';
+      final name = v.uploaderName?.trim() ?? '';
+      if (cid.isEmpty || cid == 'unknown' || name.isEmpty) continue;
+      count[cid] = (count[cid] ?? 0) + 1;
+      newestName.putIfAbsent(cid, () => name);
+      newestTime.putIfAbsent(cid, () => v.time ?? DateTime(0));
+    }
+
+    final ids = newestName.keys.toList()
+      ..sort((a, b) {
+        final byCount = (count[b] ?? 0).compareTo(count[a] ?? 0);
+        if (byCount != 0) return byCount;
+        return (newestTime[b] ?? DateTime(0))
+            .compareTo(newestTime[a] ?? DateTime(0));
+      });
+
+    return ids
+        .take(max)
+        .map((id) => HomeChipItem.channel(channelId: id, name: newestName[id]!))
+        .toList();
+  }
+}
+
+/// Rounded category-selector row shown under Home's header. Combines
+/// personalized YouTube Web chips (when signed in via Web cookies), the
+/// user's most-watched channels from local history, and built-in fallback
+/// topics when Web chips are unavailable.
 class HomeCategoryRow extends StatelessWidget {
   const HomeCategoryRow({
     super.key,
-    required this.selected,
+    required this.chips,
+    required this.selectedId,
     required this.onSelected,
   });
 
-  final HomeCategory selected;
-  final ValueChanged<HomeCategory> onSelected;
+  final List<HomeChipItem> chips;
+  final String selectedId;
+  final ValueChanged<HomeChipItem> onSelected;
 
   @override
   Widget build(BuildContext context) {
-    final locals = S.of(context);
+    if (chips.isEmpty) return const SizedBox.shrink();
 
     return SizedBox(
       height: 34,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 12),
-        itemCount: HomeCategory.values.length,
+        itemCount: chips.length,
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
-          final category = HomeCategory.values[index];
+          final chip = chips[index];
           return _CategoryChip(
-            label: category.label(context, locals),
-            selected: category == selected,
-            onTap: () => onSelected(category),
+            label: chip.label,
+            selected: chip.id == selectedId,
+            onTap: () => onSelected(chip),
           );
         },
       ),

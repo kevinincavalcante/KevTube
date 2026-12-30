@@ -202,6 +202,51 @@ class SmartTubeChannel {
     );
   }
 
+  /// Personalized YouTube Web Home filter chips (`Música`, `Mixes`,
+  /// `Notícias`, etc.) from `FEwhat_to_watch` using the user's web session
+  /// cookies. Returns `[]` when no web session is active.
+  static Future<List<({String title, String token})>> getHomeChips() async {
+    try {
+      final raw = await _channel.invokeMethod<String>('getHomeChips');
+      if (raw == null) return const [];
+      final json = jsonDecode(raw) as Map<String, dynamic>;
+      final chips = json['chips'] as List<dynamic>?;
+      if (chips == null) return const [];
+      final out = <({String title, String token})>[];
+      for (final c in chips) {
+        if (c is! Map<String, dynamic>) continue;
+        final title = (c['title'] as String?)?.trim() ?? '';
+        final token = (c['token'] as String?)?.trim() ?? '';
+        if (title.isNotEmpty && token.isNotEmpty) {
+          out.add((title: title, token: token));
+        }
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Loads or paginates a YouTube Web Home filter chip feed for [continuation].
+  static Future<(List<NewPipeTrendingResp>, String?)> getHomeChipFeed(
+    String continuation,
+  ) async {
+    final raw = await _channel.invokeMethod<String>(
+      'getHomeChipFeed',
+      {'continuation': continuation},
+    );
+    if (raw == null) return (<NewPipeTrendingResp>[], null);
+    final json = jsonDecode(raw) as Map<String, dynamic>;
+    final videos = json['videos'] as List<dynamic>?;
+    if (videos == null) return (<NewPipeTrendingResp>[], null);
+    return (
+      videos
+          .map((v) => NewPipeTrendingResp.fromJson(v as Map<String, dynamic>))
+          .toList(),
+      json['nextPage'] as String?,
+    );
+  }
+
   /// Native InnerTube Shorts feed via SmartTube V2 (`loadHome(SHORTS)`).
   /// Continuation tokens returned by this call carry the `st:` prefix.
   static Future<NewPipeChannelResp> getShorts({String? nextPage}) async {

@@ -255,6 +255,340 @@ class SmartTubeEngine(private val appContext: Context) {
         return gson.toJson(root)
     }
 
+    /**
+     * Fetches YouTube Web Home's personalized filter chips (`Música`, `Mixes`,
+     * `Notícias`, etc.) from `FEwhat_to_watch` using the user's web session
+     * cookies (FUTO login). Returns an empty list when no web session is
+     * active so the app falls back to its built-in topics.
+     */
+    fun getHomeChips(): String {
+        val cookies = futoCookies()?.takeIf { it.isNotBlank() }
+            ?: return gson.toJson(JsonObject().apply { add("chips", JsonArray()) })
+        val root = postWebBrowse(
+            cookies = cookies,
+            browseId = "FEwhat_to_watch",
+            continuation = null,
+        ) ?: return gson.toJson(JsonObject().apply { add("chips", JsonArray()) })
+
+        val chipsOut = JsonArray()
+        val seenTitles = HashSet<String>()
+        val chipBar = findFirstJsonObject(root, "feedFilterChipBarRenderer")
+        val contents = chipBar?.getAsJsonArray("contents")
+        if (contents != null) {
+            for (el in contents) {
+                val chip = el.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.getAsJsonObject("chipCloudChipRenderer") ?: continue
+                if (chip.get("isSelected")?.takeIf { it.isJsonPrimitive }?.asBoolean == true) {
+                    continue
+                }
+                val title = readWebText(chip.get("text"))?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: continue
+                val token = chip.getAsJsonObject("navigationEndpoint")
+                    ?.getAsJsonObject("continuationCommand")
+                    ?.get("token")
+                    ?.takeIf { it.isJsonPrimitive }
+                    ?.asString
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: continue
+                val norm = title.lowercase(Locale.US)
+                if (norm == "all" || norm == "tudo" || norm == "todos") continue
+                if (!seenTitles.add(norm)) continue
+                chipsOut.add(
+                    JsonObject().apply {
+                        addProperty("title", cleanBidiMarks(title))
+                        addProperty("token", token)
+                    },
+                )
+            }
+        }
+        Log.d(TAG, "getHomeChips() -> ${chipsOut.size()} web chips")
+        return gson.toJson(JsonObject().apply { add("chips", chipsOut) })
+    }
+
+    /**
+     * Loads or paginates a YouTube Web Home filter chip feed using the opaque
+     * continuation token returned by [getHomeChips] (or a previous page).
+     */
+    fun getHomeChipFeed(continuation: String): String {
+        val rawToken = continuation.trim()
+        if (rawToken.isEmpty()) {
+            return gson.toJson(JsonObject().apply {
+                add("videos", JsonArray())
+                putStr("nextPage", null)
+            })
+        }
+        val cookies = futoCookies()
+        val root = postWebBrowse(
+            cookies = cookies,
+            browseId = null,
+            continuation = rawToken,
+        ) ?: return gson.toJson(JsonObject().apply {
+            add("videos", JsonArray())
+            putStr("nextPage", null)
+        })
+
+        val videos = JsonArray()
+        val seen = HashSet<String>()
+        root.get("onResponseReceivedActions")?.let { collectWebChipVideos(it, videos, seen) }
+        root.get("contents")?.let { collectWebChipVideos(it, videos, seen) }
+
+        val nextPage = findLastContinuationToken(root.get("onResponseReceivedActions"))
+            ?: findLastContinuationToken(root.get("contents"))
+
+        Log.d(
+            TAG,
+            "getHomeChipFeed() -> ${videos.size()} videos, nextPage=${nextPage != null}",
+        )
+        return gson.toJson(
+            JsonObject().apply {
+                add("videos", videos)
+                putStr("nextPage", nextPage)
+            },
+        )
+    }
+
+    private fun postWebBrowse(
+        cookies: String?,
+        browseId: String?,
+        continuation: String?,
+    ): JsonObject? {
+        return try {
+            val lang = deviceLanguageCode()
+            val region = deviceRegionCode()
+            val payload = JsonObject().apply {
+                add("context", JsonObject().apply {
+                    add("client", JsonObject().apply {
+                        addProperty("clientName", "WEB")
+                        addProperty("clientVersion", "2.20260101.00.00")
+                        addProperty("hl", lang)
+                        addProperty("gl", region)
+                        cachedAccountVisitor?.takeIf { it.isNotBlank() }?.let {
+                            addProperty("visitorData", it)
+                        }
+                    })
+                })
+                if (!browseId.isNullOrBlank()) addProperty("browseId", browseId)
+                if (!continuation.isNullOrBlank()) addProperty("continuation", continuation)
+            }
+            val reqBuilder = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/browse")
+                .header("User-Agent", DESKTOP_UA)
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/")
+                .header("X-Origin", "https://www.youtube.com")
+                .header("X-Goog-AuthUser", "0")
+                .post(
+                    gson.toJson(payload)
+                        .toRequestBody("application/json; charset=utf-8".toMediaType()),
+                )
+            if (!cookies.isNullOrBlank()) {
+                reqBuilder.header("Cookie", cookies)
+                futoCookie("SAPISID")?.let { sapisid ->
+                    reqBuilder.header(
+                        "Authorization",
+                        computeSapisidHash(sapisid, "https://www.youtube.com"),
+                    )
+                }
+            }
+            cachedAccountVisitor?.takeIf { it.isNotBlank() }?.let {
+                reqBuilder.header("X-Goog-Visitor-Id", it)
+            }
+            contextClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    Log.w(TAG, "postWebBrowse HTTP ${resp.code}")
+                    return null
+                }
+                val body = resp.body?.string() ?: return null
+                JsonParser.parseString(body).takeIf { it.isJsonObject }?.asJsonObject
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "postWebBrowse failed: ${e.javaClass.simpleName}: ${e.message}")
+            null
+        }
+    }
+
+    private fun readWebText(node: com.google.gson.JsonElement?): String? {
+        if (node == null || node.isJsonNull) return null
+        if (node.isJsonPrimitive) return node.asString
+        if (!node.isJsonObject) return null
+        val obj = node.asJsonObject
+        obj.get("simpleText")?.takeIf { it.isJsonPrimitive }?.asString?.let { return it }
+        obj.get("content")?.takeIf { it.isJsonPrimitive }?.asString?.let { return it }
+        val runs = obj.getAsJsonArray("runs") ?: return null
+        val sb = StringBuilder()
+        for (r in runs) {
+            val t = r.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("text")?.takeIf { it.isJsonPrimitive }?.asString
+            if (t != null) sb.append(t)
+        }
+        return sb.toString().takeIf { it.isNotEmpty() }
+    }
+
+    private fun bestWebThumbnail(node: com.google.gson.JsonElement?): String? {
+        val thumbs = node?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.getAsJsonArray("thumbnails") ?: return null
+        var bestUrl: String? = null
+        var bestWidth = -1
+        for (t in thumbs) {
+            val obj = t.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+            val url = obj.get("url")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
+            val w = obj.get("width")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
+            if (w >= bestWidth) {
+                bestWidth = w
+                bestUrl = url
+            }
+        }
+        return normalizeImageUrl(bestUrl)
+    }
+
+    private fun collectWebChipVideos(
+        node: com.google.gson.JsonElement?,
+        out: JsonArray,
+        seen: MutableSet<String>,
+    ) {
+        if (node == null || node.isJsonNull) return
+        if (node.isJsonArray) {
+            for (el in node.asJsonArray) collectWebChipVideos(el, out, seen)
+            return
+        }
+        if (!node.isJsonObject) return
+        val obj = node.asJsonObject
+        val renderer = obj.getAsJsonObject("videoRenderer")
+            ?: obj.getAsJsonObject("compactVideoRenderer")
+            ?: obj.getAsJsonObject("gridVideoRenderer")
+        if (renderer != null) {
+            runCatching { parseWebVideoRenderer(renderer) }.getOrNull()?.let { (id, item) ->
+                if (seen.add(id)) out.add(item)
+            }
+            return
+        }
+        for ((key, value) in obj.entrySet()) {
+            // Skip Mix/radio/playlist cards so the Home feed stays clean.
+            if (key == "radioRenderer" || key == "playlistRenderer" || key == "reelItemRenderer") {
+                continue
+            }
+            collectWebChipVideos(value, out, seen)
+        }
+    }
+
+    private fun parseWebVideoRenderer(vr: JsonObject): Pair<String, JsonObject>? {
+        val id = vr.get("videoId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+            ?.takeIf { it.length == 11 } ?: return null
+        val nav = vr.getAsJsonObject("navigationEndpoint")
+        if (nav?.has("reelWatchEndpoint") == true) return null
+        val title = readWebText(vr.get("title"))?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
+
+        val ownerRuns = vr.getAsJsonObject("ownerText")?.getAsJsonArray("runs")
+            ?: vr.getAsJsonObject("longBylineText")?.getAsJsonArray("runs")
+            ?: vr.getAsJsonObject("shortBylineText")?.getAsJsonArray("runs")
+        val firstOwner = ownerRuns?.firstOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
+        val uploaderName = firstOwner?.get("text")?.takeIf { it.isJsonPrimitive }?.asString
+            ?: readWebText(vr.get("ownerText"))
+        val channelId = firstOwner?.getAsJsonObject("navigationEndpoint")
+            ?.getAsJsonObject("browseEndpoint")
+            ?.get("browseId")
+            ?.takeIf { it.isJsonPrimitive }
+            ?.asString
+            ?.takeIf { it.isNotBlank() }
+
+        val avatar = bestWebThumbnail(
+            vr.getAsJsonObject("channelThumbnailSupportedRenderers")
+                ?.getAsJsonObject("channelThumbnailWithLinkRenderer")
+                ?.get("thumbnail"),
+        ) ?: bestWebThumbnail(vr.get("channelThumbnail"))
+
+        var verified = false
+        val badges = vr.getAsJsonArray("ownerBadges")
+        if (badges != null) {
+            for (b in badges) {
+                val style = b.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.getAsJsonObject("metadataBadgeRenderer")
+                    ?.get("style")?.takeIf { it.isJsonPrimitive }?.asString
+                if (style != null && (style.contains("VERIFIED") || style.contains("ARTIST"))) {
+                    verified = true
+                    break
+                }
+            }
+        }
+
+        val lengthText = readWebText(vr.get("lengthText"))
+        val duration = parseDurationText(lengthText)
+        var isLive = lengthText == null &&
+            vr.getAsJsonArray("badges")?.any { b ->
+                val style = b.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.getAsJsonObject("metadataBadgeRenderer")
+                    ?.get("style")?.takeIf { it.isJsonPrimitive }?.asString
+                style != null && style.contains("LIVE")
+            } == true
+        if (!isLive && duration == null) {
+            val overlays = vr.getAsJsonArray("thumbnailOverlays")
+            if (overlays != null) {
+                for (ov in overlays) {
+                    val style = ov.takeIf { it.isJsonObject }?.asJsonObject
+                        ?.getAsJsonObject("thumbnailOverlayTimeStatusRenderer")
+                        ?.get("style")?.takeIf { it.isJsonPrimitive }?.asString
+                    if (style == "LIVE") {
+                        isLive = true
+                        break
+                    }
+                }
+            }
+        }
+
+        val viewText = readWebText(vr.get("viewCountText"))
+            ?: readWebText(vr.get("shortViewCountText"))
+        val views = viewText?.let(::parseCount)
+        val published = readWebText(vr.get("publishedTimeText"))
+        val thumb = bestWebThumbnail(vr.get("thumbnail"))
+            ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+
+        val item = JsonObject().apply {
+            putStr("url", "https://www.youtube.com/watch?v=$id")
+            putStr("name", cleanBidiMarks(title))
+            putStr("thumbnailUrl", thumb)
+            putStr("type", "STREAM")
+            putStr("uploaderName", uploaderName?.let(::cleanBidiMarks))
+            putStr("uploaderUrl", channelId?.let { "https://www.youtube.com/channel/$it" })
+            putStr("uploaderAvatarUrl", avatar)
+            putBool("uploaderVerified", verified)
+            putNum("duration", duration ?: -1)
+            putNum("viewCount", views ?: -1)
+            putDate("uploadDate", published)
+            putBool("isLive", isLive)
+            putBool("isShort", false)
+            putStr("contentAvailability", "AVAILABLE")
+        }
+        return id to item
+    }
+
+    private fun findLastContinuationToken(node: com.google.gson.JsonElement?): String? {
+        if (node == null || node.isJsonNull) return null
+        var last: String? = null
+        fun walk(el: com.google.gson.JsonElement?) {
+            if (el == null || el.isJsonNull) return
+            if (el.isJsonArray) {
+                for (child in el.asJsonArray) walk(child)
+                return
+            }
+            if (!el.isJsonObject) return
+            val obj = el.asJsonObject
+            obj.getAsJsonObject("continuationItemRenderer")
+                ?.getAsJsonObject("continuationEndpoint")
+                ?.getAsJsonObject("continuationCommand")
+                ?.get("token")
+                ?.takeIf { it.isJsonPrimitive }
+                ?.asString
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { last = it }
+            for ((_, value) in obj.entrySet()) walk(value)
+        }
+        walk(node)
+        return last
+    }
+
     fun getShorts(continuation: String?): String {
         val started = System.currentTimeMillis()
         val rawContinuation = continuation?.removePrefix(SMARTTUBE_TOKEN_PREFIX)
