@@ -1005,41 +1005,50 @@ class _CommentTextWidgetState extends State<_CommentTextWidget> {
       builder: (context, displayText) {
         final textSpan = _parseCommentText(context, displayText);
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text.rich(
-              textSpan,
-              maxLines: _isExpanded ? null : 4,
-              overflow:
-                  _isExpanded ? TextOverflow.visible : TextOverflow.ellipsis,
-            ),
-            if (_shouldShowReadMore(displayText))
-              GestureDetector(
-                onTap: () => setState(() => _isExpanded = !_isExpanded),
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    _isExpanded
-                        ? widget.locals.showLessText
-                        : widget.locals.readMoreText,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final textPainter = TextPainter(
+              text: textSpan,
+              maxLines: 4,
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+            )..layout(maxWidth: constraints.maxWidth);
+            final exceedsMaxLines = textPainter.didExceedMaxLines;
+            textPainter.dispose();
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text.rich(
+                  textSpan,
+                  maxLines: _isExpanded ? null : 4,
+                  overflow: _isExpanded
+                      ? TextOverflow.visible
+                      : TextOverflow.ellipsis,
+                ),
+                if (exceedsMaxLines || _isExpanded)
+                  GestureDetector(
+                    onTap: () => setState(() => _isExpanded = !_isExpanded),
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        _isExpanded
+                            ? widget.locals.showLessText
+                            : widget.locals.readMoreText,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-          ],
+              ],
+            );
+          },
         );
       },
     );
-  }
-
-  bool _shouldShowReadMore(String text) {
-    // Simple heuristic: show read more if text is longer than ~200 chars or has many newlines
-    return text.length > 200 || text.split('\n').length > 4;
   }
 
   TextSpan _parseCommentText(BuildContext context, String htmlText) {
