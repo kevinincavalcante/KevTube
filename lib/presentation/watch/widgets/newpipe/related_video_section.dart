@@ -692,6 +692,8 @@ class _LargeVideoCard extends StatelessWidget {
                   isVerified: video.uploaderVerified == true,
                   views: video.viewCount ?? -1,
                   uploadedDate: video.uploadDate ?? locals.noUploadDate,
+                  channelId: channelId.isEmpty ? null : channelId,
+                  videoId: videoId,
                   onChannelTap: channelId.isEmpty
                       ? null
                       : () => context.pushNamed(

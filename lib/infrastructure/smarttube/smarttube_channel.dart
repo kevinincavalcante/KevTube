@@ -521,6 +521,80 @@ class SmartTubeChannel {
     );
     return ok == true;
   }
+
+  /// Synchronous persistent-cache read for a channel avatar (native
+  /// SharedPreferences-backed [ChannelAvatarResolver]).
+  static Future<String?> getCachedChannelAvatar({
+    String? channelId,
+    String? name,
+  }) async {
+    try {
+      return await _channel.invokeMethod<String>(
+        'getCachedChannelAvatar',
+        {
+          'channelId': channelId,
+          'name': name,
+        },
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Lazy channel avatar lookup: returns the cached URL, or performs one
+  /// anonymous video-page / channel-search lookup and persists the result.
+  /// Returns null when there is no answer right now (retry on a later bind).
+  static Future<String?> fetchChannelAvatar({
+    String? channelId,
+    String? name,
+    String? videoId,
+  }) async {
+    final raw = await _channel.invokeMethod<String>(
+      'fetchChannelAvatar',
+      {
+        'channelId': channelId,
+        'name': name,
+        'videoId': videoId,
+      },
+    );
+    if (raw == null || raw.isEmpty) return null;
+    return raw;
+  }
+
+  /// Stores a known avatar URL in the persistent cache (by channel id/name).
+  static Future<void> putChannelAvatar({
+    String? channelId,
+    String? name,
+    required String url,
+  }) async {
+    try {
+      await _channel.invokeMethod<bool>(
+        'putChannelAvatar',
+        {
+          'channelId': channelId,
+          'name': name,
+          'url': url,
+        },
+      );
+    } catch (_) {
+      // Non-Android platforms / missing plugin: cache is optional.
+    }
+  }
+
+  /// Batch-seeds the persistent avatar cache (e.g. from subscribed channels).
+  static Future<void> seedChannelAvatars(
+    List<Map<String, String?>> entries,
+  ) async {
+    if (entries.isEmpty) return;
+    try {
+      await _channel.invokeMethod<int>(
+        'seedChannelAvatars',
+        {'entries': entries},
+      );
+    } catch (_) {
+      // Non-Android platforms / missing plugin: cache is optional.
+    }
+  }
 }
 
 class TvDeviceCode {

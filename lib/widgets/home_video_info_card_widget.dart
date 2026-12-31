@@ -8,6 +8,13 @@ import 'package:fluxtube/generated/l10n.dart';
 import 'package:go_router/go_router.dart';
 import 'common_video_description_widget.dart';
 
+String? _videoIdFromUrl(String? url) {
+  if (url == null || url.trim().isEmpty) return null;
+  final uri = Uri.tryParse(url);
+  if (uri == null) return null;
+  return uri.queryParameters['v'] ?? uri.pathSegments.lastOrNull;
+}
+
 /// Compact, minimalist video card widget for home, trending, and search screens.
 class HomeVideoInfoCardWidget extends StatelessWidget {
   const HomeVideoInfoCardWidget({
@@ -108,6 +115,10 @@ class HomeVideoInfoCardWidget extends StatelessWidget {
                   isVerified: cardInfo?.uploaderVerified == true,
                   views: cardInfo?.views ?? 0,
                   uploadedDate: cardInfo?.uploadedDate ?? locals.noUploadDate,
+                  channelId: (channelId.isEmpty || channelId == 'unknown')
+                      ? null
+                      : channelId,
+                  videoId: _videoIdFromUrl(cardInfo?.url as String?),
                   onChannelTap: (channelId.isEmpty || channelId == 'unknown')
                       ? null
                       : () => context.goNamed(

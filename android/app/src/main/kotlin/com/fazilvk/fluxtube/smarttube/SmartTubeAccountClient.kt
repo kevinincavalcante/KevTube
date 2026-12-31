@@ -42,6 +42,7 @@ class SmartTubeAccountClient(
         .writeTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .build(),
+    private val avatarResolver: ChannelAvatarResolver? = null,
 ) {
     private val gson = Gson()
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
@@ -302,7 +303,11 @@ class SmartTubeAccountClient(
         val channelId = header?.getAsJsonObject("channelNavigationEndpoint")
             ?.getAsJsonObject("browseEndpoint")
             ?.str("browseId")
-        val avatar = bestThumbnail(header?.getAsJsonObject("channelThumbnail"))
+        val inlineAvatar = bestThumbnail(header?.getAsJsonObject("channelThumbnail"))
+        val avatar = inlineAvatar ?: avatarResolver?.get(channelId, author)
+        if (!inlineAvatar.isNullOrBlank()) {
+            avatarResolver?.put(channelId, author, inlineAvatar)
+        }
         val uploadDate = readText(header?.get("timestampText"))
         val thumb = bestThumbnail(endpoint.getAsJsonObject("thumbnail"))
             ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
@@ -969,10 +974,15 @@ class SmartTubeAccountClient(
             ?: bestThumbnail(findFirstObject(tile, "channelThumbnail"))
         val inlineVerified = hasVerifiedBadge(meta) || hasVerifiedBadge(tileHeader)
         val cachedMeta = channelId?.let { channelMetaCache[it] }
-        val avatarUrl = inlineAvatar ?: cachedMeta?.avatarUrl
+        val avatarUrl = inlineAvatar
+            ?: cachedMeta?.avatarUrl
+            ?: avatarResolver?.get(channelId, uploader)
         val isVerified = inlineVerified || (cachedMeta?.isVerified == true)
         if (!channelId.isNullOrBlank() && !inlineAvatar.isNullOrBlank()) {
             channelMetaCache[channelId] = ChannelMeta(inlineAvatar, isVerified)
+        }
+        if (!inlineAvatar.isNullOrBlank()) {
+            avatarResolver?.put(channelId?.takeIf { it.isNotBlank() }, uploader, inlineAvatar)
         }
 
         return JsonObject().apply {
@@ -1033,10 +1043,15 @@ class SmartTubeAccountClient(
         ) ?: bestThumbnail(vr.getAsJsonObject("channelThumbnail"))
         val inlineVerified = hasVerifiedBadge(vr.getAsJsonArray("ownerBadges"))
         val cachedMeta = uploaderId?.let { channelMetaCache[it] }
-        val avatarUrl = inlineAvatar ?: cachedMeta?.avatarUrl
+        val avatarUrl = inlineAvatar
+            ?: cachedMeta?.avatarUrl
+            ?: avatarResolver?.get(uploaderId, uploader)
         val isVerified = inlineVerified || (cachedMeta?.isVerified == true)
         if (!uploaderId.isNullOrBlank() && !inlineAvatar.isNullOrBlank()) {
             channelMetaCache[uploaderId] = ChannelMeta(inlineAvatar, isVerified)
+        }
+        if (!inlineAvatar.isNullOrBlank()) {
+            avatarResolver?.put(uploaderId, uploader, inlineAvatar)
         }
         val durationSec = vr.str("lengthSeconds")?.toIntOrNull()
             ?: parseDurationText(readText(vr.get("lengthText")))
@@ -1125,13 +1140,18 @@ class SmartTubeAccountClient(
      */
     private fun enrichVideosWithChannelMeta(videos: JsonArray) {
         val missingVideoIds = LinkedHashSet<String>()
-        val missingChannelIds = LinkedHashSet<String>()
 
-        // Apply any cached values first.
+        // Apply any cached values first (in-memory + persistent avatar cache).
         for (el in videos) {
             val obj = el?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
             val videoId = extractVideoIdFromUrl(obj.str("url"))
             var cid = extractChannelIdFromUrl(obj.str("uploaderUrl"))
+            var name = obj.str("uploaderName")
+
+            val inlineAvatar = obj.str("uploaderAvatarUrl")?.takeIf { it.isNotBlank() }
+            if (!inlineAvatar.isNullOrBlank()) {
+                avatarResolver?.put(cid.takeIf { it.isNotBlank() }, name, inlineAvatar)
+            }
 
             if (cid.isBlank() && videoId != null) {
                 val cachedV = videoMetaCache[videoId]
@@ -1145,26 +1165,34 @@ class SmartTubeAccountClient(
                     }
                     if (obj.str("uploaderName").isNullOrBlank() && !cachedV.channelName.isNullOrBlank()) {
                         obj.addProperty("uploaderName", cachedV.channelName)
+                        name = cachedV.channelName
                     }
                     if (cachedV.isVerified) obj.addProperty("uploaderVerified", true)
+                    if (!cachedV.avatarUrl.isNullOrBlank()) {
+                        avatarResolver?.put(cid, name, cachedV.avatarUrl)
+                    }
                 }
             }
 
-            if (cid.isBlank()) {
-                if (videoId != null && !videoMetaCache.containsKey(videoId)) {
-                    missingVideoIds.add(videoId)
+            if (obj.str("uploaderAvatarUrl").isNullOrBlank()) {
+                val cachedAvatar = avatarResolver?.get(cid.takeIf { it.isNotBlank() }, name)
+                if (!cachedAvatar.isNullOrBlank()) {
+                    obj.addProperty("uploaderAvatarUrl", cachedAvatar)
                 }
-            } else if (obj.str("uploaderAvatarUrl").isNullOrBlank() &&
-                cid.startsWith("UC") &&
-                !channelMetaCache.containsKey(cid)
-            ) {
-                missingChannelIds.add(cid)
             }
+
+            if (cid.isBlank() && videoId != null && !videoMetaCache.containsKey(videoId)) {
+                missingVideoIds.add(videoId)
+            }
+            // A tile that already has channelId only misses the avatar: it's
+            // resolved lazily by ChannelAvatarResolver when the card binds
+            // (persisted, deduped, /next brings related avatars too). No
+            // blocking /browse burst here — that was being starved by the
+            // global deadline and throttled on slow connections.
         }
 
         val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(7000)
         val videoFutures = ArrayList<Pair<String, Future<VideoChannelMeta?>>>()
-        val channelFutures = ArrayList<Pair<String, Future<ChannelMeta?>>>()
 
         for (vid in missingVideoIds.take(24)) {
             videoFutures.add(
@@ -1173,31 +1201,27 @@ class SmartTubeAccountClient(
                 },
             )
         }
-        for (cid in missingChannelIds.take(24)) {
-            channelFutures.add(
-                cid to enrichExecutor.submit<ChannelMeta?> {
-                    runCatching { fetchChannelMeta(cid) }.getOrNull()
-                },
-            )
-        }
 
         for ((vid, future) in videoFutures) {
             val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime())
-                .coerceAtLeast(100L)
-            val meta = runCatching { future.get(remainingMs, TimeUnit.MILLISECONDS) }.getOrNull()
+            if (remainingMs <= 0) {
+                future.cancel(true)
+                continue
+            }
+            val meta = try {
+                future.get(remainingMs, TimeUnit.MILLISECONDS)
+            } catch (e: Exception) {
+                future.cancel(true)
+                null
+            }
             if (meta != null) {
                 videoMetaCache[vid] = meta
                 if (!meta.channelId.isNullOrBlank() && (!meta.avatarUrl.isNullOrBlank() || meta.isVerified)) {
                     channelMetaCache[meta.channelId] = ChannelMeta(meta.avatarUrl, meta.isVerified)
                 }
-            }
-        }
-        for ((cid, future) in channelFutures) {
-            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime())
-                .coerceAtLeast(100L)
-            val meta = runCatching { future.get(remainingMs, TimeUnit.MILLISECONDS) }.getOrNull()
-            if (meta != null) {
-                channelMetaCache[cid] = meta
+                if (!meta.avatarUrl.isNullOrBlank()) {
+                    avatarResolver?.put(meta.channelId, meta.channelName, meta.avatarUrl)
+                }
             }
         }
 
@@ -1232,8 +1256,15 @@ class SmartTubeAccountClient(
                 if (cm != null) {
                     if (obj.str("uploaderAvatarUrl").isNullOrBlank() && !cm.avatarUrl.isNullOrBlank()) {
                         obj.addProperty("uploaderAvatarUrl", cm.avatarUrl)
+                        avatarResolver?.put(cid, obj.str("uploaderName"), cm.avatarUrl)
                     }
                     if (cm.isVerified) obj.addProperty("uploaderVerified", true)
+                }
+            }
+            if (obj.str("uploaderAvatarUrl").isNullOrBlank()) {
+                val cachedAvatar = avatarResolver?.get(cid.takeIf { it.isNotBlank() }, obj.str("uploaderName"))
+                if (!cachedAvatar.isNullOrBlank()) {
+                    obj.addProperty("uploaderAvatarUrl", cachedAvatar)
                 }
             }
             if (!obj.str("uploaderAvatarUrl").isNullOrBlank()) withAvatar++
@@ -1242,7 +1273,7 @@ class SmartTubeAccountClient(
         Log.d(
             TAG,
             "TV enrichHome(${videos.size()}) -> channel=$withChannel, avatar=$withAvatar, verified=$verifiedCount " +
-                "(fetchedVid=${videoFutures.size}, fetchedCid=${channelFutures.size})",
+                "(fetchedVid=${videoFutures.size})",
         )
     }
 

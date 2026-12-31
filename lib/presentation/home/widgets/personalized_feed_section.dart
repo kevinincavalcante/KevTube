@@ -217,9 +217,13 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
                 buildWhen: (p, c) =>
                     !identical(p.subscribedChannels, c.subscribedChannels),
                 builder: (context, subscribeState) {
-                  final isSubscribed = channelId.isNotEmpty &&
-                      (subscribeState.subscribedChannels
-                              .any((channel) => channel.id == channelId) ||
+                  final matchedSub = channelId.isEmpty
+                      ? null
+                      : subscribeState.subscribedChannels
+                          .where((channel) => channel.id == channelId)
+                          .firstOrNull;
+                  final isSubscribed = matchedSub != null ||
+                      (channelId.isNotEmpty &&
                           FutoAccountSyncService.instance
                               .isChannelSubscribedRemote(channelId));
 
@@ -229,6 +233,7 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
                     child: NewPipeSearchVideoInfoCardWidget(
                       channelId: channelId.isEmpty ? 'unknown' : channelId,
                       cardInfo: video,
+                      avatarUrlOverride: matchedSub?.avatarUrl,
                       isSubscribed: isSubscribed,
                       subscribeRowVisible: channelId.isNotEmpty ||
                           (video.uploaderName ?? '').trim().isNotEmpty,

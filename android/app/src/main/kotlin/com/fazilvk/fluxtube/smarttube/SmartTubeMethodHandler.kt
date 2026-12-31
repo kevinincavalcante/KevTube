@@ -21,8 +21,12 @@ import kotlinx.coroutines.launch
  */
 class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandler {
     private val appContext = activity.applicationContext
-    internal val engine = SmartTubeEngine(appContext)
-    internal val accountClient = SmartTubeAccountClient(engine.tvAuth)
+    internal val avatarResolver = ChannelAvatarResolver(appContext)
+    internal val engine = SmartTubeEngine(appContext, avatarResolver)
+    internal val accountClient = SmartTubeAccountClient(
+        engine.tvAuth,
+        avatarResolver = avatarResolver,
+    )
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -46,6 +50,37 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
             "logoutTv" -> {
                 engine.tvAuth.logout()
                 result.success(true)
+            }
+            "getCachedChannelAvatar" -> {
+                val channelId = call.argument<String>("channelId")
+                val name = call.argument<String>("name")
+                result.success(avatarResolver.get(channelId, name))
+            }
+            "fetchChannelAvatar" -> {
+                val channelId = call.argument<String>("channelId")
+                val name = call.argument<String>("name")
+                val videoId = call.argument<String>("videoId")
+                launchString(result) {
+                    avatarResolver.fetch(channelId, name, videoId).orEmpty()
+                }
+            }
+            "putChannelAvatar" -> {
+                val channelId = call.argument<String>("channelId")
+                val name = call.argument<String>("name")
+                val url = call.argument<String>("url")
+                avatarResolver.put(channelId, name, url)
+                result.success(true)
+            }
+            "seedChannelAvatars" -> {
+                val entries = call.argument<List<Map<String, Any?>>>("entries").orEmpty()
+                val triples = entries.map { entry ->
+                    Triple(
+                        entry["channelId"] as? String,
+                        entry["name"] as? String,
+                        entry["url"] as? String,
+                    )
+                }
+                result.success(avatarResolver.seed(triples))
             }
             "getTvHomeFeed" -> {
                 val continuation = call.argument<String>("continuation")

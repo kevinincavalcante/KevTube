@@ -75,6 +75,7 @@ class NewPipeSearchVideoInfoCardWidget extends StatelessWidget {
   const NewPipeSearchVideoInfoCardWidget({
     super.key,
     this.cardInfo,
+    this.avatarUrlOverride,
     this.isSubscribed = false,
     this.subscribeRowVisible = true,
     this.onSubscribeTap,
@@ -83,6 +84,7 @@ class NewPipeSearchVideoInfoCardWidget extends StatelessWidget {
 
   final String channelId;
   final NewPipeSearchItem? cardInfo;
+  final String? avatarUrlOverride;
   final bool isSubscribed;
   final bool subscribeRowVisible;
   final VoidCallback? onSubscribeTap;
@@ -97,6 +99,11 @@ class NewPipeSearchVideoInfoCardWidget extends StatelessWidget {
         isLive ? locals.live : (hasDuration ? formatDuration(rawDuration) : null);
     final thumbnailUrl = cardInfo?.thumbnailUrl;
     final canOpenChannel = channelId.isNotEmpty && channelId != 'unknown';
+    final effectiveAvatarUrl =
+        (cardInfo?.uploaderAvatarUrl != null &&
+                cardInfo!.uploaderAvatarUrl!.trim().isNotEmpty)
+            ? cardInfo!.uploaderAvatarUrl
+            : avatarUrlOverride;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
@@ -162,17 +169,19 @@ class NewPipeSearchVideoInfoCardWidget extends StatelessWidget {
             child: CompactVideoMetaRow(
               title: cardInfo?.name ?? locals.noVideoTitle,
               channelName: subscribeRowVisible ? cardInfo?.uploaderName : null,
-              avatarUrl: subscribeRowVisible ? cardInfo?.uploaderAvatarUrl : null,
+              avatarUrl: subscribeRowVisible ? effectiveAvatarUrl : null,
               isVerified: cardInfo?.uploaderVerified == true,
               views: cardInfo?.viewCount ?? -1,
               uploadedDate: cardInfo?.uploadDate ?? locals.noUploadDate,
+              channelId: canOpenChannel ? channelId : null,
+              videoId: cardInfo?.videoId,
               onChannelTap: !canOpenChannel
                   ? null
                   : () => context.goNamed(
                         'channel',
                         pathParameters: {'channelId': channelId},
                         queryParameters: {
-                          'avatarUrl': cardInfo?.uploaderAvatarUrl,
+                          'avatarUrl': effectiveAvatarUrl,
                         },
                       ),
             ),

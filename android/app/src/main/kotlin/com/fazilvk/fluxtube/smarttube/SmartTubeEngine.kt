@@ -69,7 +69,10 @@ import java.util.zip.GZIPInputStream
  * engine (and its FUTO login); this engine only resolves stream URLs and
  * watch-page metadata/related items for the player.
  */
-class SmartTubeEngine(private val appContext: Context) {
+class SmartTubeEngine(
+    private val appContext: Context,
+    val avatarResolver: ChannelAvatarResolver = ChannelAvatarResolver(appContext),
+) {
 
     private val gson = Gson()
 
@@ -216,7 +219,10 @@ class SmartTubeEngine(private val appContext: Context) {
                     // uploaderUrl entirely: "…/channel/" derives an empty
                     // channelId in Dart and breaks the watch route.
                     putStr("uploaderUrl", item.channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" })
-                    putStr("uploaderAvatarUrl", item.authorThumbnail)
+                    putStr(
+                        "uploaderAvatarUrl",
+                        resolvedChannelAvatar(item.channelId, item.author, item.authorThumbnail),
+                    )
                     putNum("duration", parseDurationText(item.duration) ?: -1)
                     putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
                     putDate("uploadDate", item.published)
@@ -639,7 +645,7 @@ class SmartTubeEngine(private val appContext: Context) {
             putStr("type", "STREAM")
             putStr("uploaderName", uploaderName?.let(::cleanBidiMarks))
             putStr("uploaderUrl", channelId?.let { "https://www.youtube.com/channel/$it" })
-            putStr("uploaderAvatarUrl", avatar)
+            putStr("uploaderAvatarUrl", resolvedChannelAvatar(channelId, uploaderName, avatar))
             putBool("uploaderVerified", verified)
             putNum("duration", duration ?: -1)
             putNum("viewCount", viewText?.let(::parseCount) ?: -1)
@@ -730,7 +736,7 @@ class SmartTubeEngine(private val appContext: Context) {
             putStr("type", "STREAM")
             putStr("uploaderName", uploaderName?.let(::cleanBidiMarks))
             putStr("uploaderUrl", channelId?.let { "https://www.youtube.com/channel/$it" })
-            putStr("uploaderAvatarUrl", avatar)
+            putStr("uploaderAvatarUrl", resolvedChannelAvatar(channelId, uploaderName, avatar))
             putBool("uploaderVerified", verified)
             putNum("duration", duration ?: -1)
             putNum("viewCount", views ?: -1)
@@ -836,7 +842,10 @@ class SmartTubeEngine(private val appContext: Context) {
                     putStr("type", "STREAM")
                     putStr("uploaderName", item.author)
                     putStr("uploaderUrl", item.channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" })
-                    putStr("uploaderAvatarUrl", item.authorThumbnail)
+                    putStr(
+                        "uploaderAvatarUrl",
+                        resolvedChannelAvatar(item.channelId, item.author, item.authorThumbnail),
+                    )
                     putNum("duration", parseDurationText(item.duration) ?: -1)
                     putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
                     putDate("uploadDate", item.published)
@@ -1142,7 +1151,10 @@ class SmartTubeEngine(private val appContext: Context) {
                         "uploaderUrl",
                         item.channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" },
                     )
-                    putStr("uploaderAvatarUrl", normalizeImageUrl(item.authorThumbnail))
+                    putStr(
+                        "uploaderAvatarUrl",
+                        resolvedChannelAvatar(item.channelId, item.author, item.authorThumbnail),
+                    )
                     // Only emit positive durations; omitting unknown duration keeps
                     // consumers from mistaking -1 (the old sentinel) for a live stream.
                     parseDurationText(item.duration)?.takeIf { it > 0 }?.let {
@@ -1538,6 +1550,20 @@ class SmartTubeEngine(private val appContext: Context) {
             ?: answer.dashUrl?.takeIf { it.isNotBlank() }
     }
 
+    /** Remembers an inline avatar and falls back to the persistent cache when absent. */
+    private fun resolvedChannelAvatar(
+        channelId: String?,
+        name: String?,
+        inlineAvatar: String?,
+    ): String? {
+        val inline = normalizeImageUrl(inlineAvatar?.trim()?.takeIf { it.isNotEmpty() })
+        if (!inline.isNullOrBlank()) {
+            avatarResolver.put(channelId, name, inline)
+            return inline
+        }
+        return avatarResolver.get(channelId, name)
+    }
+
     private fun mergeWatchMetadata(tvJson: String, watch: WatchPage?, videoId: String): String {
         if (watch == null) return tvJson
         return try {
@@ -1545,7 +1571,8 @@ class SmartTubeEngine(private val appContext: Context) {
             watch.title?.takeIf { it.isNotBlank() }?.let { root.addProperty("title", it) }
             watch.description?.takeIf { it.isNotBlank() }?.let { root.addProperty("description", it) }
             watch.author?.takeIf { it.isNotBlank() }?.let { root.addProperty("uploaderName", it) }
-            watch.authorThumbnail?.takeIf { it.isNotBlank() }?.let { root.addProperty("uploaderAvatarUrl", it) }
+            resolvedChannelAvatar(watch.channelId, watch.author, watch.authorThumbnail)
+                ?.let { root.addProperty("uploaderAvatarUrl", it) }
             watch.likeCount?.let(::parseCount)?.let { root.addProperty("likeCount", it) }
             // TV clients omit videoDetails.viewCount on the player response, so
             // hydrate the count from the /next watch page ("23M views",
@@ -1570,7 +1597,10 @@ class SmartTubeEngine(private val appContext: Context) {
                     putStr("type", "STREAM")
                     putStr("uploaderName", item.author)
                     putStr("uploaderUrl", item.channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" })
-                    putStr("uploaderAvatarUrl", item.authorThumbnail)
+                    putStr(
+                        "uploaderAvatarUrl",
+                        resolvedChannelAvatar(item.channelId, item.author, item.authorThumbnail),
+                    )
                     putNum("duration", parseDurationText(item.duration) ?: -1)
                     putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
                     putDate("uploadDate", item.published)
@@ -2164,7 +2194,10 @@ class SmartTubeEngine(private val appContext: Context) {
         root.putStr("description", watch?.description ?: details?.description)
         root.putStr("uploaderName", watch?.author ?: details?.author)
         root.putStr("uploaderUrl", channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" })
-        root.putStr("uploaderAvatarUrl", watch?.authorThumbnail)
+        root.putStr(
+            "uploaderAvatarUrl",
+            resolvedChannelAvatar(channelId, watch?.author ?: details?.author, watch?.authorThumbnail),
+        )
         root.putStr("thumbnailUrl", details?.thumbnail ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
         root.putNum("duration", details?.durationSeconds?.toInt())
         root.putNum("viewCount", details?.viewCount?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: watch?.viewCount?.let(::parseCount))
@@ -2221,7 +2254,10 @@ class SmartTubeEngine(private val appContext: Context) {
                     "uploaderUrl",
                     item.channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" },
                 )
-                putStr("uploaderAvatarUrl", item.authorThumbnail)
+                putStr(
+                    "uploaderAvatarUrl",
+                    resolvedChannelAvatar(item.channelId, item.author, item.authorThumbnail),
+                )
                 putNum("duration", parseDurationText(item.duration) ?: -1)
                 putNum("viewCount", item.viewCount?.let(::parseCount) ?: -1)
                 putDate("uploadDate", item.published)

@@ -25,6 +25,14 @@ String normalizeImageUrl(String url) {
   return trimmed;
 }
 
+/// Normalizes a channel avatar URL and requests a card-sized variant
+/// (`=s176-`) instead of the largest one the feed returned.
+String normalizeAvatarUrl(String raw) {
+  final normalized = normalizeImageUrl(raw);
+  if (normalized.isEmpty) return normalized;
+  return normalized.replaceFirst(RegExp(r'=s\d+-'), '=s176-');
+}
+
 /// Drop-in replacement for CachedNetworkImage that caps the in-memory decode
 /// size so we don't store full 1280×720 bitmaps for 100×56 thumbnails.
 ///

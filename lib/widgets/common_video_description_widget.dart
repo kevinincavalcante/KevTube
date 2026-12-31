@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:fluxtube/core/services/channel_avatar_service.dart';
 import 'package:fluxtube/widgets/thumbnail_image.dart';
 import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/operations/math_operations.dart';
@@ -387,7 +390,7 @@ class SubscribeRowWidget extends StatelessWidget {
 /// search, and trending video thumbnails:
 ///   [36px avatar]  Title (max 2 lines, 14.5px w600)
 ///                  Channel ✓ • views • relative date (12px muted)
-class CompactVideoMetaRow extends StatelessWidget {
+class CompactVideoMetaRow extends StatefulWidget {
   const CompactVideoMetaRow({
     super.key,
     required this.title,
@@ -397,6 +400,8 @@ class CompactVideoMetaRow extends StatelessWidget {
     this.views,
     this.uploadedDate,
     this.onChannelTap,
+    this.channelId,
+    this.videoId,
   });
 
   final String title;
@@ -406,6 +411,144 @@ class CompactVideoMetaRow extends StatelessWidget {
   final int? views;
   final String? uploadedDate;
   final VoidCallback? onChannelTap;
+  final String? channelId;
+  final String? videoId;
+
+  @override
+  State<CompactVideoMetaRow> createState() => _CompactVideoMetaRowState();
+}
+
+class _CompactVideoMetaRowState extends State<CompactVideoMetaRow> {
+  String _avatarUrl = '';
+  int _attempt = 0;
+  int _errorRetries = 0;
+  int _lookupRetries = 0;
+  int _generation = 0;
+  Timer? _lookupTimer;
+  Timer? _retryTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _initAvatar();
+  }
+
+  @override
+  void didUpdateWidget(covariant CompactVideoMetaRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final changed = oldWidget.avatarUrl != widget.avatarUrl ||
+        oldWidget.channelId != widget.channelId ||
+        oldWidget.channelName != widget.channelName ||
+        oldWidget.videoId != widget.videoId;
+    if (!changed) return;
+    _lookupTimer?.cancel();
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _generation++;
+    _errorRetries = 0;
+    _lookupRetries = 0;
+    final raw = normalizeAvatarUrl(widget.avatarUrl ?? '');
+    if (raw.isNotEmpty) {
+      _avatarUrl = raw;
+      _attempt++;
+      ChannelAvatarService.instance.remember(
+        channelId: widget.channelId,
+        name: widget.channelName,
+        url: raw,
+      );
+    } else {
+      _avatarUrl = '';
+      _attempt = 0;
+      _initAvatar();
+    }
+  }
+
+  @override
+  void dispose() {
+    _lookupTimer?.cancel();
+    _retryTimer?.cancel();
+    _generation++;
+    super.dispose();
+  }
+
+  void _initAvatar() {
+    final raw = normalizeAvatarUrl(widget.avatarUrl ?? '');
+    if (raw.isNotEmpty) {
+      _avatarUrl = raw;
+      ChannelAvatarService.instance.remember(
+        channelId: widget.channelId,
+        name: widget.channelName,
+        url: raw,
+      );
+      return;
+    }
+    final cached = ChannelAvatarService.instance.cached(
+      channelId: widget.channelId,
+      name: widget.channelName,
+    );
+    if (cached != null && cached.isNotEmpty) {
+      _avatarUrl = cached;
+      return;
+    }
+    _scheduleLookup();
+  }
+
+  /// Cards only ask for an avatar after staying bound for 150ms (a fling's
+  /// cards don't ask) and the native resolver dedupes/persists the lookup.
+  void _scheduleLookup() {
+    if (_avatarUrl.isNotEmpty) return;
+    final generation = ++_generation;
+    _lookupTimer?.cancel();
+    _lookupTimer = Timer(const Duration(milliseconds: 150), () async {
+      if (!mounted || generation != _generation || _avatarUrl.isNotEmpty) {
+        return;
+      }
+      final url = await ChannelAvatarService.instance.resolve(
+        channelId: widget.channelId,
+        name: widget.channelName,
+        videoId: widget.videoId,
+      );
+      if (!mounted || generation != _generation) return;
+      if (url != null && url.isNotEmpty) {
+        setState(() {
+          _avatarUrl = url;
+          _errorRetries = 0;
+          _lookupRetries = 0;
+          _attempt++;
+        });
+        return;
+      }
+      // No answer right now (slow/flaky network): retry later instead of
+      // sticking to the initial-letter fallback for the rest of the session.
+      if (_avatarUrl.isEmpty && _lookupRetries < 2) {
+        _lookupRetries++;
+        final retryDelay = _lookupRetries == 1
+            ? const Duration(seconds: 4)
+            : const Duration(seconds: 10);
+        _lookupTimer = Timer(retryDelay, () {
+          if (!mounted || _avatarUrl.isNotEmpty) return;
+          _scheduleLookup();
+        });
+      }
+    });
+  }
+
+  /// A failed CDN fetch gets a couple of delayed retries instead of sticking
+  /// on the initial-letter fallback forever (typical on flaky connections).
+  void _handleImageError() {
+    if (!mounted) return;
+    if (_errorRetries >= 2) return;
+    if (_retryTimer?.isActive ?? false) return;
+    final delay = _errorRetries == 0
+        ? const Duration(milliseconds: 1200)
+        : const Duration(seconds: 4);
+    _errorRetries++;
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
+      if (!mounted || _avatarUrl.isEmpty) return;
+      setState(() => _attempt++);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -413,19 +556,16 @@ class CompactVideoMetaRow extends StatelessWidget {
     final scheme = theme.colorScheme;
     final locals = S.of(context);
 
-    final viewCount = views ?? -1;
+    final viewCount = widget.views ?? -1;
     final viewsText = viewCount < 0
         ? ''
         : '${viewCount >= 1000 ? NumberFormat.compact().format(viewCount) : viewCount} ${locals.videoViews(viewCount)}';
-    final rawDate = uploadedDate ?? '';
+    final rawDate = widget.uploadedDate ?? '';
     final dateText = rawDate.isEmpty || rawDate == locals.noUploadDate
         ? ''
         : formatRelativeDate(context, rawDate);
-    final name = (channelName ?? '').trim();
+    final name = (widget.channelName ?? '').trim();
 
-    final normalizedAvatar = (avatarUrl ?? '').trim().isNotEmpty
-        ? normalizeImageUrl(avatarUrl!.trim())
-        : '';
     const avatarSize = 36.0;
     final fallbackAvatar = Container(
       width: avatarSize,
@@ -442,20 +582,20 @@ class CompactVideoMetaRow extends StatelessWidget {
     );
 
     final avatar = ClipOval(
-      child: normalizedAvatar.isNotEmpty
+      child: _avatarUrl.isNotEmpty
           ? CachedNetworkImage(
-              imageUrl: normalizedAvatar,
+              key: ValueKey('avatar_${_avatarUrl}_$_attempt'),
+              imageUrl: _avatarUrl,
               width: avatarSize,
               height: avatarSize,
               fit: BoxFit.cover,
               memCacheWidth: 120,
               memCacheHeight: 120,
-              placeholder: (_, __) => Container(
-                width: avatarSize,
-                height: avatarSize,
-                color: scheme.surfaceContainerHighest,
-              ),
-              errorWidget: (_, __, ___) => fallbackAvatar,
+              placeholder: (_, __) => fallbackAvatar,
+              errorWidget: (_, __, ___) {
+                _handleImageError();
+                return fallbackAvatar;
+              },
             )
           : fallbackAvatar,
     );
@@ -475,7 +615,7 @@ class CompactVideoMetaRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         GestureDetector(
-          onTap: onChannelTap,
+          onTap: widget.onChannelTap,
           child: avatar,
         ),
         const SizedBox(width: 10),
@@ -484,7 +624,7 @@ class CompactVideoMetaRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                title,
+                widget.title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodyMedium?.copyWith(
@@ -501,7 +641,7 @@ class CompactVideoMetaRow extends StatelessWidget {
                     style: metaStyle,
                     children: [
                       if (name.isNotEmpty) TextSpan(text: name),
-                      if (isVerified && name.isNotEmpty)
+                      if (widget.isVerified && name.isNotEmpty)
                         WidgetSpan(
                           alignment: PlaceholderAlignment.middle,
                           child: Padding(

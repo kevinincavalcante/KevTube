@@ -94,6 +94,10 @@ class NewPipeTrendingVideoInfoCardWidget extends StatelessWidget {
               isVerified: cardInfo?.uploaderVerified == true,
               views: cardInfo?.viewCount ?? 0,
               uploadedDate: cardInfo?.uploadDate ?? locals.noUploadDate,
+              channelId: (channelId.isNotEmpty && channelId != 'unknown')
+                  ? channelId
+                  : null,
+              videoId: cardInfo?.videoId,
               onChannelTap: !subscribeRowVisible
                   ? null
                   : () => context.goNamed(

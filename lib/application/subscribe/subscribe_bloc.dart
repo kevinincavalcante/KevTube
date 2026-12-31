@@ -1,5 +1,6 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/core/enums.dart';
+import 'package:fluxtube/core/services/channel_avatar_service.dart';
 import 'package:fluxtube/domain/subscribes/subscribe_services.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:injectable/injectable.dart';
@@ -27,6 +28,7 @@ class SubscribeBloc extends Bloc<SubscribeEvent, SubscribeState> {
       final _state = _result.fold(
           (MainFailure f) => state.copyWith(subscribeStatus: ApiStatus.error),
           (List<Subscribe> resp) {
+        ChannelAvatarService.instance.seedSubscriptions(resp);
         if (state.subscribedChannels != resp) {
           // When loading subscriptions for a profile, also update oldList
           // to prevent auto-refresh in home screen when switching profiles.
@@ -64,8 +66,11 @@ class SubscribeBloc extends Bloc<SubscribeEvent, SubscribeState> {
           subscribeInfo: event.channelInfo, profileName: event.profileName);
       final _state = _result.fold(
           (MainFailure f) => state.copyWith(subscribeStatus: ApiStatus.error),
-          (List<Subscribe> resp) => state.copyWith(
-              subscribeStatus: ApiStatus.loaded, subscribedChannels: resp));
+          (List<Subscribe> resp) {
+        ChannelAvatarService.instance.seedSubscriptions(resp);
+        return state.copyWith(
+            subscribeStatus: ApiStatus.loaded, subscribedChannels: resp);
+      });
 
       emit(_state);
       add(CheckSubscribeInfo(id: event.channelInfo.id, profileName: event.profileName));
@@ -93,6 +98,7 @@ class SubscribeBloc extends Bloc<SubscribeEvent, SubscribeState> {
       }
 
       if (merged != null) {
+        ChannelAvatarService.instance.seedSubscriptions(merged);
         emit(state.copyWith(
             subscribeStatus: ApiStatus.loaded, subscribedChannels: merged));
       } else if (!hasChannels) {

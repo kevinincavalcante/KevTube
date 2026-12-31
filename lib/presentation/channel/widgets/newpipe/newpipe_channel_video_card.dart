@@ -44,6 +44,10 @@ class NewPipeChannelVideoCard extends StatelessWidget {
     final String? durationLabel = isLiveVideo
         ? locals.live
         : (hasDuration ? formatDuration(rawDuration) : null);
+    final videoUri =
+        videoInfo.url == null ? null : Uri.tryParse(videoInfo.url!);
+    final videoId =
+        videoUri?.queryParameters['v'] ?? videoUri?.pathSegments.lastOrNull;
 
     return AnimatedListItem(
       index: index,
@@ -124,6 +128,8 @@ class NewPipeChannelVideoCard extends StatelessWidget {
                   isVerified: videoInfo.uploaderVerified == true,
                   views: videoInfo.viewCount ?? -1,
                   uploadedDate: videoInfo.uploadDate ?? locals.noUploadDate,
+                  channelId: channelId.isEmpty ? null : channelId,
+                  videoId: videoId,
                   onChannelTap: (!subscribeRowVisible || channelId.isEmpty)
                       ? null
                       : () => context.pushNamed(
