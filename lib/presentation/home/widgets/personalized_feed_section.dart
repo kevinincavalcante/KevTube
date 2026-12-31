@@ -165,11 +165,14 @@ class _PersonalizedFeedSectionState extends State<PersonalizedFeedSection> {
       );
     }
 
-    // Keep the Home feed strictly long-form: Shorts already have a dedicated
-    // dock tab and remain available in search results.
+    // Keep the Home feed strictly long-form and playable: Shorts live in their
+    // dock tab, and members-only / paid videos can't be played directly.
     final videos = items
         .where((item) =>
-            item.isShort != true && !(item.url?.contains('/shorts/') ?? false))
+            item.isShort != true &&
+            !(item.url?.contains('/shorts/') ?? false) &&
+            item.contentAvailability != 'MEMBERSHIP' &&
+            item.contentAvailability != 'PAID')
         .toList();
 
     final shimmerRows =

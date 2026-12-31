@@ -217,7 +217,11 @@ class _ScreenHomeState extends State<ScreenHome> {
           return;
         case HomeChipType.ytChip:
           final res = await SmartTubeChannel.getHomeChipFeed(chip.token ?? '');
-          videos = res.$1;
+          videos = res.$1
+              .where((v) =>
+                  v.contentAvailability != 'MEMBERSHIP' &&
+                  v.contentAvailability != 'PAID')
+              .toList();
           nextPage = res.$2;
         case HomeChipType.topic:
           final category = chip.category ?? HomeCategory.home;

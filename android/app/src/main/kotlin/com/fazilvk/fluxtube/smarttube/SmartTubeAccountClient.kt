@@ -996,7 +996,7 @@ class SmartTubeAccountClient(
             if (!uploadDate.isNullOrBlank()) addProperty("uploadDate", uploadDate)
             addProperty("isLive", isLive)
             addProperty("isShort", isShort)
-            addProperty("contentAvailability", "AVAILABLE")
+            addProperty("contentAvailability", detectContentAvailability(tile))
         }
     }
 
@@ -1071,8 +1071,46 @@ class SmartTubeAccountClient(
             if (!uploadDate.isNullOrBlank()) addProperty("uploadDate", uploadDate)
             addProperty("isLive", isLive)
             addProperty("isShort", false)
-            addProperty("contentAvailability", "AVAILABLE")
+            addProperty("contentAvailability", detectContentAvailability(vr))
         }
+    }
+
+    /**
+     * Detects `MEMBERSHIP` / `PAID` badges inside TV `tileRenderer` and
+     * standard `videoRenderer` JSON so Home can hide videos the user cannot
+     * play without a paid membership or purchase. Checks badge/overlay nodes
+     * only (not the video title) to avoid false positives.
+     */
+    private fun detectContentAvailability(node: JsonObject): String {
+        val badgeText = buildString {
+            node.get("badges")?.let { append(it.toString()) }
+            node.get("ownerBadges")?.let { append(' ').append(it.toString()) }
+            node.get("thumbnailOverlays")?.let { append(' ').append(it.toString()) }
+            node.getAsJsonObject("metadata")
+                ?.getAsJsonObject("tileMetadataRenderer")
+                ?.get("lines")
+                ?.let { append(' ').append(it.toString()) }
+        }.lowercase(Locale.US)
+        if (
+            badgeText.contains("members_only") ||
+            badgeText.contains("members-only") ||
+            badgeText.contains("members only") ||
+            badgeText.contains("sponsors_only") ||
+            badgeText.contains("badge_style_type_members_only") ||
+            badgeText.contains("somente membros") ||
+            badgeText.contains("exclusivo para membros") ||
+            badgeText.contains("solo para miembros")
+        ) {
+            return "MEMBERSHIP"
+        }
+        if (
+            badgeText.contains("badge_style_type_ypc") ||
+            badgeText.contains("buy or rent") ||
+            badgeText.contains("comprar ou alugar")
+        ) {
+            return "PAID"
+        }
+        return "AVAILABLE"
     }
 
     /**

@@ -9,6 +9,7 @@ import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/core/services/ryd_service.dart';
 import 'package:fluxtube/core/strings.dart';
 import 'package:fluxtube/domain/saved/models/local_store.dart';
+import 'package:fluxtube/domain/watch/models/basic_info.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/presentation/download/widgets/download_options_sheet.dart';
@@ -26,6 +27,8 @@ class NewPipeLikeSection extends StatefulWidget {
     required this.pipClicked,
     this.showCommentButton = true,
     this.leading,
+    this.fallbackInfo,
+    this.isLoading = false,
   });
 
   final String id;
@@ -34,6 +37,8 @@ class NewPipeLikeSection extends StatefulWidget {
   final VoidCallback pipClicked;
   final bool showCommentButton;
   final Widget? leading;
+  final VideoBasicInfo? fallbackInfo;
+  final bool isLoading;
 
   @override
   State<NewPipeLikeSection> createState() => _NewPipeLikeSectionState();
@@ -147,9 +152,15 @@ class _NewPipeLikeSectionState extends State<NewPipeLikeSection> {
 
   Widget _buildRow(BuildContext context, SettingsState settingsState,
       bool isSaved, SavedState savedState, int dislikes) {
-    final baseLikes = watchInfo.likeCount ?? 0;
+    final baseLikes = widget.isLoading ? -1 : (watchInfo.likeCount ?? 0);
     final displayedLikes =
         baseLikes < 0 ? baseLikes : (baseLikes + _likeDelta).clamp(0, 1 << 30);
+    final effectiveTitle = (watchInfo.title?.trim().isNotEmpty == true)
+        ? watchInfo.title!
+        : (widget.fallbackInfo?.title ?? '');
+    final effectiveThumb = (watchInfo.thumbnailUrl?.trim().isNotEmpty == true)
+        ? watchInfo.thumbnailUrl
+        : widget.fallbackInfo?.thumbnailUrl;
 
     return ActionButtonsRow(
       likes: displayedLikes,
@@ -175,19 +186,28 @@ class _NewPipeLikeSectionState extends State<NewPipeLikeSection> {
         ShareBottomSheet.show(
           context,
           videoId: id,
-          videoTitle: watchInfo.title ?? '',
-          thumbnailUrl: watchInfo.thumbnailUrl,
+          videoTitle: effectiveTitle,
+          thumbnailUrl: effectiveThumb,
         );
       },
       onTapSave: () => _onTapSave(context, settingsState, isSaved, savedState),
       onTapDownload: () {
+        final hasStreams = (watchInfo.videoStreams?.isNotEmpty ?? false) ||
+            (watchInfo.videoOnlyStreams?.isNotEmpty ?? false) ||
+            (watchInfo.audioStreams?.isNotEmpty ?? false);
+        if (widget.isLoading && !hasStreams) {
+          _toast(context, 'Aguarde o vídeo carregar para baixar.');
+          return;
+        }
         // Use NewPipe streams directly for downloads - same URLs that work for playback
         DownloadOptionsSheet.showWithStreams(
           context,
           videoId: id,
-          title: watchInfo.title ?? '',
-          channelName: watchInfo.uploaderName ?? '',
-          thumbnailUrl: watchInfo.thumbnailUrl,
+          title: effectiveTitle,
+          channelName: (watchInfo.uploaderName?.trim().isNotEmpty == true)
+              ? watchInfo.uploaderName!
+              : (widget.fallbackInfo?.channelName ?? ''),
+          thumbnailUrl: effectiveThumb,
           duration: watchInfo.duration,
           serviceType: settingsState.ytService,
           videoStreams: watchInfo.videoStreams ?? [],
@@ -241,7 +261,9 @@ class _NewPipeLikeSectionState extends State<NewPipeLikeSection> {
     final target = await SaveOptionsSheet.show(
       context,
       videoId: id,
-      videoTitle: watchInfo.title ?? '',
+      videoTitle: (watchInfo.title?.trim().isNotEmpty == true)
+          ? watchInfo.title!
+          : (widget.fallbackInfo?.title ?? ''),
       ytService: ytService,
     );
     if (target == null || !context.mounted) return;
@@ -285,13 +307,23 @@ class _NewPipeLikeSectionState extends State<NewPipeLikeSection> {
       SavedEvent.addVideoInfo(
         videoInfo: LocalStoreVideoInfo(
             id: id,
-            title: watchInfo.title,
+            title: (watchInfo.title?.trim().isNotEmpty == true)
+                ? watchInfo.title
+                : widget.fallbackInfo?.title,
             views: watchInfo.viewCount,
-            thumbnail: watchInfo.thumbnailUrl,
+            thumbnail: (watchInfo.thumbnailUrl?.trim().isNotEmpty == true)
+                ? watchInfo.thumbnailUrl
+                : widget.fallbackInfo?.thumbnailUrl,
             uploadedDate: watchInfo.textualUploadDate ?? '',
-            uploaderAvatar: watchInfo.uploaderAvatarUrl,
-            uploaderName: watchInfo.uploaderName,
-            uploaderId: _extractChannelId(watchInfo.uploaderUrl),
+            uploaderAvatar:
+                (watchInfo.uploaderAvatarUrl?.trim().isNotEmpty == true)
+                    ? watchInfo.uploaderAvatarUrl
+                    : widget.fallbackInfo?.channelThumbnailUrl,
+            uploaderName: (watchInfo.uploaderName?.trim().isNotEmpty == true)
+                ? watchInfo.uploaderName
+                : widget.fallbackInfo?.channelName,
+            uploaderId: _extractChannelId(watchInfo.uploaderUrl) ??
+                widget.fallbackInfo?.channelId,
             uploaderSubscriberCount:
                 watchInfo.uploaderSubscriberCount?.toString(),
             duration: watchInfo.duration,

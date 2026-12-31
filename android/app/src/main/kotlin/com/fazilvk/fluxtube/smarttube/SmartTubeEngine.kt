@@ -646,7 +646,7 @@ class SmartTubeEngine(private val appContext: Context) {
             putDate("uploadDate", published)
             putBool("isLive", isLive)
             putBool("isShort", false)
-            putStr("contentAvailability", "AVAILABLE")
+            putStr("contentAvailability", detectWebAvailability(vm))
         }
         return id to item
     }
@@ -737,9 +737,47 @@ class SmartTubeEngine(private val appContext: Context) {
             putDate("uploadDate", published)
             putBool("isLive", isLive)
             putBool("isShort", false)
-            putStr("contentAvailability", "AVAILABLE")
+            putStr("contentAvailability", detectWebAvailability(vr))
         }
         return id to item
+    }
+
+    /**
+     * Checks badge/overlay nodes only (not the video title) for `MEMBERSHIP`
+     * / `PAID` markers so Home can hide unplayable paid/members-only items.
+     */
+    private fun detectWebAvailability(node: JsonObject): String {
+        val badgeText = buildString {
+            node.get("badges")?.let { append(it.toString()) }
+            node.get("ownerBadges")?.let { append(' ').append(it.toString()) }
+            node.get("thumbnailOverlays")?.let { append(' ').append(it.toString()) }
+            node.get("contentImage")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("thumbnailViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("overlays")?.let { append(' ').append(it.toString()) }
+            node.get("metadata")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("lockupMetadataViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("metadata")?.let { append(' ').append(it.toString()) }
+        }.lowercase(Locale.US)
+        if (
+            badgeText.contains("members_only") ||
+            badgeText.contains("members-only") ||
+            badgeText.contains("members only") ||
+            badgeText.contains("sponsors_only") ||
+            badgeText.contains("badge_style_type_members_only") ||
+            badgeText.contains("somente membros") ||
+            badgeText.contains("exclusivo para membros") ||
+            badgeText.contains("solo para miembros")
+        ) {
+            return "MEMBERSHIP"
+        }
+        if (
+            badgeText.contains("badge_style_type_ypc") ||
+            badgeText.contains("buy or rent") ||
+            badgeText.contains("comprar ou alugar")
+        ) {
+            return "PAID"
+        }
+        return "AVAILABLE"
     }
 
     private fun findLastContinuationToken(node: com.google.gson.JsonElement?): String? {

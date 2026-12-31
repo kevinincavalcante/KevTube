@@ -339,6 +339,78 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                   final watchInfo = state.newPipeWatchResp;
 
                   if (state.fetchNewPipeWatchInfoStatus == ApiStatus.error) {
+                    final classified =
+                        _classifyWatchError(state.newPipeErrorMessage);
+                    if (classified != null) {
+                      final scheme = Theme.of(context).colorScheme;
+                      return Scaffold(
+                        appBar: AppBar(),
+                        body: SafeArea(
+                          child: Center(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 32,
+                                vertical: 24,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 64,
+                                    height: 64,
+                                    decoration: BoxDecoration(
+                                      color: scheme.surfaceContainerHigh,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Icon(
+                                      classified.icon,
+                                      size: 30,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    classified.title,
+                                    textAlign: TextAlign.center,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium
+                                        ?.copyWith(fontWeight: FontWeight.w700),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    classified.subtitle,
+                                    textAlign: TextAlign.center,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(
+                                            color: scheme.onSurfaceVariant),
+                                  ),
+                                  const SizedBox(height: 24),
+                                  FilledButton(
+                                    onPressed: () =>
+                                        Navigator.of(context).maybePop(),
+                                    child: const Text('Voltar'),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  TextButton(
+                                    onPressed: () =>
+                                        BlocProvider.of<WatchBloc>(context).add(
+                                      WatchEvent.getNewPipeWatchInfo(
+                                        id: widget.id,
+                                      ),
+                                    ),
+                                    child: Text(locals.retry),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }
                     if (_autoRetriedVideoId != widget.id) {
                       _autoRetriedVideoId = widget.id;
                       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -666,51 +738,41 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                             },
                                           ),
                                           const SizedBox(height: 10),
-                                          (state.fetchNewPipeWatchInfoStatus ==
+                                          Builder(
+                                            builder: (context) {
+                                              final isLoading = state
+                                                          .fetchNewPipeWatchInfoStatus ==
                                                       ApiStatus.initial ||
                                                   state.fetchNewPipeWatchInfoStatus ==
-                                                      ApiStatus.loading)
-                                              ? ((state
-                                                              .selectedVideoBasicDetails
-                                                              ?.id ==
-                                                          widget.id) &&
-                                                      (state
-                                                              .selectedVideoBasicDetails
-                                                              ?.channelId
-                                                              ?.isNotEmpty ??
-                                                          false))
-                                                  ? NewPipeChannelInfoSection(
-                                                      state: state,
-                                                      watchInfo: watchInfo,
-                                                      locals: locals,
-                                                      inline: true,
-                                                      fallbackInfo: state
-                                                          .selectedVideoBasicDetails,
-                                                    )
-                                                  : const ShimmerLikeWidget()
-                                              : NewPipeLikeSection(
-                                                  id: widget.id,
+                                                      ApiStatus.loading;
+                                              final fallback = state
+                                                          .selectedVideoBasicDetails
+                                                          ?.id ==
+                                                      widget.id
+                                                  ? state
+                                                      .selectedVideoBasicDetails
+                                                  : null;
+                                              return NewPipeLikeSection(
+                                                id: widget.id,
+                                                state: state,
+                                                watchInfo: watchInfo,
+                                                fallbackInfo: fallback,
+                                                isLoading: isLoading,
+                                                showCommentButton: false,
+                                                leading:
+                                                    NewPipeChannelInfoSection(
                                                   state: state,
                                                   watchInfo: watchInfo,
-                                                  showCommentButton: false,
-                                                  leading:
-                                                      NewPipeChannelInfoSection(
-                                                    state: state,
-                                                    watchInfo: watchInfo,
-                                                    locals: locals,
-                                                    inline: true,
-                                                    fallbackInfo: state
-                                                                .selectedVideoBasicDetails
-                                                                ?.id ==
-                                                            widget.id
-                                                        ? state
-                                                            .selectedVideoBasicDetails
-                                                        : null,
-                                                  ),
-                                                  pipClicked: () {
-                                                    _enterAppPipAndPop();
-                                                  },
+                                                  locals: locals,
+                                                  inline: true,
+                                                  fallbackInfo: fallback,
                                                 ),
+                                                pipClicked: () {
+                                                  _enterAppPipAndPop();
+                                                },
+                                              );
+                                            },
+                                          ),
                                           if (!state.isDescriptionTapped &&
                                               !state.isTapComments &&
                                               !settingsState.isHideComments &&
@@ -816,6 +878,63 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
     final parts = url.split('/').where((part) => part.isNotEmpty).toList();
     return parts.isEmpty ? null : parts.last;
   }
+}
+
+({IconData icon, String title, String subtitle})? _classifyWatchError(
+  String? rawError,
+) {
+  final msg = (rawError ?? '').toLowerCase();
+  if (msg.isEmpty) return null;
+
+  if (msg.contains('this video is private') ||
+      msg.contains('video is private') ||
+      msg.contains('vídeo privado')) {
+    return (
+      icon: Icons.lock_outline_rounded,
+      title: 'Vídeo privado',
+      subtitle: 'O dono definiu este vídeo como privado.',
+    );
+  }
+  if (msg.contains('members-only') ||
+      msg.contains('members only') ||
+      msg.contains('join this channel') ||
+      msg.contains('exclusivo para membros') ||
+      msg.contains('somente membros')) {
+    return (
+      icon: Icons.workspace_premium_outlined,
+      title: 'Exclusivo para membros',
+      subtitle: 'Este vídeo está disponível apenas para membros do canal.',
+    );
+  }
+  if (msg.contains('confirm your age') ||
+      msg.contains('age-restricted') ||
+      msg.contains('age restricted')) {
+    return (
+      icon: Icons.shield_outlined,
+      title: 'Conteúdo restrito',
+      subtitle: 'Este vídeo possui restrição de idade ou conta.',
+    );
+  }
+  if (msg.contains('has been removed') ||
+      msg.contains('no longer available') ||
+      msg.contains('video unavailable') ||
+      msg.contains('this video is unavailable') ||
+      msg.contains('playability_error')) {
+    return (
+      icon: Icons.videocam_off_outlined,
+      title: 'Vídeo indisponível',
+      subtitle: 'Este vídeo foi removido ou não está mais disponível.',
+    );
+  }
+  if (msg.contains('playability_login_required') ||
+      msg.contains('login required')) {
+    return (
+      icon: Icons.lock_person_outlined,
+      title: 'Login necessário',
+      subtitle: 'Este vídeo exige uma conta com permissão para assistir.',
+    );
+  }
+  return null;
 }
 
 class _LiveChatPreviewCard extends StatelessWidget {
