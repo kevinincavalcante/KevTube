@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import 'package:fluxtube/core/services/audio_handler_service.dart';
 import 'package:fluxtube/core/services/log_collector.dart';
 import 'package:fluxtube/domain/kevtune/kevtune_models.dart';
 import 'package:fluxtube/infrastructure/kevtune/kevtune_channel.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 enum KevTuneRepeatMode { off, all, one }
 
@@ -47,6 +49,60 @@ class KevTunePlayerController extends ChangeNotifier {
   final Set<String> _fetchingRadioFor = {};
   int? _pendingShuffleIndex;
   String? _lastPreloadedVideoId;
+
+  static const _historyKey = 'kevtune_play_history';
+  static const _maxHistory = 20;
+
+  /// Persists the most recently played tracks locally so Explore can build
+  /// MeeTune-style "Because you played" shelves even without a Web login.
+  Future<void> _recordHistory(KevTuneItem item) async {
+    final vid = item.videoId?.trim() ?? '';
+    if (vid.length != 11) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final existing = _decodeHistory(prefs.getString(_historyKey));
+      existing.removeWhere((e) => e.videoId == vid);
+      existing.insert(0, item);
+      if (existing.length > _maxHistory) {
+        existing.removeRange(_maxHistory, existing.length);
+      }
+      final encoded = jsonEncode([
+        for (final e in existing)
+          {
+            'title': e.title,
+            if (e.subtitle != null) 'subtitle': e.subtitle,
+            if (e.art != null) 'art': e.art,
+            'videoId': e.videoId,
+            if (e.artist != null) 'artist': e.artist,
+            if (e.duration != null) 'duration': e.duration,
+            'kind': e.kind,
+          },
+      ]);
+      await prefs.setString(_historyKey, encoded);
+    } catch (_) {
+      // Best-effort history persistence.
+    }
+  }
+
+  Future<List<KevTuneItem>> loadRecentHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return _decodeHistory(prefs.getString(_historyKey));
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static List<KevTuneItem> _decodeHistory(String? raw) {
+    if (raw == null || raw.isEmpty) return [];
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return [];
+    return decoded
+        .whereType<Map<String, dynamic>>()
+        .map(KevTuneItem.fromJson)
+        .where((e) => (e.videoId ?? '').length == 11)
+        .toList();
+  }
 
   List<KevTuneItem> get queue => List.unmodifiable(_queue);
   int get currentIndex => _currentIndex;
@@ -171,6 +227,7 @@ class KevTunePlayerController extends ChangeNotifier {
     notifyListeners();
 
     await KevTuneChannel.play(vid);
+    unawaited(_recordHistory(item));
     unawaited(_ensureAndSyncMediaSession(item));
     unawaited(_refreshLikeStatus(vid));
     unawaited(loadLyrics(
