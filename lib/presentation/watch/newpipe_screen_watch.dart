@@ -609,18 +609,63 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                                   ),
                                                 ),
                                           const SizedBox(height: 4),
-                                          (state.fetchNewPipeWatchInfoStatus ==
+                                          Builder(
+                                            builder: (context) {
+                                              final fallback = state
+                                                          .selectedVideoBasicDetails
+                                                          ?.id ==
+                                                      widget.id
+                                                  ? state
+                                                      .selectedVideoBasicDetails
+                                                  : null;
+                                              final collabs =
+                                                  watchInfo.collaborators ??
+                                                      const [];
+                                              final primaryCollab =
+                                                  collabs.isNotEmpty
+                                                      ? collabs.first
+                                                      : null;
+                                              final loading = state
+                                                          .fetchNewPipeWatchInfoStatus ==
                                                       ApiStatus.initial ||
                                                   state.fetchNewPipeWatchInfoStatus ==
-                                                      ApiStatus.loading)
-                                              ? const SizedBox()
-                                              : ViewRowWidget(
-                                                  views: watchInfo.viewCount,
-                                                  uploadedDate: watchInfo
-                                                          .textualUploadDate ??
-                                                      '',
-                                                ),
-                                          const SizedBox(height: 12),
+                                                      ApiStatus.loading;
+                                              final channelName = (primaryCollab
+                                                          ?.name
+                                                          .trim()
+                                                          .isNotEmpty ==
+                                                      true)
+                                                  ? primaryCollab!.name.trim()
+                                                  : (watchInfo.uploaderName
+                                                              ?.trim()
+                                                              .isNotEmpty ==
+                                                          true
+                                                      ? watchInfo.uploaderName!
+                                                          .trim()
+                                                      : fallback?.channelName
+                                                          ?.trim());
+                                              final isVerified = (primaryCollab
+                                                          ?.verified ??
+                                                      false) ||
+                                                  (watchInfo.uploaderVerified ==
+                                                      true) ||
+                                                  (fallback?.uploaderVerified ==
+                                                      true);
+                                              return ViewRowWidget(
+                                                channelName: channelName,
+                                                isVerified: isVerified,
+                                                views: loading
+                                                    ? null
+                                                    : watchInfo.viewCount,
+                                                uploadedDate: loading
+                                                    ? ''
+                                                    : (watchInfo
+                                                            .textualUploadDate ??
+                                                        ''),
+                                              );
+                                            },
+                                          ),
+                                          const SizedBox(height: 10),
                                           (state.fetchNewPipeWatchInfoStatus ==
                                                       ApiStatus.initial ||
                                                   state.fetchNewPipeWatchInfoStatus ==
@@ -638,34 +683,30 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                                       state: state,
                                                       watchInfo: watchInfo,
                                                       locals: locals,
+                                                      inline: true,
                                                       fallbackInfo: state
                                                           .selectedVideoBasicDetails,
                                                     )
-                                                  : const ShimmerSubscribeWidget()
-                                              : NewPipeChannelInfoSection(
-                                                  state: state,
-                                                  watchInfo: watchInfo,
-                                                  locals: locals,
-                                                  fallbackInfo: state
-                                                              .selectedVideoBasicDetails
-                                                              ?.id ==
-                                                          widget.id
-                                                      ? state
-                                                          .selectedVideoBasicDetails
-                                                      : null,
-                                                ),
-                                          const SizedBox(height: 12),
-                                          (state.fetchNewPipeWatchInfoStatus ==
-                                                      ApiStatus.initial ||
-                                                  state.fetchNewPipeWatchInfoStatus ==
-                                                      ApiStatus.loading)
-                                              ? const ShimmerLikeWidget()
+                                                  : const ShimmerLikeWidget()
                                               : NewPipeLikeSection(
                                                   id: widget.id,
                                                   state: state,
                                                   watchInfo: watchInfo,
-                                                  showCommentButton:
-                                                      watchInfo.isLive == true,
+                                                  showCommentButton: false,
+                                                  leading:
+                                                      NewPipeChannelInfoSection(
+                                                    state: state,
+                                                    watchInfo: watchInfo,
+                                                    locals: locals,
+                                                    inline: true,
+                                                    fallbackInfo: state
+                                                                .selectedVideoBasicDetails
+                                                                ?.id ==
+                                                            widget.id
+                                                        ? state
+                                                            .selectedVideoBasicDetails
+                                                        : null,
+                                                  ),
                                                   pipClicked: () {
                                                     _enterAppPipAndPop();
                                                   },
@@ -673,29 +714,37 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
                                           if (!state.isDescriptionTapped &&
                                               !state.isTapComments &&
                                               !settingsState.isHideComments &&
-                                              watchInfo.isLive != true &&
                                               state.fetchNewPipeWatchInfoStatus ==
                                                   ApiStatus.loaded) ...[
                                             const SizedBox(height: 12),
-                                            _CommentsPreviewCard(
-                                              locals: locals,
-                                              commentCount: state
-                                                  .newPipeComments.commentCount,
-                                              comments: state
-                                                      .newPipeComments
-                                                      .comments ??
-                                                  const [],
-                                              isLoading: state
-                                                      .fetchNewPipeCommentsStatus ==
-                                                  ApiStatus.loading,
-                                              onTap: () => BlocProvider.of<
-                                                      WatchBloc>(context)
-                                                  .add(WatchEvent
-                                                      .getNewPipeComments(
-                                                          id: widget.id)),
-                                            ),
+                                            watchInfo.isLive == true
+                                                ? _LiveChatPreviewCard(
+                                                    onTap: () => BlocProvider.of<
+                                                            WatchBloc>(context)
+                                                        .add(WatchEvent
+                                                            .getNewPipeComments(
+                                                                id: widget.id)),
+                                                  )
+                                                : _CommentsPreviewCard(
+                                                    locals: locals,
+                                                    commentCount: state
+                                                        .newPipeComments
+                                                        .commentCount,
+                                                    comments: state
+                                                            .newPipeComments
+                                                            .comments ??
+                                                        const [],
+                                                    isLoading: state
+                                                            .fetchNewPipeCommentsStatus ==
+                                                        ApiStatus.loading,
+                                                    onTap: () => BlocProvider.of<
+                                                            WatchBloc>(context)
+                                                        .add(WatchEvent
+                                                            .getNewPipeComments(
+                                                                id: widget.id)),
+                                                  ),
                                           ],
-                                          const SizedBox(height: 12),
+                                          const SizedBox(height: 14),
                                           state.isDescriptionTapped
                                               ? NewPipeDescriptionSection(
                                                   height: height,
@@ -766,6 +815,99 @@ class _NewPipeScreenWatchState extends State<NewPipeScreenWatch>
     if (url == null || url.isEmpty) return null;
     final parts = url.split('/').where((part) => part.isNotEmpty).toList();
     return parts.isEmpty ? null : parts.last;
+  }
+}
+
+class _LiveChatPreviewCard extends StatelessWidget {
+  const _LiveChatPreviewCard({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final lang = Localizations.localeOf(context).languageCode.toLowerCase();
+    final strings = liveChatStringsFor(lang);
+    final subtitle = switch (lang) {
+      'pt' => 'Participe do chat ao vivo...',
+      'es' => 'Únete al chat en vivo...',
+      _ => 'Join the live chat...',
+    };
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  strings.liveChat,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: scheme.primary,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const Spacer(),
+                Icon(
+                  CupertinoIcons.chevron_right,
+                  size: 16,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.chat_bubble_outline_rounded,
+                    size: 13,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

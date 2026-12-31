@@ -36,6 +36,7 @@ class ActionButtonsRow extends StatelessWidget {
     this.showCommentButton = true,
     this.isLive = false,
     this.videoId,
+    this.leading,
   });
 
   final int likes;
@@ -57,6 +58,10 @@ class ActionButtonsRow extends StatelessWidget {
   final bool showPip;
   final bool showCommentButton;
   final bool isLive;
+
+  /// Optional leading widget (e.g. inline channel avatar + Subscribe pill)
+  /// placed inside the same horizontal scrollable strip as the action pills.
+  final Widget? leading;
 
   /// When set and the backend has no dislike count, the count is looked up
   /// from Return YouTube Dislike.
@@ -89,6 +94,10 @@ class ActionButtonsRow extends StatelessWidget {
         physics: const BouncingScrollPhysics(),
         child: Row(
           children: [
+            if (leading != null) ...[
+              leading!,
+              const SizedBox(width: 8),
+            ],
             // Like button
             _ActionButton(
               index: 0,

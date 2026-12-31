@@ -46,8 +46,9 @@ String formatRelativeDateIn(String? rawDate, {required String languageCode}) {
     // Piped uses "0" as the uploadDate placeholder; hide bare numbers.
     if (_bareNumber.hasMatch(raw)) return '';
     // Localized relative text or live markers ("Streaming", "Ao vivo"...)
-    // pass through untouched.
-    return raw;
+    // pass through untouched — strip verbose live-start prefixes so the
+    // compact watch metadata row doesn't truncate.
+    return raw.replaceFirst(_verboseRelativePrefix, '').trim();
   }
 
   final now = DateTime.now();
@@ -181,11 +182,25 @@ DateTime? _validDate(int year, int month, int day) {
 
 final RegExp _datePrefix = RegExp(
   r'^(?:'
+  r'transmiss[ãa]o ao vivo iniciada em|transmiss[ãa]o iniciada em|'
   r'transmitido ao vivo em|transmitido em|estreou em|publicado em|ao vivo desde|'
+  r'iniciada em|iniciado em|'
   r'streamed live on|streamed live|streamed on|streamed|premiered on|premiered|'
-  r'published on|started streaming on|live since|'
-  r'transmitido en vivo el|emitido en directo el|estrenado el|publicado el|'
-  r'diffus[ée] en direct le|diffus[ée] le|publi[ée] le'
+  r'published on|started streaming on|started streaming|live since|'
+  r'transmisi[óo]n en vivo iniciada el|transmisi[óo]n iniciada el|'
+  r'transmitido en vivo el|emitido en directo el|estrenado el|publicado el|en vivo desde|'
+  r'diffusion commenc[ée]e le|diffus[ée] en direct le|diffus[ée] le|publi[ée] le'
+  r')\s+',
+  caseSensitive: false,
+);
+
+final RegExp _verboseRelativePrefix = RegExp(
+  r'^(?:'
+  r'transmiss[ãa]o ao vivo iniciada|transmiss[ãa]o iniciada|'
+  r'transmitido ao vivo|transmitido|'
+  r'started streaming|streamed live|streamed|'
+  r'transmisi[óo]n iniciada|transmitido en vivo|emitido en directo|'
+  r'diffusion commenc[ée]e|diffus[ée] en direct'
   r')\s+',
   caseSensitive: false,
 );

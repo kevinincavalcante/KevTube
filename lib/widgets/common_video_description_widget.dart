@@ -62,16 +62,25 @@ class ViewRowWidget extends StatelessWidget {
     super.key,
     this.views,
     this.uploadedDate,
+    this.channelName,
+    this.isVerified = false,
+    this.onChannelTap,
     this.maxLines = 1,
   });
 
   final int? views;
   final String? uploadedDate;
+  final String? channelName;
+  final bool isVerified;
+  final VoidCallback? onChannelTap;
   final int? maxLines;
 
   @override
   Widget build(BuildContext context) {
     final locals = S.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final cleanChannel = channelName?.trim() ?? '';
+
     // Extractors report unknown counts as -1 and callers pass the "No date"
     // placeholder for missing dates; neither is worth showing.
     final viewCount = views ?? -1;
@@ -89,18 +98,54 @@ class ViewRowWidget extends StatelessWidget {
       if (viewsText.isNotEmpty) viewsText,
       if (formattedDate.isNotEmpty) formattedDate,
     ];
-    if (parts.isEmpty) return const SizedBox.shrink();
+    if (cleanChannel.isEmpty && parts.isEmpty) return const SizedBox.shrink();
 
     final style = Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          color: scheme.onSurfaceVariant,
           fontWeight: FontWeight.w600,
         );
 
-    return Text(
-      parts.join(' • '),
-      maxLines: maxLines,
-      style: style,
-      overflow: maxLines == null ? TextOverflow.visible : TextOverflow.ellipsis,
+    final textWidget = cleanChannel.isEmpty
+        ? Text(
+            parts.join(' • '),
+            maxLines: maxLines,
+            style: style,
+            overflow:
+                maxLines == null ? TextOverflow.visible : TextOverflow.ellipsis,
+          )
+        : Text.rich(
+            TextSpan(
+              style: style,
+              children: [
+                TextSpan(
+                  text: cleanChannel,
+                  style: style?.copyWith(color: scheme.onSurface),
+                ),
+                if (isVerified)
+                  WidgetSpan(
+                    alignment: PlaceholderAlignment.middle,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 3),
+                      child: Icon(
+                        Icons.verified,
+                        color: scheme.primary,
+                        size: 13,
+                      ),
+                    ),
+                  ),
+                if (parts.isNotEmpty) TextSpan(text: ' • ${parts.join(' • ')}'),
+              ],
+            ),
+            maxLines: maxLines,
+            overflow:
+                maxLines == null ? TextOverflow.visible : TextOverflow.ellipsis,
+          );
+
+    if (onChannelTap == null || cleanChannel.isEmpty) return textWidget;
+    return GestureDetector(
+      onTap: onChannelTap,
+      behavior: HitTestBehavior.opaque,
+      child: textWidget,
     );
   }
 }
@@ -329,7 +374,7 @@ class SubscribeRowWidget extends StatelessWidget {
                 ),
         ),
         AppSpacing.width12,
-        _SubscribeButton(
+        SubscribePillButton(
           subscribed: subscribed,
           onTap: onSubscribeTap,
         ),
@@ -488,8 +533,8 @@ class CompactVideoMetaRow extends StatelessWidget {
 
 /// Minimalist pill-shaped subscribe/subscribed toggle matching the app's
 /// active chip style (`onSurface` / `surface`) and compact action row height.
-class _SubscribeButton extends StatelessWidget {
-  const _SubscribeButton({required this.subscribed, this.onTap});
+class SubscribePillButton extends StatelessWidget {
+  const SubscribePillButton({super.key, required this.subscribed, this.onTap});
 
   final bool subscribed;
   final VoidCallback? onTap;
