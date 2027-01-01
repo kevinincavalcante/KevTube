@@ -104,6 +104,9 @@ class _ScreenHomeState extends State<ScreenHome> {
     });
   }
 
+  bool _isMixChip(HomeChipItem? chip) =>
+      chip?.label.toLowerCase().contains('mix') ?? false;
+
   Future<void> _loadMoreYtChipFeed() async {
     final token = _chipNextPage;
     final chip = _selectedChip;
@@ -113,7 +116,10 @@ class _ScreenHomeState extends State<ScreenHome> {
     final reqId = _chipRequestId;
     setState(() => _chipLoadingMore = true);
     try {
-      final (more, next) = await SmartTubeChannel.getHomeChipFeed(token);
+      final (more, next) = await SmartTubeChannel.getHomeChipFeed(
+        token,
+        includeMixes: _isMixChip(chip),
+      );
       if (!mounted || reqId != _chipRequestId) return;
       final seen = _kioskVideos.map((v) => v.videoId ?? '').toSet();
       final deduped = more.where((v) {
@@ -216,7 +222,10 @@ class _ScreenHomeState extends State<ScreenHome> {
         case HomeChipType.home:
           return;
         case HomeChipType.ytChip:
-          final res = await SmartTubeChannel.getHomeChipFeed(chip.token ?? '');
+          final res = await SmartTubeChannel.getHomeChipFeed(
+            chip.token ?? '',
+            includeMixes: _isMixChip(chip),
+          );
           videos = res.$1
               .where((v) =>
                   v.contentAvailability != 'MEMBERSHIP' &&
@@ -498,9 +507,14 @@ class _ScreenHomeState extends State<ScreenHome> {
                   );
                 }
                 final video = _kioskVideos[index];
+                final isMixOrPlaylist =
+                    video.type == 'MIX' || video.type == 'PLAYLIST';
+                final playlistId =
+                    Uri.tryParse(video.url ?? '')?.queryParameters['list'] ??
+                        '';
                 final videoId = video.videoId ?? '';
                 final channelId = video.uploaderUrl?.split('/').last ?? '';
-                if (videoId.isEmpty) {
+                if (isMixOrPlaylist ? playlistId.isEmpty : videoId.isEmpty) {
                   return const SizedBox.shrink();
                 }
 
@@ -516,10 +530,18 @@ class _ScreenHomeState extends State<ScreenHome> {
                     : matchedSub?.avatarUrl;
                 final routeChannelId =
                     channelId.isEmpty ? 'unknown' : channelId;
+                final itemKey =
+                    isMixOrPlaylist ? 'pl_$playlistId' : videoId;
 
                 final card = GestureDetector(
-                  key: ValueKey('kiosk_${_selectedChip?.id ?? "home"}_$videoId'),
+                  key: ValueKey('kiosk_${_selectedChip?.id ?? "home"}_$itemKey'),
                   onTap: () {
+                    if (isMixOrPlaylist && playlistId.isNotEmpty) {
+                      context.goNamed('playlist', pathParameters: {
+                        'playlistId': playlistId,
+                      });
+                      return;
+                    }
                     context.read<WatchBloc>().add(
                           WatchEvent.setSelectedVideoBasicDetails(
                             details: VideoBasicInfo(

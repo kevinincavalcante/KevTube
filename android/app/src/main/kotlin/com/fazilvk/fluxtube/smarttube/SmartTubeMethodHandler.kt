@@ -217,7 +217,8 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
             "getHomeChipFeed" -> {
                 val continuation = call.argument<String>("continuation")
                     ?: return result.error("MISSING_ARG", "continuation is required", null)
-                launchString(result) { engine.getHomeChipFeed(continuation) }
+                val includeMixes = call.argument<Boolean>("includeMixes") ?: false
+                launchString(result) { engine.getHomeChipFeed(continuation, includeMixes) }
             }
             "getShorts" -> {
                 val continuation = call.argument<String>("nextPage")

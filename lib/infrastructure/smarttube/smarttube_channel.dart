@@ -229,11 +229,15 @@ class SmartTubeChannel {
 
   /// Loads or paginates a YouTube Web Home filter chip feed for [continuation].
   static Future<(List<NewPipeTrendingResp>, String?)> getHomeChipFeed(
-    String continuation,
-  ) async {
+    String continuation, {
+    bool includeMixes = false,
+  }) async {
     final raw = await _channel.invokeMethod<String>(
       'getHomeChipFeed',
-      {'continuation': continuation},
+      {
+        'continuation': continuation,
+        'includeMixes': includeMixes,
+      },
     );
     if (raw == null) return (<NewPipeTrendingResp>[], null);
     final json = jsonDecode(raw) as Map<String, dynamic>;

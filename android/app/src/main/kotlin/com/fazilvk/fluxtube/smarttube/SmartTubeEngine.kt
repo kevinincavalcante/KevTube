@@ -316,7 +316,7 @@ class SmartTubeEngine(
      * Loads or paginates a YouTube Web Home filter chip feed using the opaque
      * continuation token returned by [getHomeChips] (or a previous page).
      */
-    fun getHomeChipFeed(continuation: String): String {
+    fun getHomeChipFeed(continuation: String, includeMixes: Boolean = false): String {
         val rawToken = continuation.trim()
         if (rawToken.isEmpty()) {
             return gson.toJson(JsonObject().apply {
@@ -336,9 +336,20 @@ class SmartTubeEngine(
 
         val videos = JsonArray()
         val seen = HashSet<String>()
-        root.get("onResponseReceivedActions")?.let { collectWebChipVideos(it, videos, seen) }
-        root.get("onResponseReceivedEndpoints")?.let { collectWebChipVideos(it, videos, seen) }
-        root.get("contents")?.let { collectWebChipVideos(it, videos, seen) }
+        fun collectAll(withMixes: Boolean) {
+            root.get("onResponseReceivedActions")?.let { collectWebChipVideos(it, videos, seen, withMixes) }
+            root.get("onResponseReceivedEndpoints")?.let { collectWebChipVideos(it, videos, seen, withMixes) }
+            root.get("contents")?.let { collectWebChipVideos(it, videos, seen, withMixes) }
+        }
+        collectAll(includeMixes)
+        // Fallback: if a chip returned zero regular videos (e.g. a localized
+        // Mixes/Radio chip whose title doesn't contain "mix"), retry keeping
+        // Mix/radio/playlist cards so the chip isn't left blank.
+        var usedMixFallback = false
+        if (!includeMixes && videos.size() == 0) {
+            collectAll(true)
+            usedMixFallback = videos.size() > 0
+        }
 
         val nextPage = findLastContinuationToken(root.get("onResponseReceivedActions"))
             ?: findLastContinuationToken(root.get("onResponseReceivedEndpoints"))
@@ -346,7 +357,8 @@ class SmartTubeEngine(
 
         Log.d(
             TAG,
-            "getHomeChipFeed() -> ${videos.size()} videos, nextPage=${nextPage != null}, " +
+            "getHomeChipFeed(includeMixes=$includeMixes, fallback=$usedMixFallback) -> " +
+                "${videos.size()} items, nextPage=${nextPage != null}, " +
                 "keys=${root.keySet().joinToString(",")}",
         )
         return gson.toJson(
@@ -457,10 +469,11 @@ class SmartTubeEngine(
         node: com.google.gson.JsonElement?,
         out: JsonArray,
         seen: MutableSet<String>,
+        includeMixes: Boolean = false,
     ) {
         if (node == null || node.isJsonNull) return
         if (node.isJsonArray) {
-            for (el in node.asJsonArray) collectWebChipVideos(el, out, seen)
+            for (el in node.asJsonArray) collectWebChipVideos(el, out, seen, includeMixes)
             return
         }
         if (!node.isJsonObject) return
@@ -476,34 +489,143 @@ class SmartTubeEngine(
         }
         val lockup = obj.get("lockupViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
         if (lockup != null) {
-            runCatching { parseWebLockupViewModel(lockup) }.getOrNull()?.let { (id, item) ->
+            runCatching { parseWebLockupViewModel(lockup, includeMixes) }.getOrNull()?.let { (id, item) ->
                 if (seen.add(id)) out.add(item)
             }
             return
         }
+        if (includeMixes) {
+            val radio = obj.get("radioRenderer")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?: obj.get("gridRadioRenderer")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?: obj.get("compactRadioRenderer")?.takeIf { it.isJsonObject }?.asJsonObject
+            if (radio != null) {
+                runCatching { parseWebRadioOrPlaylistRenderer(radio, isMixHint = true) }.getOrNull()?.let { (id, item) ->
+                    if (seen.add(id)) out.add(item)
+                }
+                return
+            }
+            val playlist = obj.get("playlistRenderer")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?: obj.get("gridPlaylistRenderer")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?: obj.get("compactPlaylistRenderer")?.takeIf { it.isJsonObject }?.asJsonObject
+            if (playlist != null) {
+                runCatching { parseWebRadioOrPlaylistRenderer(playlist, isMixHint = false) }.getOrNull()?.let { (id, item) ->
+                    if (seen.add(id)) out.add(item)
+                }
+                return
+            }
+        }
         for ((key, value) in obj.entrySet()) {
-            // Skip Mix/radio/playlist/Shorts cards so the Home feed stays clean.
+            // Skip Shorts/shelves so the Home feed stays clean; skip
+            // Mix/radio/playlist nodes unless explicitly requested.
             if (
-                key == "radioRenderer" ||
-                key == "playlistRenderer" ||
                 key == "reelItemRenderer" ||
                 key == "shortsLockupViewModel" ||
-                key == "richShelfRenderer"
+                key == "richShelfRenderer" ||
+                (!includeMixes && (
+                    key == "radioRenderer" ||
+                        key == "gridRadioRenderer" ||
+                        key == "compactRadioRenderer" ||
+                        key == "playlistRenderer" ||
+                        key == "gridPlaylistRenderer" ||
+                        key == "compactPlaylistRenderer"
+                    ))
             ) {
                 continue
             }
-            collectWebChipVideos(value, out, seen)
+            collectWebChipVideos(value, out, seen, includeMixes)
         }
     }
 
-    private fun parseWebLockupViewModel(vm: JsonObject): Pair<String, JsonObject>? {
+    private fun isMixTitleOrId(playlistId: String, title: String): Boolean {
+        if (playlistId.startsWith("RD")) return true
+        val lower = title.lowercase()
+        return lower.startsWith("mix ") || lower.startsWith("mix:") || lower.startsWith("my mix") ||
+            lower.startsWith("meu mix") || lower.contains("mix de ") || lower.contains("mix - ")
+    }
+
+    private fun buildMixPlaylistItem(
+        playlistId: String,
+        videoId: String?,
+        title: String,
+        thumb: String,
+        subtitle: String?,
+        isMix: Boolean,
+    ): Pair<String, JsonObject> {
+        val url = if (!videoId.isNullOrBlank()) {
+            "https://www.youtube.com/watch?v=$videoId&list=$playlistId"
+        } else {
+            "https://www.youtube.com/playlist?list=$playlistId"
+        }
+        val item = JsonObject().apply {
+            putStr("url", url)
+            putStr("name", cleanBidiMarks(title))
+            putStr("thumbnailUrl", thumb)
+            putStr("type", if (isMix) "MIX" else "PLAYLIST")
+            putStr("uploaderName", subtitle?.let(::cleanBidiMarks))
+            putStr("uploaderUrl", null)
+            putStr("uploaderAvatarUrl", null)
+            putBool("uploaderVerified", false)
+            putNum("duration", -1)
+            putNum("viewCount", -1)
+            putDate("uploadDate", null)
+            putBool("isLive", false)
+            putBool("isShort", false)
+            putStr("contentAvailability", "AVAILABLE")
+        }
+        return "pl:$playlistId" to item
+    }
+
+    private fun parseWebRadioOrPlaylistRenderer(obj: JsonObject, isMixHint: Boolean): Pair<String, JsonObject>? {
+        val nav = obj.get("navigationEndpoint")?.takeIf { it.isJsonObject }?.asJsonObject
+        val watchEp = nav?.get("watchEndpoint")?.takeIf { it.isJsonObject }?.asJsonObject
+        val watchPlaylistEp = nav?.get("watchPlaylistEndpoint")?.takeIf { it.isJsonObject }?.asJsonObject
+        val browseEp = nav?.get("browseEndpoint")?.takeIf { it.isJsonObject }?.asJsonObject
+
+        val playlistId = obj.get("playlistId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: watchEp?.get("playlistId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            ?: watchPlaylistEp?.get("playlistId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            ?: browseEp?.get("browseId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                ?.removePrefix("VL")?.takeIf { it.isNotEmpty() }
+            ?: return null
+
+        val videoId = watchEp?.get("videoId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+            ?.takeIf { it.length == 11 }
+        val title = readWebText(obj.get("title"))?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val subtitle = readWebText(obj.get("longBylineText"))?.trim()?.takeIf { it.isNotEmpty() }
+            ?: readWebText(obj.get("shortBylineText"))?.trim()?.takeIf { it.isNotEmpty() }
+        val thumb = bestWebThumbnail(obj.get("thumbnail"))
+            ?: obj.get("thumbnails")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?.firstOrNull()?.let { bestWebThumbnail(it) }
+            ?: videoId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+            ?: return null
+
+        val isMix = isMixHint || isMixTitleOrId(playlistId, title)
+        return buildMixPlaylistItem(playlistId, videoId, title, thumb, subtitle, isMix)
+    }
+
+    private fun parseWebLockupViewModel(
+        vm: JsonObject,
+        includeMixes: Boolean = false,
+    ): Pair<String, JsonObject>? {
         val contentType = vm.get("contentType")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
         if (
-            contentType.contains("PLAYLIST") ||
             contentType.contains("SHORT") ||
             contentType.contains("PODCAST") ||
             contentType.contains("COURSE")
         ) {
+            return null
+        }
+
+        val contentImage = vm.get("contentImage")?.takeIf { it.isJsonObject }?.asJsonObject
+        val collectionThumbVm = contentImage?.get("collectionThumbnailViewModel")
+            ?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.get("primaryThumbnail")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.get("thumbnailViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+        val isPlaylistOrMix = contentType.contains("PLAYLIST") || collectionThumbVm != null
+        if (isPlaylistOrMix && !includeMixes) {
             return null
         }
 
@@ -512,6 +634,52 @@ class SmartTubeEngine(
             ?.get("onTap")?.takeIf { it.isJsonObject }?.asJsonObject
             ?.get("innertubeCommand")?.takeIf { it.isJsonObject }?.asJsonObject
         if (onTapCmd?.has("reelWatchEndpoint") == true) return null
+
+        if (isPlaylistOrMix) {
+            val watchEp = onTapCmd?.get("watchEndpoint")?.takeIf { it.isJsonObject }?.asJsonObject
+            val watchPlaylistEp = onTapCmd?.get("watchPlaylistEndpoint")?.takeIf { it.isJsonObject }?.asJsonObject
+            val browseEp = onTapCmd?.get("browseEndpoint")?.takeIf { it.isJsonObject }?.asJsonObject
+            val rawContentId = vm.get("contentId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+            val playlistId = watchEp?.get("playlistId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: watchPlaylistEp?.get("playlistId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                ?: browseEp?.get("browseId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                    ?.removePrefix("VL")?.takeIf { it.isNotEmpty() }
+                ?: rawContentId?.takeIf { it.length >= 4 }
+                ?: return null
+            val videoId = watchEp?.get("videoId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                ?.takeIf { it.length == 11 }
+            val metaVm = vm.get("metadata")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("lockupMetadataViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?: return null
+            val title = readWebText(metaVm.get("title"))?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return null
+            val thumbVm = collectionThumbVm
+                ?: contentImage?.get("thumbnailViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+            val thumb = bestWebThumbnail(thumbVm?.get("image"))
+                ?: videoId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+                ?: return null
+            val rows = metaVm.get("metadata")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("contentMetadataViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("metadataRows")?.takeIf { it.isJsonArray }?.asJsonArray
+            val subtitleParts = mutableListOf<String>()
+            if (rows != null && rows.size() > 0) {
+                val firstParts = rows.get(0)?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.get("metadataParts")?.takeIf { it.isJsonArray }?.asJsonArray
+                if (firstParts != null) {
+                    for (p in firstParts) {
+                        val t = readWebText(
+                            p.takeIf { it.isJsonObject }?.asJsonObject?.get("text"),
+                        )?.trim()?.takeIf { it.isNotEmpty() }
+                        if (t != null) subtitleParts.add(t)
+                    }
+                }
+            }
+            val subtitle = subtitleParts.joinToString(" • ").takeIf { it.isNotEmpty() }
+            val isMix = isMixTitleOrId(playlistId, title)
+            return buildMixPlaylistItem(playlistId, videoId, title, thumb, subtitle, isMix)
+        }
 
         val id = vm.get("contentId")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
             ?.takeIf { it.length == 11 }
@@ -526,8 +694,7 @@ class SmartTubeEngine(
         val title = readWebText(metaVm.get("title"))?.trim()?.takeIf { it.isNotEmpty() }
             ?: return null
 
-        val thumbVm = vm.get("contentImage")?.takeIf { it.isJsonObject }?.asJsonObject
-            ?.get("thumbnailViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
+        val thumbVm = contentImage?.get("thumbnailViewModel")?.takeIf { it.isJsonObject }?.asJsonObject
         val thumb = bestWebThumbnail(thumbVm?.get("image"))
             ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
 
