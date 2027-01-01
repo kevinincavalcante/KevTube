@@ -20,6 +20,8 @@ class PlaybackQueue extends ChangeNotifier {
   PlaybackQueue._();
 
   final List<VideoBasicInfo> _queue = [];
+  final List<VideoBasicInfo> _history = [];
+  static const int _maxHistory = 30;
   int _currentIndex = -1;
   bool _userManaged = false;
 
@@ -125,6 +127,17 @@ class PlaybackQueue extends ChangeNotifier {
     log('[Queue] Shuffled ${tail.length} upcoming videos');
   }
 
+  /// Records [video] in the short session playback history used by the
+  /// player's Previous button when navigating across related videos.
+  void _recordHistory(VideoBasicInfo video) {
+    if (video.id.isEmpty) return;
+    if (_history.isNotEmpty && _history.last.id == video.id) return;
+    _history.add(video);
+    if (_history.length > _maxHistory) {
+      _history.removeAt(0);
+    }
+  }
+
   /// Seeds the autoplay fallback from [current]'s related streams.
   ///
   /// Does nothing to the ordering of a user-built queue — it only moves the
@@ -134,6 +147,7 @@ class PlaybackQueue extends ChangeNotifier {
     required Iterable<VideoBasicInfo> related,
   }) {
     if (current.id.isEmpty) return;
+    _recordHistory(current);
 
     if (_userManaged) {
       final index = _queue.indexWhere((video) => video.id == current.id);
@@ -182,6 +196,45 @@ class PlaybackQueue extends ChangeNotifier {
     }
 
     return _queue[index + 1];
+  }
+
+  /// Peeks the video that the player's Previous button would navigate to
+  /// without mutating queue or history state.
+  VideoBasicInfo? peekPrevious(String? currentVideoId) {
+    if (_userManaged && currentVideoId != null) {
+      final index = _queue.indexWhere((video) => video.id == currentVideoId);
+      if (index > 0) return _queue[index - 1];
+    }
+    for (int i = _history.length - 1; i >= 0; i--) {
+      final item = _history[i];
+      if (item.id.isNotEmpty && item.id != currentVideoId) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  /// Returns the previous video to play before [currentVideoId].
+  ///
+  /// In a user-managed queue (e.g. a playlist), steps backward in the queue.
+  /// Otherwise pops the session history so consecutive Previous taps walk back
+  /// through the videos the viewer watched.
+  VideoBasicInfo? consumePrevious(String? currentVideoId) {
+    if (_userManaged && currentVideoId != null) {
+      final index = _queue.indexWhere((video) => video.id == currentVideoId);
+      if (index > 0) {
+        _currentIndex = index - 1;
+        notifyListeners();
+        return _queue[_currentIndex];
+      }
+    }
+    while (_history.isNotEmpty && _history.last.id == currentVideoId) {
+      _history.removeLast();
+    }
+    if (_history.isEmpty) return null;
+    final prev = _history.last;
+    notifyListeners();
+    return prev;
   }
 
   /// Moves the cursor onto [videoId] when it is already queued. Used when

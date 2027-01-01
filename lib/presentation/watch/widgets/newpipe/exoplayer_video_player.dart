@@ -141,6 +141,7 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   Timer? _sleepTimer;
   late List<VideoChapter> _chapters;
   bool _autoAdvanced = false;
+  DateTime? _lastRestartAt;
   bool _isFullscreenRouteOpen = false;
   bool _autoFullscreenSuppressed = false;
   late PlaybackConfiguration _config;
@@ -1461,15 +1462,46 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
     PlaybackQueue().syncCurrent(next.id);
     BlocProvider.of<WatchBloc>(context)
         .add(WatchEvent.setSelectedVideoBasicDetails(details: next));
+    final channelId =
+        (next.channelId != null && next.channelId!.trim().isNotEmpty)
+            ? next.channelId!.trim()
+            : 'unknown';
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       // goNamed, not pushNamed: autoplay replaces the current watch screen so a
       // long autoplay chain does not pile up back-stack entries.
       context.goNamed('watch', pathParameters: {
         'videoId': next.id,
-        'channelId': next.channelId ?? '',
+        'channelId': channelId,
       });
     });
+  }
+
+  void _handlePreviousTap() {
+    final currentId = widget.watchInfo.id;
+    final hasPrev = PlaybackQueue().peekPrevious(currentId) != null;
+    final now = DateTime.now();
+    final tappedSoonAfterRestart = _lastRestartAt != null &&
+        now.difference(_lastRestartAt!) <= const Duration(seconds: 3);
+    final nearStart = _config.isLive || _positionMs <= 5000;
+
+    // MeeTube-style Previous behavior:
+    // - Near the start of the video (or right after restarting), go back to
+    //   the previous video in queue/history.
+    // - Further in, restart the current video at 0:00 first.
+    if (hasPrev && (nearStart || tappedSoonAfterRestart)) {
+      final prev = PlaybackQueue().consumePrevious(currentId);
+      if (prev != null && prev.id.isNotEmpty && prev.id != currentId) {
+        _lastRestartAt = null;
+        _advanceToNext(prev);
+        return;
+      }
+    }
+    if (!_config.isLive) {
+      _lastRestartAt = now;
+      _startHideTimer();
+      unawaited(_seekTo(0));
+    }
   }
 
   Future<void> _replayVideo() async {
@@ -1986,47 +2018,74 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
     final big = widget.isFullscreen ? 72.0 : 60.0;
     final small = widget.isFullscreen ? 52.0 : 44.0;
     final gap = widget.isFullscreen ? 56.0 : 32.0;
-    final canSeek = !_config.isLive;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (canSeek)
-          _CircleControl(
-            size: small,
-            tooltip: S.of(context).rewind,
-            onTap: () => _skipBy(-widget.skipInterval),
-            child: Icon(CupertinoIcons.gobackward,
-                color: Colors.white, size: small * 0.5),
-          ),
-        if (canSeek) SizedBox(width: gap),
-        _CircleControl(
-          size: big,
-          tooltip: _playIntent ? S.of(context).pause : S.of(context).play,
-          onTap: _togglePlay,
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 150),
-            transitionBuilder: (child, anim) =>
-                ScaleTransition(scale: anim, child: child),
-            child: Icon(
-              _playIntent
-                  ? CupertinoIcons.pause_fill
-                  : CupertinoIcons.play_fill,
-              key: ValueKey(_playIntent),
-              color: Colors.white,
-              size: big * 0.46,
+    final lang = Localizations.localeOf(context).languageCode.toLowerCase();
+    final prevLabel = switch (lang) {
+      'pt' => 'Anterior',
+      'es' => 'Anterior',
+      _ => 'Previous',
+    };
+    final nextLabel = switch (lang) {
+      'pt' => 'Próximo',
+      'es' => 'Siguiente',
+      _ => 'Next',
+    };
+
+    return ListenableBuilder(
+      listenable: PlaybackQueue(),
+      builder: (context, _) {
+        final currentId = widget.watchInfo.id;
+        final next = PlaybackQueue().nextAfter(currentId);
+        final canNext =
+            next != null && next.id.isNotEmpty && next.id != currentId;
+        final hasPrev = PlaybackQueue().peekPrevious(currentId) != null;
+        final canPrev = hasPrev || !_config.isLive;
+
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _CircleControl(
+              size: small,
+              tooltip: prevLabel,
+              onTap: canPrev ? _handlePreviousTap : null,
+              child: Icon(
+                CupertinoIcons.backward_end_fill,
+                color: Colors.white,
+                size: small * 0.46,
+              ),
             ),
-          ),
-        ),
-        if (canSeek) SizedBox(width: gap),
-        if (canSeek)
-          _CircleControl(
-            size: small,
-            tooltip: S.of(context).forward,
-            onTap: () => _skipBy(widget.skipInterval),
-            child: Icon(CupertinoIcons.goforward,
-                color: Colors.white, size: small * 0.5),
-          ),
-      ],
+            SizedBox(width: gap),
+            _CircleControl(
+              size: big,
+              tooltip: _playIntent ? S.of(context).pause : S.of(context).play,
+              onTap: _togglePlay,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 150),
+                transitionBuilder: (child, anim) =>
+                    ScaleTransition(scale: anim, child: child),
+                child: Icon(
+                  _playIntent
+                      ? CupertinoIcons.pause_fill
+                      : CupertinoIcons.play_fill,
+                  key: ValueKey(_playIntent),
+                  color: Colors.white,
+                  size: big * 0.46,
+                ),
+              ),
+            ),
+            SizedBox(width: gap),
+            _CircleControl(
+              size: small,
+              tooltip: nextLabel,
+              onTap: canNext ? () => _advanceToNext(next) : null,
+              child: Icon(
+                CupertinoIcons.forward_end_fill,
+                color: Colors.white,
+                size: small * 0.46,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -2599,23 +2658,27 @@ class _CircleControl extends StatelessWidget {
   });
 
   final double size;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final Widget child;
   final String tooltip;
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: Colors.black.withValues(alpha: 0.35),
-        shape: CircleBorder(
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: SizedBox.square(dimension: size, child: Center(child: child)),
+    final enabled = onTap != null;
+    return Opacity(
+      opacity: enabled ? 1.0 : 0.38,
+      child: Tooltip(
+        message: tooltip,
+        child: Material(
+          color: Colors.black.withValues(alpha: 0.35),
+          shape: CircleBorder(
+            side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: SizedBox.square(dimension: size, child: Center(child: child)),
+          ),
         ),
       ),
     );
