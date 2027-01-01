@@ -969,7 +969,7 @@ class DownloadImpl implements DownloadService {
 
   Future<Directory> _getDownloadDirectory() async {
     final appDir = await getApplicationDocumentsDirectory();
-    final downloadDir = Directory('${appDir.path}/FluxTube/Downloads');
+    final downloadDir = Directory('${appDir.path}/KevTube/Downloads');
     if (!await downloadDir.exists()) {
       await downloadDir.create(recursive: true);
     }
@@ -1411,22 +1411,22 @@ class DownloadImpl implements DownloadService {
         // This makes files visible in file managers and media apps
         if (item.downloadType == domain.DownloadType.audioOnly) {
           publicDir = Directory('/storage/emulated/0/Music');
-          subFolder = 'FluxTube';
+          subFolder = 'KevTube';
         } else {
           publicDir = Directory('/storage/emulated/0/Movies');
-          subFolder = 'FluxTube';
+          subFolder = 'KevTube';
         }
       } else {
         // On other platforms, use the downloads directory
         publicDir = await getDownloadsDirectory();
-        subFolder = 'FluxTube';
+        subFolder = 'KevTube';
       }
 
       if (publicDir == null) {
         return const Left(MainFailure.unknown(message: 'Could not access public storage'));
       }
 
-      // Create the FluxTube subfolder
+      // Create the KevTube subfolder
       final targetDir = Directory('${publicDir.path}/$subFolder');
       if (!await targetDir.exists()) {
         await targetDir.create(recursive: true);
