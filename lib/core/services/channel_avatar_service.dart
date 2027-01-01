@@ -103,8 +103,8 @@ class ChannelAvatarService {
     final cleanName = (name ?? '').trim();
     final nameKey = _nameKey(cleanName);
     final keyId = _cacheKey(id: id, name: nameKey);
-    final cached = cached(channelId: id, name: cleanName);
-    if (cached != null) return cached;
+    final cachedUrl = cached(channelId: id, name: cleanName);
+    if (cachedUrl != null) return cachedUrl;
     if (id == null && nameKey == null) return null;
 
     final existing = _inFlight[keyId];
