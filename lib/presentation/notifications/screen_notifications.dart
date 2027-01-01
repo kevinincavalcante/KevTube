@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/kev_theme.dart';
+import 'package:fluxtube/core/services/notification_badge_service.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/widgets/thumbnail_image.dart';
 import 'package:go_router/go_router.dart';
@@ -21,9 +24,6 @@ class ScreenNotifications extends StatefulWidget {
 }
 
 class _ScreenNotificationsState extends State<ScreenNotifications> {
-  static const _readPrefsKey = 'kevtube_read_notifications';
-  static const _maxStoredReadKeys = 300;
-
   final ScrollController _scrollController = ScrollController();
 
   List<YouTubeNotificationItem> _items = const [];
@@ -53,7 +53,8 @@ class _ScreenNotificationsState extends State<ScreenNotifications> {
   Future<void> _loadReadKeys() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getStringList(_readPrefsKey) ?? const [];
+      final saved =
+          prefs.getStringList(NotificationBadgeService.readPrefsKey) ?? const [];
       _readKeys
         ..clear()
         ..addAll(saved);
@@ -62,18 +63,8 @@ class _ScreenNotificationsState extends State<ScreenNotifications> {
     }
   }
 
-  Future<void> _saveReadKeys() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final list = _readKeys.toList();
-      final trimmed = list.length > _maxStoredReadKeys
-          ? list.sublist(list.length - _maxStoredReadKeys)
-          : list;
-      await prefs.setStringList(_readPrefsKey, trimmed);
-    } catch (_) {
-      // Best effort.
-    }
-  }
+  Future<void> _saveReadKeys() =>
+      NotificationBadgeService.instance.syncReadKeys(_readKeys);
 
   YouTubeNotificationItem _applyLocalReadState(YouTubeNotificationItem item) {
     if (item.unread && _readKeys.contains(item.readKey)) {
@@ -162,6 +153,12 @@ class _ScreenNotificationsState extends State<ScreenNotifications> {
         _loading = false;
         _loadingMore = false;
       });
+      unawaited(
+        NotificationBadgeService.instance.applyLoadedItems(
+          page.needsWebLogin ? const <YouTubeNotificationItem>[] : mapped,
+          reset: reset,
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() {

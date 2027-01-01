@@ -22,6 +22,7 @@ import 'package:fluxtube/presentation/routes/app_routes.dart';
 import 'package:fluxtube/presentation/routes/bloc_observer.dart';
 import 'package:fluxtube/presentation/watch/widgets/global_pip_overlay.dart';
 import 'package:fluxtube/core/services/audio_handler_service.dart';
+import 'package:fluxtube/core/services/app_orientation.dart';
 import 'package:fluxtube/core/services/log_collector.dart';
 import 'package:fluxtube/core/services/network_quality_service.dart';
 import 'package:fluxtube/core/services/subscription_notifier.dart';
@@ -31,6 +32,8 @@ import 'core/di/injectable.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  // Portrait + both landscapes, but never reverse portrait (upside down).
+  await applyAllowedOrientations();
 
   // Mirror framework debug output into the in-app log collector so the Debug
   // Console can surface it for bug reports. LogCollector re-emits through

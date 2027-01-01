@@ -6,6 +6,7 @@ import 'package:fluxtube/core/app_mode.dart';
 import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/di/injectable.dart';
 import 'package:fluxtube/core/kev_theme.dart';
+import 'package:fluxtube/core/services/notification_badge_service.dart';
 import 'package:fluxtube/presentation/notifications/screen_notifications.dart';
 import 'package:fluxtube/presentation/search/screen_search.dart';
 import 'package:fluxtube/presentation/settings/screen_settings.dart';
@@ -90,14 +91,35 @@ class FluxTubeAppBar extends StatelessWidget implements PreferredSizeWidget {
                 ),
               ),
               const Spacer(),
-              KevChromeButton(
-                icon: Icons.notifications_outlined,
-                tooltip: 'Notificações',
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const ScreenNotifications(),
-                  ),
-                ),
+              ValueListenableBuilder<int>(
+                valueListenable: NotificationBadgeService.instance.unreadCount,
+                builder: (context, unread, _) {
+                  final label = unread > 99 ? '99+' : '$unread';
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      KevChromeButton(
+                        icon: Icons.notifications_outlined,
+                        tooltip: unread > 0
+                            ? 'Notificações ($label não lidas)'
+                            : 'Notificações',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const ScreenNotifications(),
+                          ),
+                        ),
+                      ),
+                      if (unread > 0)
+                        Positioned(
+                          top: -1,
+                          right: -1,
+                          child: IgnorePointer(
+                            child: _NotificationCountBadge(count: unread),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
               AppSpacing.width8,
               KevChromeButton(
@@ -121,6 +143,48 @@ class FluxTubeAppBar extends StatelessWidget implements PreferredSizeWidget {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact coral count pill sitting on the bell's top-right corner, matching
+/// the fake-glass header chrome and the unread-dot accent used in the inbox.
+class _NotificationCountBadge extends StatelessWidget {
+  const _NotificationCountBadge({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final label = count > 99 ? '99+' : '$count';
+    return Container(
+      height: 16,
+      constraints: const BoxConstraints(minWidth: 16),
+      padding: EdgeInsets.symmetric(horizontal: label.length > 1 ? 4 : 0),
+      decoration: BoxDecoration(
+        color: KevTheme.accent,
+        shape: BoxShape.rectangle,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: isDark ? KevTheme.canvas : Colors.white,
+          width: 1.5,
+        ),
+      ),
+      child: Center(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: Text(
+          label,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 9,
+            fontWeight: FontWeight.w800,
+            height: 1.0,
+            letterSpacing: -0.1,
           ),
         ),
       ),

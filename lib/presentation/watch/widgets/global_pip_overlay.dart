@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
+import 'package:fluxtube/core/services/app_orientation.dart';
 import 'package:fluxtube/core/player/playback_queue.dart';
 import 'package:fluxtube/presentation/routes/app_routes.dart';
 import 'package:fluxtube/presentation/watch/widgets/pip_video_widget.dart';
@@ -93,11 +94,10 @@ class _GlobalPipOverlayState extends State<GlobalPipOverlay> {
                   final videoDetails = watchState.selectedVideoBasicDetails;
                   if (videoDetails != null) {
                     WidgetsBinding.instance.addPostFrameCallback((_) {
-                      // Restore all orientations when exiting system PiP so
-                      // auto-fullscreen on landscape rotation keeps working.
-                      SystemChrome.setPreferredOrientations(
-                        DeviceOrientation.values,
-                      );
+                      // Restore the allowed orientations (portrait + both
+                      // landscapes, never upside-down) when exiting system PiP
+                      // so auto-fullscreen on landscape rotation keeps working.
+                      applyAllowedOrientations();
                       // Also restore system UI overlays
                       SystemChrome.setEnabledSystemUIMode(
                         SystemUiMode.edgeToEdge,

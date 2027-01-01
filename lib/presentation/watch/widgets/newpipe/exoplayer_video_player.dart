@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:fluxtube/application/application.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
+import 'package:fluxtube/core/services/app_orientation.dart';
 import 'package:fluxtube/core/services/audio_handler_service.dart';
 import 'package:fluxtube/core/services/exoplayer_notification_bridge.dart';
 import 'package:fluxtube/core/services/log_collector.dart';
@@ -281,8 +282,7 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
     }
     if (widget.isFullscreen) {
       unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
-      unawaited(
-          SystemChrome.setPreferredOrientations(DeviceOrientation.values));
+      unawaited(applyAllowedOrientations());
     }
     super.dispose();
   }

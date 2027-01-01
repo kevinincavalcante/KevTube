@@ -7,6 +7,7 @@ import 'package:fluxtube/core/animations/animations.dart';
 import 'package:fluxtube/core/app_mode.dart';
 import 'package:fluxtube/core/deep_link_handler.dart';
 import 'package:fluxtube/core/player/global_player_controller.dart';
+import 'package:fluxtube/core/services/notification_badge_service.dart';
 import 'package:fluxtube/core/services/pip_service.dart';
 import 'package:fluxtube/core/services/update_checker.dart';
 import 'package:fluxtube/generated/l10n.dart';
@@ -134,6 +135,7 @@ class MainNavigationState extends State<MainNavigation> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _deepLinkHandler.init(context);
       UpdateChecker().checkOnStartup(context);
+      NotificationBadgeService.instance.refresh();
     });
   }
 
