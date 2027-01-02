@@ -6,7 +6,9 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.LayoutInflater
+import android.view.TextureView
 import android.view.View
+import java.lang.ref.WeakReference
 import com.fazilvk.fluxtube.R
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -66,7 +68,60 @@ object StreamClientRegistry {
 object NewPipeSharedExoPlayer {
     private var player: ExoPlayer? = null
     private var cache: SimpleCache? = null
+    private val surfaceOwners = mutableListOf<WeakReference<NewPipeExoPlayerView>>()
     var sourceKey: String? = null
+
+    private fun pruneDeadOwners() {
+        surfaceOwners.removeAll { it.get() == null }
+    }
+
+    fun isActiveOwner(view: NewPipeExoPlayerView): Boolean {
+        pruneDeadOwners()
+        return surfaceOwners.lastOrNull()?.get() === view
+    }
+
+    /**
+     * Makes [view] the single active [PlayerView] bound to the shared
+     * [ExoPlayer]. Detaching the previous owner first prevents two
+     * `TextureView`s from racing for the same video surface during route
+     * transitions, fullscreen switches, or PiP enter/exit.
+     */
+    fun attach(view: NewPipeExoPlayerView, forceRebind: Boolean = false) {
+        val shared = player ?: return
+        pruneDeadOwners()
+        val previousOwner = surfaceOwners.lastOrNull()?.get()
+        if (previousOwner != null && previousOwner !== view) {
+            previousOwner.detachPlayerViewOnly()
+        }
+        surfaceOwners.removeAll { it.get() === view }
+        surfaceOwners.add(WeakReference(view))
+        view.bindPlayerView(shared, forceRebind = forceRebind)
+    }
+
+    fun rebindIfActive(view: NewPipeExoPlayerView) {
+        val shared = player ?: return
+        if (!isActiveOwner(view)) return
+        view.bindPlayerView(shared, forceRebind = true)
+    }
+
+    /**
+     * Detaches [view] safely during dispose. An older view tearing down after
+     * a newer view already mounted never clears the active video surface; if
+     * the top view closes (e.g. exiting fullscreen or PiP), the underlying
+     * mounted view automatically reclaims the surface.
+     */
+    fun detach(view: NewPipeExoPlayerView) {
+        pruneDeadOwners()
+        val wasTop = surfaceOwners.lastOrNull()?.get() === view
+        surfaceOwners.removeAll { it.get() === view }
+        view.detachPlayerViewOnly()
+        if (wasTop) {
+            val shared = player ?: return
+            val nextOwner = surfaceOwners.lastOrNull()?.get() ?: return
+            nextOwner.bindPlayerView(shared, forceRebind = true)
+            nextOwner.notifyStateSafely()
+        }
+    }
 
     fun get(context: Context): ExoPlayer {
         val existing = player
@@ -294,7 +349,6 @@ class NewPipeExoPlayerView(
     }
     private val playerView = (LayoutInflater.from(context)
         .inflate(R.layout.newpipe_player_view, null) as PlayerView).apply {
-        player = this@NewPipeExoPlayerView.player
         keepScreenOn = this@NewPipeExoPlayerView.player.isPlaying
         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
     }
@@ -302,20 +356,65 @@ class NewPipeExoPlayerView(
     private var sourceType = ""
     private var isLive = false
     private var activeClientName = "default"
+    private var isDisposed = false
+    private val attachStateListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {
+            mainHandler.post {
+                if (!isDisposed) {
+                    NewPipeSharedExoPlayer.rebindIfActive(this@NewPipeExoPlayerView)
+                }
+            }
+        }
+
+        override fun onViewDetachedFromWindow(v: View) = Unit
+    }
 
     init {
         channel.setMethodCallHandler(this)
         player.addListener(listener)
+        playerView.addOnAttachStateChangeListener(attachStateListener)
+        NewPipeSharedExoPlayer.attach(this)
         load(creationParams)
+    }
+
+    internal fun bindPlayerView(shared: ExoPlayer, forceRebind: Boolean) {
+        if (isDisposed) return
+        if (forceRebind || playerView.player !== shared) {
+            if (playerView.player != null) {
+                playerView.player = null
+            }
+            playerView.player = shared
+            val surface = playerView.videoSurfaceView
+            if (forceRebind && surface is TextureView && surface.isAvailable) {
+                shared.clearVideoTextureView(surface)
+                shared.setVideoTextureView(surface)
+            }
+            playerView.invalidate()
+        }
+        playerView.keepScreenOn = shared.isPlaying
+    }
+
+    internal fun detachPlayerViewOnly() {
+        if (playerView.player != null) {
+            playerView.player = null
+        }
+        playerView.keepScreenOn = false
+    }
+
+    internal fun notifyStateSafely() {
+        if (isDisposed) return
+        runCatching { sendState() }
     }
 
     override fun getView(): View = playerView
 
     override fun dispose() {
-        mainHandler.removeCallbacks(positionUpdateRunnable)
+        isDisposed = true
+        mainHandler.removeCallbacksAndMessages(null)
+        playerView.removeOnAttachStateChangeListener(attachStateListener)
         player.removeListener(listener)
         channel.setMethodCallHandler(null)
-        playerView.player = null
+        NewPipeSharedExoPlayer.detach(this)
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -382,9 +481,7 @@ class NewPipeExoPlayerView(
                 result.success(null)
             }
             "reattach" -> {
-                playerView.player = null
-                playerView.player = player
-                playerView.invalidate()
+                NewPipeSharedExoPlayer.attach(this, forceRebind = true)
                 sendState()
                 result.success(null)
             }
@@ -403,7 +500,7 @@ class NewPipeExoPlayerView(
         val attachOnly = params["attachOnly"] as? Boolean ?: false
         if (attachOnly) {
             playerView.resizeMode = resizeModeFrom(params["fitMode"] as? String)
-            playerView.player = player
+            NewPipeSharedExoPlayer.attach(this, forceRebind = true)
             sendState()
             return
         }
@@ -441,6 +538,7 @@ class NewPipeExoPlayerView(
             NewPipeSharedExoPlayer.sourceKey == sourceKey &&
             player.mediaItemCount > 0
         ) {
+            NewPipeSharedExoPlayer.attach(this)
             if (player.playbackState == Player.STATE_IDLE) {
                 player.prepare()
             }
@@ -489,6 +587,7 @@ class NewPipeExoPlayerView(
         } else {
             player.setMediaSource(mediaSource, startPositionMs.coerceAtLeast(0))
         }
+        NewPipeSharedExoPlayer.attach(this)
         NewPipeSharedExoPlayer.sourceKey = sourceKey
         player.playWhenReady = playWhenReady
         player.prepare()

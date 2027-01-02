@@ -256,12 +256,12 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
-    // Returning from the background / system PiP: an audio-focus loss can
-    // pause the shared ExoPlayer without clearing the play intent, so "open
-    // the app again" used to surface a video that silently stopped. Reassert
-    // play while the intent is live; a manual pause clears the intent first,
-    // so it is never resumed by accident. Buffering is excluded - there the
-    // player already has playWhenReady and the tap path reasserts play.
+    // Returning from the background / system PiP can leave the TextureView
+    // surface detached while audio keeps playing; rebind the active surface
+    // and reassert play if the intent is still live.
+    if (!_globalPlayer.isSystemPipMode) {
+      unawaited(_channel?.invokeMethod('reattach'));
+    }
     if (_playIntent && !_isPlaying && !_isBuffering) {
       unawaited(_channel?.invokeMethod('play'));
     }
