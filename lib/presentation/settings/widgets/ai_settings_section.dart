@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:fluxtube/core/services/ai_provider_service.dart';
 import 'package:fluxtube/core/services/ai_settings_service.dart';
+import 'package:fluxtube/core/services/web_search_service.dart';
 import 'package:fluxtube/presentation/settings/widgets/settings_components.dart';
 
 /// Settings for the optional in-app AI: an OpenAI-compatible provider
@@ -17,16 +18,21 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
   final _baseUrlController = TextEditingController();
   final _apiKeyController = TextEditingController();
   final _modelController = TextEditingController();
+  final _braveKeyController = TextEditingController();
 
   String _provider = 'openrouter';
   String _languageCode = 'auto';
   bool _obscureKey = true;
+  bool _obscureBraveKey = true;
   bool _loading = true;
   bool _saving = false;
   bool _testing = false;
+  bool _testingBrave = false;
   bool _fetchingModels = false;
   String? _statusMessage;
   bool _statusIsError = false;
+  String? _braveStatusMessage;
+  bool _braveStatusIsError = false;
 
   @override
   void initState() {
@@ -39,12 +45,14 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
     _baseUrlController.dispose();
     _apiKeyController.dispose();
     _modelController.dispose();
+    _braveKeyController.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
     final settings = await AiSettingsService.instance.load();
     final apiKey = await AiSettingsService.instance.readApiKey();
+    final braveKey = await AiSettingsService.instance.readBraveApiKey();
     if (!mounted) return;
     setState(() {
       _provider = aiPresetFor(settings.provider).id;
@@ -56,6 +64,7 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
           ? settings.languageCode
           : 'auto';
       _apiKeyController.text = apiKey;
+      _braveKeyController.text = braveKey;
       _loading = false;
     });
   }
@@ -92,13 +101,73 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
     setState(() {
       _saving = true;
       _statusMessage = null;
+      _braveStatusMessage = null;
     });
     try {
       await AiSettingsService.instance
           .save(_currentSettings(), _apiKeyController.text);
+      await AiSettingsService.instance
+          .saveBraveApiKey(_braveKeyController.text);
       _setStatus('Configurações de IA salvas.', isError: false);
     } catch (e) {
       _setStatus('Não foi possível salvar: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  void _setBraveStatus(String message, {required bool isError}) {
+    if (!mounted) return;
+    setState(() {
+      _braveStatusMessage = message;
+      _braveStatusIsError = isError;
+    });
+  }
+
+  Future<void> _testBraveSearch() async {
+    if (_testingBrave) return;
+    final key = _braveKeyController.text.trim();
+    if (key.isEmpty) {
+      _setBraveStatus('Informe a chave da Brave Search API antes de testar.',
+          isError: true);
+      return;
+    }
+    setState(() {
+      _testingBrave = true;
+      _braveStatusMessage = null;
+    });
+    try {
+      final count = await WebSearchService.instance.testKey(key);
+      _setBraveStatus(
+        'Busca OK! A Brave Search API retornou $count resultado(s).',
+        isError: false,
+      );
+    } on WebSearchException catch (e) {
+      _setBraveStatus(e.message, isError: true);
+    } catch (e) {
+      _setBraveStatus('Falha ao testar busca: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _testingBrave = false);
+    }
+  }
+
+  Future<void> _saveBraveOnly() async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _braveStatusMessage = null;
+    });
+    try {
+      await AiSettingsService.instance
+          .saveBraveApiKey(_braveKeyController.text);
+      _setBraveStatus(
+        _braveKeyController.text.trim().isEmpty
+            ? 'Chave da busca web removida.'
+            : 'Chave da busca web salva neste aparelho.',
+        isError: false,
+      );
+    } catch (e) {
+      _setBraveStatus('Não foi possível salvar: $e', isError: true);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -440,6 +509,119 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
                               )
                             : const Icon(Icons.check_rounded, size: 18),
                         label: Text(_saving ? 'Salvando...' : 'Salvar'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 22),
+                Divider(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Icon(Icons.travel_explore_rounded,
+                        size: 18, color: scheme.primary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Busca na Web (opcional)',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Permite que a IA pesquise fontes via Brave Search quando '
+                  'você pedir, quando o vídeo não responder à pergunta ou em '
+                  'vídeos sem legenda. A chave permanece salva entre atualizações.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _braveKeyController,
+                  obscureText: _obscureBraveKey,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: _fieldDecoration(
+                    context,
+                    label: 'Brave Search API Key',
+                    hint: 'Cole sua chave BSA... aqui',
+                    suffixIcon: IconButton(
+                      tooltip: _obscureBraveKey
+                          ? 'Mostrar chave'
+                          : 'Ocultar chave',
+                      icon: Icon(
+                        _obscureBraveKey
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: 20,
+                      ),
+                      onPressed: () => setState(
+                          () => _obscureBraveKey = !_obscureBraveKey),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Obtenha sua chave em https://api.search.brave.com',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    fontSize: 11.5,
+                  ),
+                ),
+                if (_braveStatusMessage != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color:
+                          (_braveStatusIsError ? scheme.error : scheme.primary)
+                              .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      _braveStatusMessage!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: _braveStatusIsError
+                            ? scheme.error
+                            : scheme.primary,
+                        fontWeight: FontWeight.w600,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _testingBrave ? null : _testBraveSearch,
+                        icon: _testingBrave
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.search_rounded, size: 18),
+                        label: Text(
+                            _testingBrave ? 'Testando...' : 'Testar busca'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: _saving ? null : _saveBraveOnly,
+                        icon: const Icon(Icons.check_rounded, size: 18),
+                        label: const Text('Salvar chave'),
                       ),
                     ),
                   ],

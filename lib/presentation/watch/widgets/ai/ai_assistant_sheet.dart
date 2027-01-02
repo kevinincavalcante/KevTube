@@ -8,8 +8,10 @@ import 'package:fluxtube/core/services/ai_provider_service.dart';
 import 'package:fluxtube/core/services/ai_settings_service.dart';
 import 'package:fluxtube/core/services/transcript_service.dart';
 import 'package:fluxtube/core/services/video_ai_service.dart';
+import 'package:fluxtube/core/services/web_search_service.dart';
 import 'package:fluxtube/domain/watch/models/newpipe/newpipe_subtitle.dart';
 import 'package:fluxtube/presentation/settings/sub_screens/screen_settings_category.dart';
+import 'package:fluxtube/presentation/settings/utils/launch_url.dart';
 import 'package:fluxtube/presentation/settings/widgets/ai_settings_section.dart';
 
 /// Bottom sheet opened by the AI chip in the watch action row. It exposes
@@ -61,10 +63,27 @@ class AiAssistantSheet extends StatefulWidget {
   State<AiAssistantSheet> createState() => _AiAssistantSheetState();
 }
 
+class _UiChatEntry {
+  const _UiChatEntry({
+    required this.message,
+    this.sources = const [],
+    this.suggestedWebQuery,
+    this.originQuestion,
+  });
+
+  final AiChatMessage message;
+  final List<WebSearchResult> sources;
+  final String? suggestedWebQuery;
+  final String? originQuestion;
+}
+
 class _AiAssistantSheetState extends State<AiAssistantSheet> {
   AiSettings? _settings;
   String _apiKey = '';
+  String _braveApiKey = '';
   bool _loadingConfig = true;
+
+  bool get _hasWebSearch => _braveApiKey.trim().isNotEmpty;
 
   String _appLocaleCode = 'en';
   bool _didBootstrap = false;
@@ -79,21 +98,23 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
   int _page = 0;
 
   String? _summary;
+  List<WebSearchResult> _summarySources = const [];
   bool _summaryLoading = false;
   String? _summaryError;
 
   final TextEditingController _questionController = TextEditingController();
   final ScrollController _chatScrollController = ScrollController();
-  final List<AiChatMessage> _chat = [];
+  final List<_UiChatEntry> _chat = [];
   bool _asking = false;
+  bool _searchingWeb = false;
   String? _askError;
   String? _lastQuestion;
 
   // Keep summaries and chats in memory for the current app session so closing
   // and reopening the sheet on the same video never burns tokens twice.
-  static final Map<String, String> _summaryCache = <String, String>{};
-  static final Map<String, List<AiChatMessage>> _chatCache =
-      <String, List<AiChatMessage>>{};
+  static final Map<String, ({String text, List<WebSearchResult> sources})>
+      _summaryCache = {};
+  static final Map<String, List<_UiChatEntry>> _chatCache = {};
   static const int _maxCachedVideos = 30;
 
   String _cacheKey(TranscriptOption? option) {
@@ -103,17 +124,24 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
     return '${widget.videoId}|$_effectiveLanguageCode|$trackKey';
   }
 
-  void _putSummaryCache(String key, String summary) {
+  void _putSummaryCache(
+    String key,
+    String summary,
+    List<WebSearchResult> sources,
+  ) {
     _summaryCache.remove(key);
-    _summaryCache[key] = summary;
+    _summaryCache[key] = (
+      text: summary,
+      sources: List<WebSearchResult>.unmodifiable(sources),
+    );
     while (_summaryCache.length > _maxCachedVideos) {
       _summaryCache.remove(_summaryCache.keys.first);
     }
   }
 
-  void _putChatCache(String key, List<AiChatMessage> messages) {
+  void _putChatCache(String key, List<_UiChatEntry> entries) {
     _chatCache.remove(key);
-    _chatCache[key] = List<AiChatMessage>.unmodifiable(messages);
+    _chatCache[key] = List<_UiChatEntry>.unmodifiable(entries);
     while (_chatCache.length > _maxCachedVideos) {
       _chatCache.remove(_chatCache.keys.first);
     }
@@ -154,19 +182,29 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
   Future<void> _bootstrap() async {
     final settings = await AiSettingsService.instance.load();
     final apiKey = await AiSettingsService.instance.readApiKey();
+    final braveKey = await AiSettingsService.instance.readBraveApiKey();
     if (!mounted) return;
     setState(() {
       _settings = settings;
       _apiKey = apiKey;
+      _braveApiKey = braveKey;
       _loadingConfig = false;
     });
 
     _options = TranscriptService.instance.options(widget.subtitles);
     if (_options.isEmpty) {
+      final key = _cacheKey(null);
+      final cachedSummary = _summaryCache[key];
+      final cachedChat = _chatCache[key];
       if (mounted) {
         setState(() {
           _loadingTranscript = false;
           _transcriptError = null;
+          _summary = cachedSummary?.text;
+          _summarySources = cachedSummary?.sources ?? const [];
+          if (cachedChat != null && _chat.isEmpty) {
+            _chat.addAll(cachedChat);
+          }
         });
       }
       return;
@@ -191,6 +229,7 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
       _transcriptError = null;
       _transcript = null;
       _summary = null;
+      _summarySources = const [];
       _summaryError = null;
       _summaryLoading = false;
       _askError = null;
@@ -208,7 +247,8 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
       setState(() {
         _transcript = transcript;
         _loadingTranscript = false;
-        _summary = cachedSummary;
+        _summary = cachedSummary?.text;
+        _summarySources = cachedSummary?.sources ?? const [];
         if (resetChat) {
           _chat.clear();
           _chatCache.remove(key);
@@ -227,11 +267,15 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
     }
   }
 
-  Future<void> _generateSummary() async {
+  Future<void> _generateSummary({bool searchWeb = false}) async {
     if (_summaryLoading) return;
     final settings = _settings;
     final transcript = _transcript;
-    if (settings == null || !settings.isConfigured || transcript == null) {
+    if (settings == null || !settings.isConfigured) {
+      await _openSettings();
+      return;
+    }
+    if (transcript == null && !(searchWeb && _hasWebSearch)) {
       return;
     }
     setState(() {
@@ -239,7 +283,17 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
       _summaryError = null;
     });
     try {
-      final result = await VideoAiService.instance.summarize(
+      var webResults = const <WebSearchResult>[];
+      if (searchWeb && _hasWebSearch) {
+        final query = '${widget.title} ${widget.channelName}'.trim();
+        webResults = await WebSearchService.instance.search(
+          query: query,
+          apiKey: _braveApiKey,
+          languageCode: _effectiveLanguageCode,
+          count: 5,
+        );
+      }
+      final raw = await VideoAiService.instance.summarize(
         settings: settings,
         apiKey: _apiKey,
         title: widget.title,
@@ -249,24 +303,34 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
         positionMs: _currentPositionMs,
         durationMs: _durationMs,
         languageCode: _effectiveLanguageCode,
+        webResults: webResults,
+        webSearchAvailable: _hasWebSearch,
       );
+      final parsed = VideoAiService.instance.parseWebSuggestion(raw);
       if (!mounted) return;
-      _putSummaryCache(_cacheKey(_selectedTrack), result);
+      _putSummaryCache(_cacheKey(_selectedTrack), parsed.cleanText, webResults);
       setState(() {
-        _summary = result;
+        _summary = parsed.cleanText;
+        _summarySources = webResults;
         _summaryLoading = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _summaryError =
-            e is AiException ? e.message : 'Falha ao gerar o resumo do vídeo.';
+        _summaryError = e is AiException
+            ? e.message
+            : e is WebSearchException
+                ? e.message
+                : 'Falha ao gerar o resumo do vídeo.';
         _summaryLoading = false;
       });
     }
   }
 
-  Future<void> _askQuestion([String? presetQuestion]) async {
+  Future<void> _askQuestion([
+    String? presetQuestion,
+    String? forcedWebQuery,
+  ]) async {
     if (_asking) return;
     final question = (presetQuestion ?? _questionController.text).trim();
     if (question.isEmpty) return;
@@ -276,19 +340,38 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
       await _openSettings();
       return;
     }
-    if (transcript == null) return;
+    if (transcript == null && !_hasWebSearch && forcedWebQuery == null) return;
 
-    final history = List<AiChatMessage>.from(_chat);
-    _questionController.clear();
+    final wantsDirectWeb = forcedWebQuery != null ||
+        (_hasWebSearch &&
+            VideoAiService.instance.shouldSearchWebDirectly(question));
+    final history = _chat.map((e) => e.message).toList();
+    if (forcedWebQuery == null) {
+      _questionController.clear();
+      _chat.add(_UiChatEntry(message: AiChatMessage(role: 'user', content: question)));
+    }
     setState(() {
-      _chat.add(AiChatMessage(role: 'user', content: question));
       _asking = true;
+      _searchingWeb = wantsDirectWeb;
       _askError = null;
       _lastQuestion = question;
     });
     _scrollChatToBottom();
     try {
-      final answer = await VideoAiService.instance.ask(
+      var webResults = const <WebSearchResult>[];
+      if (wantsDirectWeb && _hasWebSearch) {
+        final query = (forcedWebQuery != null && forcedWebQuery.trim().isNotEmpty)
+            ? forcedWebQuery.trim()
+            : '${widget.title} $question'.trim();
+        webResults = await WebSearchService.instance.search(
+          query: query,
+          apiKey: _braveApiKey,
+          languageCode: _effectiveLanguageCode,
+          count: 5,
+        );
+        if (mounted) setState(() => _searchingWeb = false);
+      }
+      final rawAnswer = await VideoAiService.instance.ask(
         settings: settings,
         apiKey: _apiKey,
         title: widget.title,
@@ -300,22 +383,36 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
         languageCode: _effectiveLanguageCode,
         question: question,
         history: history,
+        webResults: webResults,
+        webSearchAvailable: _hasWebSearch,
       );
+      final parsed = VideoAiService.instance.parseWebSuggestion(rawAnswer);
       if (!mounted) return;
-      final updatedChat = List<AiChatMessage>.from(_chat)
-        ..add(AiChatMessage(role: 'assistant', content: answer));
+      final entry = _UiChatEntry(
+        message: AiChatMessage(role: 'assistant', content: parsed.cleanText),
+        sources: webResults,
+        suggestedWebQuery:
+            webResults.isEmpty && _hasWebSearch ? parsed.suggestedQuery : null,
+        originQuestion: question,
+      );
+      final updatedChat = List<_UiChatEntry>.from(_chat)..add(entry);
       _putChatCache(_cacheKey(_selectedTrack), updatedChat);
       setState(() {
-        _chat.add(AiChatMessage(role: 'assistant', content: answer));
+        _chat.add(entry);
         _asking = false;
+        _searchingWeb = false;
       });
       _scrollChatToBottom();
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _askError =
-            e is AiException ? e.message : 'Falha ao perguntar à IA.';
+        _askError = e is AiException
+            ? e.message
+            : e is WebSearchException
+                ? e.message
+                : 'Falha ao perguntar à IA.';
         _asking = false;
+        _searchingWeb = false;
       });
       _scrollChatToBottom();
     }
@@ -325,8 +422,8 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
     final last = _lastQuestion;
     if (last == null || _asking) return;
     if (_chat.isNotEmpty &&
-        _chat.last.role == 'user' &&
-        _chat.last.content == last) {
+        _chat.last.message.role == 'user' &&
+        _chat.last.message.content == last) {
       setState(() {
         _chat.removeLast();
         _askError = null;
@@ -659,18 +756,79 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
     );
   }
 
+  Widget _buildSourcesRow(List<WebSearchResult> sources) {
+    if (sources.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Fontes da web',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (var i = 0; i < sources.length; i++)
+                ActionChip(
+                  avatar: Icon(
+                    Icons.open_in_new_rounded,
+                    size: 13,
+                    color: scheme.primary,
+                  ),
+                  label: Text(
+                    '[${i + 1}] ${sources[i].domain.isNotEmpty ? sources[i].domain : sources[i].title}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: scheme.surfaceContainerHigh,
+                  side: BorderSide.none,
+                  labelStyle: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurface,
+                  ),
+                  onPressed: () {
+                    unawaited(urlLaunchWithSettings(context, sources[i].url));
+                  },
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSummaryPage(ThemeData theme) {
     final scheme = theme.colorScheme;
     if (_loadingTranscript) return _loadingView('Preparando a transcrição...');
-    if (_transcript == null) return _buildNoTranscript();
-    if (_summaryLoading) return _loadingView('Resumindo o vídeo...');
+    if (_summaryLoading) {
+      return _loadingView(
+        _transcript == null
+            ? 'Pesquisando o assunto na web...'
+            : 'Resumindo o vídeo...',
+      );
+    }
+    if (_transcript == null && _summary == null && _summaryError == null) {
+      return _buildNoTranscript(allowWebSummary: true);
+    }
     if (_summaryError != null) {
       return _centeredMessage(
         icon: Icons.error_outline_rounded,
         title: 'Não foi possível gerar o resumo',
         message: _summaryError!,
         action: FilledButton.icon(
-          onPressed: _generateSummary,
+          onPressed: () =>
+              _generateSummary(searchWeb: _transcript == null && _hasWebSearch),
           icon: const Icon(Icons.refresh_rounded, size: 18),
           label: const Text('Tentar novamente'),
         ),
@@ -694,7 +852,13 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-            child: _AiRichText(text: summary, onSeek: _seek),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _AiRichText(text: summary, onSeek: _seek),
+                _buildSourcesRow(_summarySources),
+              ],
+            ),
           ),
         ),
         Padding(
@@ -708,7 +872,8 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
               ),
               const Spacer(),
               OutlinedButton.icon(
-                onPressed: _generateSummary,
+                onPressed: () => _generateSummary(
+                    searchWeb: _transcript == null && _hasWebSearch),
                 icon: const Icon(Icons.refresh_rounded, size: 17),
                 label: const Text('Gerar novamente'),
                 style: OutlinedButton.styleFrom(
@@ -723,29 +888,70 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
     );
   }
 
-  Widget _buildNoTranscript() {
+  Widget _buildNoTranscript({bool allowWebSummary = false}) {
     final canRetry = _selectedTrack != null;
+    if (allowWebSummary && _hasWebSearch) {
+      return _centeredMessage(
+        icon: Icons.travel_explore_rounded,
+        title: 'Sem transcrição neste vídeo',
+        message:
+            'Você pode pedir para a IA pesquisar o assunto na web (Brave Search) '
+            'usando o título e a descrição do vídeo.',
+        action: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FilledButton.icon(
+              onPressed: () => _generateSummary(searchWeb: true),
+              icon: const Icon(Icons.travel_explore_rounded, size: 18),
+              label: const Text('Pesquisar assunto na web'),
+            ),
+            if (canRetry) ...[
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: _loadingTranscript
+                    ? null
+                    : () => _loadTranscript(_selectedTrack!),
+                icon: const Icon(Icons.refresh_rounded, size: 17),
+                label: const Text('Tentar legenda novamente'),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
     return _centeredMessage(
       icon: Icons.closed_caption_off_rounded,
       title: 'Sem transcrição disponível',
       message: _transcriptError ??
-          'Este vídeo não tem legenda/transcrição. A IA precisa de uma transcrição para resumir ou responder sobre o conteúdo.',
-      action: canRetry
-          ? OutlinedButton.icon(
+          'Este vídeo não tem legenda/transcrição. Configure a Busca na Web '
+              '(Brave Search) nas configurações de IA para pesquisar sobre o assunto.',
+      action: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FilledButton.tonalIcon(
+            onPressed: _openSettings,
+            icon: const Icon(Icons.travel_explore_rounded, size: 18),
+            label: const Text('Configurar busca na web'),
+          ),
+          if (canRetry) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
               onPressed: _loadingTranscript
                   ? null
                   : () => _loadTranscript(_selectedTrack!),
               icon: const Icon(Icons.refresh_rounded, size: 18),
               label: const Text('Tentar novamente'),
-            )
-          : null,
+            ),
+          ],
+        ],
+      ),
     );
   }
 
   Widget _buildAskPage(ThemeData theme) {
     final scheme = theme.colorScheme;
     if (_loadingTranscript) return _loadingView('Preparando a transcrição...');
-    if (_transcript == null) return _buildNoTranscript();
+    if (_transcript == null && !_hasWebSearch) return _buildNoTranscript();
 
     final itemCount = _chat.length + (_asking ? 1 : 0);
     return Column(
@@ -770,7 +976,9 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              'Pensando...',
+                              _searchingWeb
+                                  ? 'Pesquisando na web...'
+                                  : 'Pensando...',
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                               ),
@@ -779,19 +987,50 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
                         ),
                       );
                     }
-                    final message = _chat[index];
-                    if (message.role == 'user') {
-                      return _UserBubble(text: message.content);
+                    final entry = _chat[index];
+                    if (entry.message.role == 'user') {
+                      return _UserBubble(text: entry.message.content);
                     }
                     return _AssistantBubble(
-                      child: _AiRichText(
-                        text: message.content,
-                        onSeek: _seek,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontSize: 14,
-                          height: 1.4,
-                          color: scheme.onSurface,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _AiRichText(
+                            text: entry.message.content,
+                            onSeek: _seek,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontSize: 14,
+                              height: 1.4,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                          _buildSourcesRow(entry.sources),
+                          if (entry.suggestedWebQuery != null &&
+                              _hasWebSearch) ...[
+                            const SizedBox(height: 10),
+                            OutlinedButton.icon(
+                              onPressed: _asking
+                                  ? null
+                                  : () => _askQuestion(
+                                        entry.originQuestion ??
+                                            entry.suggestedWebQuery,
+                                        entry.suggestedWebQuery,
+                                      ),
+                              icon: const Icon(Icons.travel_explore_rounded,
+                                  size: 16),
+                              label: Text(
+                                'Pesquisar na web: "${entry.suggestedWebQuery}"',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 6),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     );
                   },
@@ -833,10 +1072,15 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
 
   Widget _buildAskIntro(ThemeData theme) {
     final scheme = theme.colorScheme;
-    const prompts = [
-      'Do que se trata o vídeo?',
-      'Quais são os pontos principais?',
-      'Me explique de forma simples',
+    final prompts = <String>[
+      if (_transcript != null) ...[
+        'Do que se trata o vídeo?',
+        'Quais são os pontos principais?',
+        'Me explique de forma simples',
+      ] else ...[
+        'Pesquisar na web sobre este assunto',
+      ],
+      if (_hasWebSearch) 'Verificar fontes na web',
     ];
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
@@ -856,7 +1100,11 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
         ),
         const SizedBox(height: 4),
         Text(
-          'A IA lê a transcrição e responde no idioma escolhido nas configurações.',
+          _transcript != null
+              ? 'A IA lê a transcrição e, se você pedir ou precisar, '
+                  'sugere buscar fontes na web.'
+              : 'Este vídeo não tem legenda. A IA pode pesquisar sobre '
+                  'o assunto na web quando você pedir.',
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(
             color: scheme.onSurfaceVariant,

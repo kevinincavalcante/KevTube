@@ -214,8 +214,13 @@ class AiSettingsService {
   static const _kModel = 'ai-model';
   static const _kLanguage = 'ai-language';
   static const _kApiKey = 'kevtube_ai_api_key';
+  static const _kBraveApiKey = 'kevtube_brave_search_api_key';
 
-  final FlutterSecureStorage _secure = const FlutterSecureStorage();
+  // `resetOnError: false` ensures app updates never wipe saved API keys on
+  // transient Android Keystore errors.
+  final FlutterSecureStorage _secure = const FlutterSecureStorage(
+    aOptions: AndroidOptions(resetOnError: false),
+  );
 
   Future<AiSettings> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -251,6 +256,23 @@ class AiSettingsService {
       return (await _secure.read(key: _kApiKey)) ?? '';
     } catch (_) {
       return '';
+    }
+  }
+
+  Future<String> readBraveApiKey() async {
+    try {
+      return (await _secure.read(key: _kBraveApiKey)) ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> saveBraveApiKey(String apiKey) async {
+    final key = apiKey.trim();
+    if (key.isEmpty) {
+      await _secure.delete(key: _kBraveApiKey);
+    } else {
+      await _secure.write(key: _kBraveApiKey, value: key);
     }
   }
 }
