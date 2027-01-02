@@ -108,41 +108,67 @@ class ViewRowWidget extends StatelessWidget {
           fontWeight: FontWeight.w600,
         );
 
-    final textWidget = cleanChannel.isEmpty
-        ? Text(
-            parts.join(' • '),
-            maxLines: maxLines,
-            style: style,
-            overflow:
-                maxLines == null ? TextOverflow.visible : TextOverflow.ellipsis,
-          )
-        : Text.rich(
-            TextSpan(
-              style: style,
-              children: [
-                TextSpan(
-                  text: cleanChannel,
-                  style: style?.copyWith(color: scheme.onSurface),
-                ),
-                if (isVerified)
-                  WidgetSpan(
-                    alignment: PlaceholderAlignment.middle,
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 3),
-                      child: Icon(
-                        Icons.verified,
-                        color: scheme.primary,
-                        size: 13,
-                      ),
-                    ),
-                  ),
-                if (parts.isNotEmpty) TextSpan(text: ' • ${parts.join(' • ')}'),
-              ],
+    // Match MeetTube's compact watch header: the channel name is its own
+    // capped, ellipsized block (maxWidth 140dp) and views/date keep the
+    // remaining width so a long channel name can't push them off-screen.
+    final channelWidget = ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 140),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              cleanChannel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: style?.copyWith(color: scheme.onSurface),
             ),
-            maxLines: maxLines,
-            overflow:
-                maxLines == null ? TextOverflow.visible : TextOverflow.ellipsis,
-          );
+          ),
+          if (isVerified)
+            Padding(
+              padding: const EdgeInsets.only(left: 3),
+              child: Icon(
+                Icons.verified,
+                color: scheme.primary,
+                size: 13,
+              ),
+            ),
+        ],
+      ),
+    );
+
+    final metaText = parts.join(' • ');
+    final metaWidget = Text(
+      metaText,
+      maxLines: maxLines,
+      style: style,
+      overflow:
+          maxLines == null ? TextOverflow.visible : TextOverflow.ellipsis,
+    );
+
+    final Widget textWidget;
+    if (cleanChannel.isEmpty) {
+      textWidget = metaWidget;
+    } else if (parts.isEmpty) {
+      textWidget = channelWidget;
+    } else {
+      textWidget = Row(
+        children: [
+          channelWidget,
+          const SizedBox(width: 5),
+          Expanded(
+            child: Text(
+              '• $metaText',
+              maxLines: maxLines,
+              style: style,
+              overflow: maxLines == null
+                  ? TextOverflow.visible
+                  : TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      );
+    }
 
     if (onChannelTap == null || cleanChannel.isEmpty) return textWidget;
     return GestureDetector(
