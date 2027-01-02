@@ -7,6 +7,7 @@ import 'package:fluxtube/core/constants.dart';
 import 'package:fluxtube/core/kev_theme.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/presentation/settings/sub_screens/screen_settings_category.dart';
+import 'package:fluxtube/presentation/settings/widgets/ai_settings_section.dart';
 import 'package:fluxtube/presentation/settings/widgets/profile_header.dart';
 import 'package:fluxtube/presentation/settings/widgets/settings_components.dart';
 
@@ -129,6 +130,16 @@ class ScreenSettings extends StatelessWidget {
                             PrivacyAndInterfaceSettingsSection(),
                             DistractionFreeSettingsSection(),
                           ],
+                        ),
+                      ),
+                      SettingsActionTile(
+                        icon: Icons.auto_awesome_outlined,
+                        title: 'Inteligência Artificial',
+                        subtitle: 'Provedor, chave, modelo e idioma das respostas',
+                        onTap: () => _openCategory(
+                          context,
+                          title: 'Inteligência Artificial',
+                          children: const [AiSettingsSection()],
                         ),
                       ),
                       SettingsActionTile(

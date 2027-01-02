@@ -20,6 +20,7 @@ class ActionButtonsRow extends StatelessWidget {
     this.dislikes = 0,
     this.onTapLike,
     this.onTapDislike,
+    this.onTapAi,
     this.onTapSave,
     this.onTapComment,
     this.onTapShare,
@@ -43,6 +44,7 @@ class ActionButtonsRow extends StatelessWidget {
   final int dislikes;
   final VoidCallback? onTapLike;
   final VoidCallback? onTapDislike;
+  final VoidCallback? onTapAi;
   final VoidCallback? onTapSave;
   final VoidCallback? onTapComment;
   final VoidCallback? onTapShare;
@@ -123,6 +125,15 @@ class ActionButtonsRow extends StatelessWidget {
                             : formatCount(count.toString()));
                       },
                     ),
+
+            // AI assistant button
+            if (onTapAi != null)
+              _ActionButton(
+                index: 99,
+                icon: Icons.auto_awesome_rounded,
+                label: 'IA',
+                onTap: onTapAi,
+              ),
 
             // Save button
             _ActionButton(

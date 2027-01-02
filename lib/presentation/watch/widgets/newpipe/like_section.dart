@@ -14,6 +14,7 @@ import 'package:fluxtube/domain/watch/models/newpipe/newpipe_watch_resp.dart';
 import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/presentation/download/widgets/download_options_sheet.dart';
 import 'package:fluxtube/presentation/settings/utils/launch_url.dart';
+import 'package:fluxtube/presentation/watch/widgets/ai/ai_assistant_sheet.dart';
 import 'package:fluxtube/presentation/watch/widgets/redesigned/action_buttons_row.dart';
 import 'package:fluxtube/presentation/watch/widgets/redesigned/save_options_sheet.dart';
 import 'package:fluxtube/presentation/watch/widgets/redesigned/share_bottom_sheet.dart';
@@ -168,6 +169,20 @@ class _NewPipeLikeSectionState extends State<NewPipeLikeSection> {
       showDislike: settingsState.isDislikeVisible,
       isLiked: _isLiked,
       onTapLike: () => _onTapLike(context, settingsState),
+      onTapAi: () {
+        final channelName = (watchInfo.uploaderName?.trim().isNotEmpty == true)
+            ? watchInfo.uploaderName!.trim()
+            : (widget.fallbackInfo?.channelName ?? '');
+        unawaited(AiAssistantSheet.show(
+          context,
+          videoId: id,
+          title: effectiveTitle,
+          description: watchInfo.description ?? '',
+          channelName: channelName,
+          subtitles: watchInfo.subtitles,
+          durationSeconds: watchInfo.duration,
+        ));
+      },
       isCommentActive: state.isTapComments,
       showPip: !settingsState.isPipDisabled,
       showCommentButton: widget.showCommentButton,
