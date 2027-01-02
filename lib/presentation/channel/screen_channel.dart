@@ -701,6 +701,8 @@ class _NewPipeChannelViewState extends State<_NewPipeChannelView>
                 locals: widget.locals,
                 state: widget.state,
                 channelInfo: widget.channelInfo,
+                channelAvatarUrl:
+                    widget.channelInfo.avatarUrl ?? widget.avatarUrl,
               );
             }
 
@@ -710,6 +712,9 @@ class _NewPipeChannelViewState extends State<_NewPipeChannelView>
               tabName: tabName,
               locals: widget.locals,
               channelId: widget.channelId,
+              channelName: widget.channelInfo.name,
+              channelAvatarUrl:
+                  widget.channelInfo.avatarUrl ?? widget.avatarUrl,
             );
           }).toList(),
         ),

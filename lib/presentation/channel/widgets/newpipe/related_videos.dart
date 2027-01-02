@@ -17,12 +17,14 @@ class NewPipeChannelRelatedVideoSection extends StatefulWidget {
     required this.locals,
     required this.channelInfo,
     required this.state,
+    this.channelAvatarUrl,
   });
 
   final S locals;
   final String channelId;
   final ChannelState state;
   final NewPipeChannelResp channelInfo;
+  final String? channelAvatarUrl;
 
   @override
   State<NewPipeChannelRelatedVideoSection> createState() =>
@@ -144,6 +146,9 @@ class _NewPipeChannelRelatedVideoSectionState
           return NewPipeChannelVideoCard(
             videoInfo: videoInfo,
             channelId: videoChannelId,
+            channelName: widget.channelInfo.name,
+            channelAvatarUrl:
+                widget.channelInfo.avatarUrl ?? widget.channelAvatarUrl,
             subscribeRowVisible: false,
             index: index,
             onTap: () {
@@ -153,8 +158,18 @@ class _NewPipeChannelRelatedVideoSectionState
                           id: videoId,
                           title: videoInfo.name,
                           thumbnailUrl: videoInfo.thumbnailUrl,
-                          channelName: videoInfo.uploaderName,
-                          channelThumbnailUrl: videoInfo.uploaderAvatarUrl,
+                          channelName: (videoInfo.uploaderName ?? '')
+                                  .trim()
+                                  .isNotEmpty
+                              ? videoInfo.uploaderName
+                              : widget.channelInfo.name,
+                          channelThumbnailUrl:
+                              (videoInfo.uploaderAvatarUrl ?? '')
+                                      .trim()
+                                      .isNotEmpty
+                                  ? videoInfo.uploaderAvatarUrl
+                              : (widget.channelInfo.avatarUrl ??
+                                  widget.channelAvatarUrl),
                           channelId: videoChannelId,
                           uploaderVerified: videoInfo.uploaderVerified)));
               context.pushNamed('watch', pathParameters: {

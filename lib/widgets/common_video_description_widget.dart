@@ -428,6 +428,7 @@ class CompactVideoMetaRow extends StatefulWidget {
     this.onChannelTap,
     this.channelId,
     this.videoId,
+    this.showChannelName = true,
   });
 
   final String title;
@@ -439,6 +440,7 @@ class CompactVideoMetaRow extends StatefulWidget {
   final VoidCallback? onChannelTap;
   final String? channelId;
   final String? videoId;
+  final bool showChannelName;
 
   @override
   State<CompactVideoMetaRow> createState() => _CompactVideoMetaRowState();
@@ -591,6 +593,7 @@ class _CompactVideoMetaRowState extends State<CompactVideoMetaRow> {
         ? ''
         : formatRelativeDate(context, rawDate);
     final name = (widget.channelName ?? '').trim();
+    final visibleName = widget.showChannelName ? name : '';
 
     const avatarSize = 36.0;
     final fallbackAvatar = Container(
@@ -635,7 +638,7 @@ class _CompactVideoMetaRowState extends State<CompactVideoMetaRow> {
       if (viewsText.isNotEmpty) viewsText,
       if (dateText.isNotEmpty) dateText,
     ];
-    final hasMeta = name.isNotEmpty || trailingParts.isNotEmpty;
+    final hasMeta = visibleName.isNotEmpty || trailingParts.isNotEmpty;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -666,8 +669,8 @@ class _CompactVideoMetaRowState extends State<CompactVideoMetaRow> {
                   TextSpan(
                     style: metaStyle,
                     children: [
-                      if (name.isNotEmpty) TextSpan(text: name),
-                      if (widget.isVerified && name.isNotEmpty)
+                      if (visibleName.isNotEmpty) TextSpan(text: visibleName),
+                      if (widget.isVerified && visibleName.isNotEmpty)
                         WidgetSpan(
                           alignment: PlaceholderAlignment.middle,
                           child: Padding(
@@ -679,7 +682,7 @@ class _CompactVideoMetaRowState extends State<CompactVideoMetaRow> {
                             ),
                           ),
                         ),
-                      if (name.isNotEmpty && trailingParts.isNotEmpty)
+                      if (visibleName.isNotEmpty && trailingParts.isNotEmpty)
                         const TextSpan(text: ' • '),
                       if (trailingParts.isNotEmpty)
                         TextSpan(text: trailingParts.join(' • ')),

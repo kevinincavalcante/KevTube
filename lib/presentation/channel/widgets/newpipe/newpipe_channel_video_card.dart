@@ -18,6 +18,8 @@ class NewPipeChannelVideoCard extends StatelessWidget {
     super.key,
     required this.videoInfo,
     required this.channelId,
+    this.channelName,
+    this.channelAvatarUrl,
     this.subscribeRowVisible = false,
     this.isSubscribed = false,
     this.onSubscribeTap,
@@ -27,6 +29,8 @@ class NewPipeChannelVideoCard extends StatelessWidget {
 
   final NewPipeRelatedStream videoInfo;
   final String channelId;
+  final String? channelName;
+  final String? channelAvatarUrl;
   final bool subscribeRowVisible;
   final bool isSubscribed;
   final VoidCallback? onSubscribeTap;
@@ -48,6 +52,16 @@ class NewPipeChannelVideoCard extends StatelessWidget {
         videoInfo.url == null ? null : Uri.tryParse(videoInfo.url!);
     final videoId =
         videoUri?.queryParameters['v'] ?? videoUri?.pathSegments.lastOrNull;
+    // Channel-tab streams often omit the uploader avatar/name; fall back to
+    // the channel page's own data so the card still shows its logo.
+    final effectiveChannelName =
+        (videoInfo.uploaderName ?? '').trim().isNotEmpty
+            ? videoInfo.uploaderName
+            : channelName;
+    final effectiveAvatarUrl =
+        (videoInfo.uploaderAvatarUrl ?? '').trim().isNotEmpty
+            ? videoInfo.uploaderAvatarUrl
+            : channelAvatarUrl;
 
     return AnimatedListItem(
       index: index,
@@ -121,10 +135,9 @@ class NewPipeChannelVideoCard extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 2),
                 child: CompactVideoMetaRow(
                   title: videoInfo.name ?? locals.noVideoTitle,
-                  channelName:
-                      subscribeRowVisible ? videoInfo.uploaderName : null,
-                  avatarUrl:
-                      subscribeRowVisible ? videoInfo.uploaderAvatarUrl : null,
+                  channelName: effectiveChannelName,
+                  avatarUrl: effectiveAvatarUrl,
+                  showChannelName: subscribeRowVisible,
                   isVerified: videoInfo.uploaderVerified == true,
                   views: videoInfo.viewCount ?? -1,
                   uploadedDate: videoInfo.uploadDate ?? locals.noUploadDate,
@@ -136,9 +149,8 @@ class NewPipeChannelVideoCard extends StatelessWidget {
                             'channel',
                             pathParameters: {'channelId': channelId},
                             queryParameters: {
-                              if ((videoInfo.uploaderAvatarUrl ?? '')
-                                  .isNotEmpty)
-                                'avatarUrl': videoInfo.uploaderAvatarUrl!,
+                              if ((effectiveAvatarUrl ?? '').isNotEmpty)
+                                'avatarUrl': effectiveAvatarUrl!,
                             },
                           ),
                 ),

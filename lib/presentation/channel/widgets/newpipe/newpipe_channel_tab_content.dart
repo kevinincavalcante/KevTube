@@ -20,12 +20,16 @@ class NewPipeChannelTabContent extends StatefulWidget {
     required this.tabName,
     required this.locals,
     required this.channelId,
+    this.channelName,
+    this.channelAvatarUrl,
   });
 
   final List<NewPipeChannelTab>? tabs;
   final String tabName;
   final S locals;
   final String channelId;
+  final String? channelName;
+  final String? channelAvatarUrl;
 
   @override
   State<NewPipeChannelTabContent> createState() =>
@@ -183,6 +187,8 @@ class _NewPipeChannelTabContentState extends State<NewPipeChannelTabContent> {
             return NewPipeChannelVideoCard(
               videoInfo: video,
               channelId: videoChannelId,
+              channelName: widget.channelName,
+              channelAvatarUrl: widget.channelAvatarUrl,
               index: index,
               onTap: videoId.isEmpty
                   ? null
@@ -193,9 +199,16 @@ class _NewPipeChannelTabContentState extends State<NewPipeChannelTabContent> {
                                   id: videoId,
                                   title: video.name,
                                   thumbnailUrl: video.thumbnailUrl,
-                                  channelName: video.uploaderName,
+                                  channelName:
+                                      (video.uploaderName ?? '').trim().isNotEmpty
+                                          ? video.uploaderName
+                                          : widget.channelName,
                                   channelThumbnailUrl:
-                                      video.uploaderAvatarUrl,
+                                      (video.uploaderAvatarUrl ?? '')
+                                              .trim()
+                                              .isNotEmpty
+                                          ? video.uploaderAvatarUrl
+                                          : widget.channelAvatarUrl,
                                   channelId: videoChannelId,
                                   uploaderVerified:
                                       video.uploaderVerified)));
