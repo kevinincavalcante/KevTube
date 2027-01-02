@@ -228,6 +228,7 @@ class AiProviderService {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
+      case DioExceptionType.transformTimeout:
         return 'Tempo esgotado ao conectar ao provedor.';
       case DioExceptionType.connectionError:
       case DioExceptionType.unknown:
