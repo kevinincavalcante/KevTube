@@ -14,6 +14,20 @@ Fork do [FluxTube](https://github.com/mu-fazil-vk/FluxTube) mantendo a interface
 | <img src="doc/screenshots/kevtune-home.jpg" alt="KEVTUNE Início" width="240"> | <img src="doc/screenshots/kevtune-player.jpg" alt="KEVTUNE Player" width="240"> | <img src="doc/screenshots/kevtube-home.jpg" alt="KEVTUBE Início" width="240"> |
 | **Vídeo e relacionados** | **Live com chat** | **Shorts** |
 | <img src="doc/screenshots/kevtube-watch.jpg" alt="KEVTUBE Vídeo" width="240"> | <img src="doc/screenshots/kevtube-live-chat.jpg" alt="KEVTUBE Live com chat" width="240"> | <img src="doc/screenshots/kevtube-shorts.jpg" alt="KEVTUBE Shorts" width="240"> |
+| **Assistente de IA** | | |
+| <img src="doc/screenshots/kevtube-ai.jpg" alt="KEVTUBE Assistente de IA" width="240"> | | |
+
+## Assistente de IA nos vídeos
+
+Direto na barra de ações do vídeo, o botão de IA abre um painel com três abas (**Resumir**, **Perguntar** e **Transcrição**) para entender rapidamente o conteúdo sem sair da reprodução:
+
+- **Traga seu próprio provedor (OpenAI-compatible)**: sem ficar preso a uma única IA — você pode usar **OpenRouter**, **OpenAI**, **Groq**, **DeepSeek** ou qualquer **endpoint/servidor personalizado** compatível com `/chat/completions` (com buscador de modelos, botão de teste e escolha do idioma de resposta).
+- **Chaves seguras e preservadas entre atualizações**: tanto a chave da IA quanto a de busca na web ficam salvas apenas no aparelho via Android Keystore (`FlutterSecureStorage` com `resetOnError: false`), sem serem apagadas quando o app atualiza.
+- **Resumo sob demanda + cache em sessão**: o app não dispara resumo automaticamente ao abrir o painel — só consome tokens quando você toca em **Resumir vídeo** (ou **Gerar novamente**), e mantém o resumo, o chat e as fontes em memória para reabrir instantaneamente no mesmo vídeo.
+- **Timestamps clicáveis**: os pontos citados no resumo e nas respostas (ex.: `0:37 - 0:42`) são clicáveis e pulam direto para aquele trecho no player.
+- **Pesquisa na Web opcional (Brave Search)**:
+  - Permite que a IA consulte fontes reais na web para **verificar fatos**, trazer **contexto adicional** ou responder sobre **vídeos sem legenda** (deixando explícito o que veio da web e exibindo **fontes clicáveis** `[1]`, `[2]`).
+  - Funciona de forma inteligente e econômica: perguntas normais não gastam busca; quando você pede explicitamente fontes/verificação a busca roda na hora, e quando o vídeo não cobre a pergunta a IA exibe um botão de 1 toque (**Pesquisar na web**) com o termo sugerido.
 
 ## Modo música integrado: KEVTUNE
 
@@ -84,7 +98,8 @@ Toque na logo **KEVTUBE** no topo da Home para entrar no **KEVTUNE** (e na logo 
 | Canais e playlists públicas | NewPipe Extractor (locale do aparelho) |
 | Playlists privadas (`WL`), Salvar, Inscrever | InnerTube autenticado (`GrayJayAccountClient` + `SAPISIDHASH`) |
 | SponsorBlock | API pública `sponsor.ajay.app` (configuração persistida no SQLite) |
-| Atualizador in-app | `UpdateChecker` (GitHub Releases API) + `FileProvider` / instalador nativo |
+| Atualizador in-app | `UpdateChecker` (GitHub Releases API + fallback web anti-403) + `FileProvider` / instalador nativo |
+| Assistente de IA e busca web | Provedor OpenAI-compatible configurável + `TranscriptService` + `WebSearchService` (Brave Search opcional) |
 | **KEVTUNE** — Catálogo, Home, Explorar, Busca, Rádio | YouTube Music InnerTube (`WEB_REMIX` em `KevTuneMusicClient.kt`) |
 | **KEVTUNE** — Letras sincronizadas | [LRCLIB](https://lrclib.net) (LRC com timestamps) + fallback YouTube Music |
 | **KEVTUNE** — Downloads e músicas offline | `KevTuneDownloadStore.kt` + `KevTuneDownloadService` (Músicas, Álbuns, Artistas e Playlists) |
@@ -99,6 +114,7 @@ Toque na logo **KEVTUBE** no topo da Home para entrar no **KEVTUNE** (e na logo 
 - `android/app/src/main/kotlin/com/fazilvk/fluxtube/smarttube/` — `SmartTubeEngine.kt` (stream, busca, sugestões, comentários, live chat, chips da Home Web e colaboradores), `SmartTubeAccountClient.kt` (OAuth2 TV), `SmartTubeCipherSolver.kt` (EJS), `SmartTubePoTokenMinter.kt` (BgUtils/BotGuard), `HiddenWebRuntime.kt`, `SmartTubeMethodHandler.kt`.
 - `android/app/src/main/assets/smarttube/` — `yt.solver.lib.min.js`, `yt.solver.core.js` (EJS) e `bgutils.js` (MIT).
 - `android/app/src/main/kotlin/com/fazilvk/fluxtube/kevtune/` — `KevTuneMusicClient.kt` (InnerTube `WEB_REMIX` híbrido, LRCLIB e exclusão de playlists), `KevTuneDownloadStore.kt` (downloads offline persistentes e metadados de álbuns/playlists), `KevTuneAudioPlayer.kt` (ExoPlayer só de áudio) e `KevTuneMethodHandler.kt`.
+- `lib/core/services/ai_settings_service.dart`, `lib/core/services/ai_provider_service.dart`, `lib/core/services/transcript_service.dart`, `lib/core/services/video_ai_service.dart`, `lib/core/services/web_search_service.dart`, `lib/presentation/settings/widgets/ai_settings_section.dart` e `lib/presentation/watch/widgets/ai/ai_assistant_sheet.dart` — assistente de IA nos vídeos (provedor OpenAI-compatible, resumo sob demanda com cache, timestamps clicáveis e busca na web opcional via Brave Search).
 - `lib/core/services/update_checker.dart`, `lib/domain/update/update_info.dart` e `lib/widgets/update_available_dialog.dart` — checagem de releases, download com progresso e instalação in-app.
 - `lib/core/app_mode.dart`, `lib/core/player/kevtune_player_controller.dart`, `lib/core/services/kevtune_download_service.dart`, `lib/domain/kevtune/`, `lib/infrastructure/kevtune/` e `lib/presentation/kevtune/` — modo KEVTUNE, downloads organizados por abas, fila, rádio automático, letras sincronizadas e telas *glass*.
 - `lib/core/services/futo_account_sync_service.dart` — sincronização de inscrições, histórico, playlists, *Assistir mais tarde* e inscrições na conta FUTO.
