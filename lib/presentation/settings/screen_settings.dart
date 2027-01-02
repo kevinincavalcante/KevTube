@@ -78,6 +78,7 @@ class ScreenSettings extends StatelessWidget {
                           profileName: state.currentProfile,
                           serviceType: state.ytService,
                         ),
+                      if (Platform.isAndroid) const YouTubeHistorySyncTile(),
                       SettingsActionTile(
                         icon: Icons.group_outlined,
                         title: locals.profiles,

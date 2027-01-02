@@ -599,6 +599,32 @@ class SmartTubeChannel {
       // Non-Android platforms / missing plugin: cache is optional.
     }
   }
+
+  /// Reports playback start and watch-time progress back to the signed-in TV
+  /// OAuth2 YouTube account (`videostatsPlaybackUrl` / `videostatsWatchtimeUrl`).
+  static Future<bool> reportPlaybackHistory({
+    required String videoId,
+    required double positionSec,
+    required double durationSec,
+    bool isStart = false,
+    String state = 'playing',
+  }) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'reportPlaybackHistory',
+            {
+              'videoId': videoId,
+              'positionSec': positionSec,
+              'durationSec': durationSec,
+              'isStart': isStart,
+              'state': state,
+            },
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
 }
 
 class TvDeviceCode {

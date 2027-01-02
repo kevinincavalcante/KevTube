@@ -11,6 +11,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.net.URLEncoder
+import java.security.SecureRandom
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
@@ -719,6 +721,152 @@ class SmartTubeAccountClient(
     }
 
     // --- HTTP & Context -------------------------------------------------------
+
+    private data class TrackingSession(
+        val videoId: String,
+        val playbackUrl: String?,
+        val watchtimeUrl: String?,
+        val cpn: String,
+        val lengthSeconds: Float,
+        val createdAtMs: Long,
+        @Volatile var playbackPingSent: Boolean = false,
+    )
+
+    private val trackingSessions = ConcurrentHashMap<String, TrackingSession>()
+    private val trackingRandom = SecureRandom()
+
+    /**
+     * Reports playback start / watch-time progress back to the signed-in TV
+     * OAuth2 YouTube account via `playbackTracking.videostatsPlaybackUrl` and
+     * `videostatsWatchtimeUrl` so watch history and Home recommendations stay
+     * in sync with the official YouTube account.
+     */
+    fun reportPlaybackHistory(
+        videoId: String,
+        positionSec: Float,
+        durationSec: Float,
+        isStart: Boolean,
+        state: String,
+    ): Boolean {
+        val cleanId = videoId.trim()
+        if (cleanId.length != 11 || !tvAuth.isLoggedIn()) return false
+
+        val now = System.currentTimeMillis()
+        val cached = trackingSessions[cleanId]
+        val session = if (cached != null && now - cached.createdAtMs < 30L * 60_000L) {
+            cached
+        } else {
+            val body = tvBrowseContext().apply {
+                addProperty("videoId", cleanId)
+                addProperty("racyCheckOk", true)
+                addProperty("contentCheckOk", true)
+            }
+            val playerRoot = runCatching {
+                postInnerTube("player", body, useWebClient = false)
+            }.onFailure {
+                Log.w(TAG, "reportPlaybackHistory($cleanId) /player failed: ${it.message}")
+            }.getOrNull() ?: return false
+
+            val tracking = playerRoot.getAsJsonObject("playbackTracking")
+            val playbackUrl = tracking?.getAsJsonObject("videostatsPlaybackUrl")?.str("baseUrl")
+            val watchtimeUrl = tracking?.getAsJsonObject("videostatsWatchtimeUrl")?.str("baseUrl")
+            if (playbackUrl.isNullOrBlank() && watchtimeUrl.isNullOrBlank()) {
+                Log.d(TAG, "reportPlaybackHistory($cleanId): no tracking URLs returned")
+                return false
+            }
+            val lenFromApi = playerRoot.getAsJsonObject("videoDetails")
+                ?.str("lengthSeconds")
+                ?.toFloatOrNull()
+                ?: 0f
+            val lengthSec = if (lenFromApi > 0f) lenFromApi else durationSec.coerceAtLeast(0f)
+            val created = TrackingSession(
+                videoId = cleanId,
+                playbackUrl = playbackUrl,
+                watchtimeUrl = watchtimeUrl,
+                cpn = generateCpn(),
+                lengthSeconds = lengthSec,
+                createdAtMs = now,
+            )
+            if (trackingSessions.size > 40) trackingSessions.clear()
+            trackingSessions[cleanId] = created
+            created
+        }
+
+        var ok = false
+        if ((isStart || !session.playbackPingSent) && !session.playbackUrl.isNullOrBlank()) {
+            val sep = if (session.playbackUrl.contains("?")) "&" else "?"
+            val url = "${session.playbackUrl}${sep}ver=2&c=TVHTML5&cpn=${session.cpn}&final=0"
+            if (sendAuthenticatedTrackingPing(url)) {
+                session.playbackPingSent = true
+                ok = true
+            }
+        }
+
+        if (positionSec >= 0f && !session.watchtimeUrl.isNullOrBlank()) {
+            val pos = String.format(Locale.US, "%.2f", positionSec.coerceAtLeast(0f))
+            val len = String.format(
+                Locale.US,
+                "%.2f",
+                if (session.lengthSeconds > 0f) session.lengthSeconds else durationSec.coerceAtLeast(positionSec),
+            )
+            val rt = String.format(Locale.US, "%.2f", ((now - session.createdAtMs).coerceAtLeast(0L)) / 1000f)
+            val safeState = URLEncoder.encode(
+                if (state == "paused") "paused" else "playing",
+                "UTF-8",
+            )
+            val sep = if (session.watchtimeUrl.contains("?")) "&" else "?"
+            val url = "${session.watchtimeUrl}${sep}ver=2&c=TVHTML5&cpn=${session.cpn}" +
+                "&st=$pos&et=$pos&cmt=$pos&len=$len&state=$safeState&rt=$rt&ns=yt&el=detailpage"
+            if (sendAuthenticatedTrackingPing(url)) {
+                ok = true
+            }
+        }
+        Log.d(
+            TAG,
+            "reportPlaybackHistory($cleanId, pos=$positionSec, start=$isStart, state=$state) -> $ok",
+        )
+        return ok
+    }
+
+    private fun generateCpn(): String {
+        val alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+        return buildString(16) {
+            repeat(16) {
+                append(alphabet[trackingRandom.nextInt(alphabet.length)])
+            }
+        }
+    }
+
+    private fun sendAuthenticatedTrackingPing(url: String): Boolean {
+        var token = tvAuth.getAccessToken(forceRefresh = false) ?: return false
+        fun executeOnce(bearer: String): Int {
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $bearer")
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/tv")
+                .header("User-Agent", SmartTubeTvAuth.TV_UA)
+                .header("X-Youtube-Client-Name", TV_CLIENT_ID)
+                .header("X-Youtube-Client-Version", TV_CLIENT_VERSION)
+                .get()
+                .build()
+            return http.newCall(req).execute().use { it.code }
+        }
+        return runCatching {
+            var code = executeOnce(token)
+            if (code == 401) {
+                val renewed = tvAuth.getAccessToken(forceRefresh = true)
+                if (!renewed.isNullOrBlank()) {
+                    token = renewed
+                    code = executeOnce(token)
+                }
+            }
+            code in 200..299
+        }.getOrElse {
+            Log.w(TAG, "Tracking ping failed: ${it.javaClass.simpleName}: ${it.message}")
+            false
+        }
+    }
 
     private fun postInnerTube(
         endpoint: String,

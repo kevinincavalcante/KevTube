@@ -426,3 +426,45 @@ class _TvLoginDialogState extends State<_TvLoginDialog> {
     );
   }
 }
+
+/// Optional privacy toggle controlling whether KevTube reports watched videos
+/// and progress back to the signed-in YouTube OAuth2 account.
+class YouTubeHistorySyncTile extends StatefulWidget {
+  const YouTubeHistorySyncTile({super.key});
+
+  @override
+  State<YouTubeHistorySyncTile> createState() => _YouTubeHistorySyncTileState();
+}
+
+class _YouTubeHistorySyncTileState extends State<YouTubeHistorySyncTile> {
+  bool _enabled = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final enabled =
+        await FutoAccountSyncService.instance.isYoutubeHistorySyncEnabled();
+    if (!mounted) return;
+    setState(() => _enabled = enabled);
+  }
+
+  Future<void> _toggle(bool value) async {
+    setState(() => _enabled = value);
+    await FutoAccountSyncService.instance.setYoutubeHistorySyncEnabled(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingsSwitchTile(
+      icon: Icons.history_toggle_off_rounded,
+      title: 'Sincronizar histórico no YouTube',
+      subtitle: 'Informa vídeos assistidos e progresso à sua conta OAuth2',
+      value: _enabled,
+      onChanged: _toggle,
+    );
+  }
+}

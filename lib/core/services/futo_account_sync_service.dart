@@ -13,6 +13,7 @@ import 'package:fluxtube/domain/watch/models/newpipe/newpipe_related.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/newpipe/newpipe_channel.dart';
 import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class FutoPlaylistSummary {
   final String id;
@@ -40,11 +41,49 @@ class FutoAccountSyncService {
   static final FutoAccountSyncService instance = FutoAccountSyncService._();
 
   static const _newPipeChannel = MethodChannel('com.fazilvk.fluxtube/newpipe');
+  static const _ytHistorySyncPrefKey = 'youtube_history_sync_enabled';
+  bool? _ytHistorySyncEnabledCache;
 
   bool _syncingSubs = false;
   bool _syncingHistory = false;
   bool _loadingPlaylists = false;
   List<FutoPlaylistSummary> _cachedPlaylists = [];
+
+  Future<bool> isYoutubeHistorySyncEnabled() async {
+    final cached = _ytHistorySyncEnabledCache;
+    if (cached != null) return cached;
+    final prefs = await SharedPreferences.getInstance();
+    final enabled = prefs.getBool(_ytHistorySyncPrefKey) ?? true;
+    _ytHistorySyncEnabledCache = enabled;
+    return enabled;
+  }
+
+  Future<void> setYoutubeHistorySyncEnabled(bool enabled) async {
+    _ytHistorySyncEnabledCache = enabled;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_ytHistorySyncPrefKey, enabled);
+  }
+
+  /// Reports playback start and watch-time progress back to the signed-in TV
+  /// OAuth2 YouTube account when the user has history sync enabled.
+  Future<void> reportWatchProgress({
+    required String videoId,
+    required double positionSec,
+    required double durationSec,
+    bool isStart = false,
+    String state = 'playing',
+  }) async {
+    if (!Platform.isAndroid || videoId.length != 11) return;
+    if (!await isYoutubeHistorySyncEnabled()) return;
+    if (!await _isTvLoggedIn()) return;
+    await SmartTubeChannel.reportPlaybackHistory(
+      videoId: videoId,
+      positionSec: positionSec,
+      durationSec: durationSec,
+      isStart: isStart,
+      state: state,
+    );
+  }
 
   bool _isSupportedService(String ytService) =>
       Platform.isAndroid &&

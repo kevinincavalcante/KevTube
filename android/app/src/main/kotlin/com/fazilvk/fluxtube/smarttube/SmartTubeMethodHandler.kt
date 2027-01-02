@@ -220,6 +220,23 @@ class SmartTubeMethodHandler(activity: Activity) : MethodChannel.MethodCallHandl
                 val includeMixes = call.argument<Boolean>("includeMixes") ?: false
                 launchString(result) { engine.getHomeChipFeed(continuation, includeMixes) }
             }
+            "reportPlaybackHistory" -> {
+                val videoId = call.argument<String>("videoId")
+                    ?: return result.error("MISSING_ARG", "videoId is required", null)
+                val positionSec = (call.argument<Number>("positionSec"))?.toFloat() ?: 0f
+                val durationSec = (call.argument<Number>("durationSec"))?.toFloat() ?: 0f
+                val isStart = call.argument<Boolean>("isStart") ?: false
+                val state = call.argument<String>("state") ?: "playing"
+                launchBool(result) {
+                    accountClient.reportPlaybackHistory(
+                        videoId = videoId,
+                        positionSec = positionSec,
+                        durationSec = durationSec,
+                        isStart = isStart,
+                        state = state,
+                    )
+                }
+            }
             "getShorts" -> {
                 val continuation = call.argument<String>("nextPage")
                 launchString(result) { engine.getShorts(continuation) }

@@ -297,7 +297,7 @@ class TrendingBloc extends Bloc<TrendingEvent, TrendingState> {
     });
 
     on<GetForcedPersonalizedFeed>((event, emit) async {
-      await _fetchPersonalizedFeed(event, emit);
+      await _fetchPersonalizedFeed(event, emit, isManualRefresh: true);
     });
 
     on<LoadMorePersonalizedFeed>((event, emit) async {
@@ -374,11 +374,31 @@ class TrendingBloc extends Bloc<TrendingEvent, TrendingState> {
     return (item.videoId as String?) ?? url.split('v=').last.split('&').first;
   }
 
-  Future<void> _fetchPersonalizedFeed(dynamic event, Emitter<TrendingState> emit) async {
+  // Tracks videos already shown in the Home personalized feed during this app
+  // run so pull-to-refresh surfaces unseen videos first (MeeTube seenOnRefresh).
+  // Does not touch SavedBloc / ContinueWatchingRow.
+  final Set<String> _seenOnHomeRefresh = <String>{};
+
+  Future<void> _fetchPersonalizedFeed(
+    dynamic event,
+    Emitter<TrendingState> emit, {
+    bool isManualRefresh = false,
+  }) async {
     // Keep the loaded status (and any disk-cached items on screen) during a
     // background refresh; only show the skeleton when there is nothing yet.
     if (state.personalizedFeedResult.isEmpty) {
       emit(state.copyWith(fetchPersonalizedFeedStatus: ApiStatus.loading));
+    }
+
+    if (isManualRefresh && state.personalizedFeedResult.isNotEmpty) {
+      for (final existing in state.personalizedFeedResult) {
+        final id = _videoIdOf(existing);
+        if (id.isNotEmpty) _seenOnHomeRefresh.add(id);
+      }
+      // Cap growth across many refreshes in a long session.
+      if (_seenOnHomeRefresh.length > 400) {
+        _seenOnHomeRefresh.clear();
+      }
     }
 
     // Initial load: fetch 4 queries worth of content
@@ -400,11 +420,25 @@ class TrendingBloc extends Bloc<TrendingEvent, TrendingState> {
       },
       (items) {
         if (!emit.isDone) {
-          unawaited(_saveFeedDiskCache(items));
+          var finalItems = items;
+          if (isManualRefresh && _seenOnHomeRefresh.isNotEmpty) {
+            final unseen = items.where((item) {
+              final id = _videoIdOf(item);
+              return id.isEmpty || !_seenOnHomeRefresh.contains(id);
+            }).toList();
+            if (unseen.length >= 3) {
+              finalItems = unseen;
+            } else {
+              // Everything on this page was already seen — reset so Home never
+              // turns sparse or blank.
+              _seenOnHomeRefresh.clear();
+            }
+          }
+          unawaited(_saveFeedDiskCache(finalItems));
           emit(state.copyWith(
-            personalizedFeedResult: items,
+            personalizedFeedResult: finalItems,
             fetchPersonalizedFeedStatus: ApiStatus.loaded,
-            personalizedFeedDisplayCount: items.length.clamp(0, 10),
+            personalizedFeedDisplayCount: finalItems.length.clamp(0, 10),
             hasMorePersonalizedContent: true,
             personalizedFeedQueryOffset: 4, // Track that we've loaded 4 queries
             personalizedFeedLastFetched: DateTime.now(),

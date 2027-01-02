@@ -26,6 +26,7 @@ import 'package:fluxtube/domain/watch/playback/models/stream_quality_info.dart';
 import 'package:fluxtube/domain/watch/playback/newpipe_playback_resolver.dart';
 import 'package:fluxtube/domain/watch/playback/newpipe_stream_helper.dart';
 import 'package:fluxtube/core/player/playback_queue.dart';
+import 'package:fluxtube/core/services/futo_account_sync_service.dart';
 import 'package:fluxtube/infrastructure/grayjay/grayjay_channel.dart';
 import 'package:fluxtube/infrastructure/newpipe/newpipe_channel.dart';
 import 'package:fluxtube/infrastructure/smarttube/smarttube_channel.dart';
@@ -142,6 +143,8 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
   late List<VideoChapter> _chapters;
   bool _autoAdvanced = false;
   DateTime? _lastRestartAt;
+  bool _reportedYtPlaybackStart = false;
+  double _lastReportedYtPosSec = -1;
   bool _isFullscreenRouteOpen = false;
   bool _autoFullscreenSuppressed = false;
   late PlaybackConfiguration _config;
@@ -274,6 +277,7 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
     _sponsorChipTimer?.cancel();
     _nextCountdownTimer?.cancel();
     _saveHistoryPosition();
+    _reportYtProgressIfNeeded(state: 'paused', force: _reportedYtPlaybackStart);
     _channel?.setMethodCallHandler(null);
     // Entering system PiP replaces the route tree and disposes this inline
     // player while the video keeps playing in the floating window; don't mark
@@ -706,6 +710,9 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
             setState(() {});
           }
           if (_isPlaying && !_isScrubbing) _maybeSkipSponsorSegment();
+          if (_isPlaying && !_reportedYtPlaybackStart && _positionMs >= 3000) {
+            _reportYtProgressIfNeeded(isStart: true, state: 'playing', force: true);
+          }
           if (_volumeBoost && !_volumeBoostApplied && _isPlaying) {
             unawaited(_applyVolumeBoost());
           }
@@ -725,6 +732,9 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
           }
           if (!_isPlaying) {
             _hideTimer?.cancel();
+            if (wasPlaying && _reportedYtPlaybackStart) {
+              _reportYtProgressIfNeeded(state: 'paused', force: true);
+            }
             if (wasPlaying && !_config.isLive && _durationMs > 5000) {
               final nearEnd = (_positionMs + 1500) >= _durationMs;
               if (nearEnd) {
@@ -1517,6 +1527,36 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
     }
   }
 
+  void _reportYtProgressIfNeeded({
+    bool isStart = false,
+    String state = 'playing',
+    bool force = false,
+  }) {
+    if (!Platform.isAndroid || _config.isLive) return;
+    final posSec = (_positionMs / 1000.0).clamp(0.0, 86400.0 * 7);
+    final durSec = ((widget.watchInfo.duration ?? (_durationMs ~/ 1000)))
+        .toDouble()
+        .clamp(0.0, 86400.0 * 7);
+    if (!isStart && !force) {
+      if (posSec < 3.0) return;
+      if (_lastReportedYtPosSec >= 0 &&
+          (posSec - _lastReportedYtPosSec).abs() < 30.0) {
+        return;
+      }
+    }
+    if (isStart) _reportedYtPlaybackStart = true;
+    _lastReportedYtPosSec = posSec;
+    unawaited(
+      FutoAccountSyncService.instance.reportWatchProgress(
+        videoId: widget.videoId,
+        positionSec: posSec,
+        durationSec: durSec,
+        isStart: isStart,
+        state: state,
+      ),
+    );
+  }
+
   Future<void> _saveHistoryPosition() async {
     final channel = _channel;
     if (channel == null) return;
@@ -1530,6 +1570,7 @@ class _NewPipeExoPlayerState extends State<NewPipeExoPlayer>
         return;
       }
       _lastSavedPositionSeconds = positionSeconds;
+      _reportYtProgressIfNeeded(state: _isPlaying ? 'playing' : 'paused');
 
       if (!mounted) return;
       final savedBloc = BlocProvider.of<SavedBloc>(context);
