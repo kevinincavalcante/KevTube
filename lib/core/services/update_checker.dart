@@ -46,7 +46,16 @@ class UpdateChecker {
   final _dio = Dio(BaseOptions(
     connectTimeout: const Duration(seconds: 10),
     receiveTimeout: const Duration(seconds: 10),
-    headers: {'Accept': 'application/vnd.github+json'},
+    headers: {
+      'Accept': 'application/vnd.github+json',
+      'User-Agent': 'KevTube-App',
+    },
+  ));
+
+  final _webDio = Dio(BaseOptions(
+    connectTimeout: const Duration(seconds: 10),
+    receiveTimeout: const Duration(seconds: 10),
+    headers: {'User-Agent': 'KevTube-App'},
   ));
 
   final _downloadDio = Dio(BaseOptions(
@@ -54,6 +63,7 @@ class UpdateChecker {
     receiveTimeout: const Duration(minutes: 10),
     followRedirects: true,
     maxRedirects: 8,
+    headers: {'User-Agent': 'KevTube-App'},
   ));
 
   AppDatabase get _db => AppDatabase.instance;
@@ -82,7 +92,11 @@ class UpdateChecker {
       info = await _fetchNewerRelease();
       await _stampCheck();
     } catch (e) {
-      error = e.toString();
+      if (e is DioException && e.response?.statusCode != null) {
+        error = 'HTTP ${e.response!.statusCode}';
+      } else {
+        error = e.toString();
+      }
       dev.log('manual check failed: $e', name: 'UpdateChecker');
     }
 
@@ -90,15 +104,26 @@ class UpdateChecker {
 
     if (error != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text("Couldn't check for updates. Try again later.")),
+        SnackBar(
+          content: Text(
+            'Não foi possível verificar atualizações agora ($error).',
+          ),
+        ),
       );
       return;
     }
 
     if (info == null) {
+      final pkg = await PackageInfo.fromPlatform();
+      if (!context.mounted) return;
+      final rawBuild = int.tryParse(pkg.buildNumber) ?? 0;
+      final currentBuild = rawBuild >= 1000 ? rawBuild % 1000 : rawBuild;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("You're on the latest version.")),
+        SnackBar(
+          content: Text(
+            'Você já está na versão mais recente (${pkg.version} • build $currentBuild).',
+          ),
+        ),
       );
       return;
     }
@@ -190,13 +215,10 @@ class UpdateChecker {
   }
 
   Future<UpdateInfo?> _fetchNewerRelease() async {
-    final response =
-        await _dio.get('https://api.github.com/repos/$_repo/releases/latest');
-    final data = response.data;
-    if (data is! Map<String, dynamic>) return null;
-
-    final info = UpdateInfo.fromGitHubRelease(data);
-    if (info.version.isEmpty || info.htmlUrl.isEmpty) return null;
+    final info = await _fetchLatestReleaseInfo();
+    if (info == null || info.version.isEmpty || info.htmlUrl.isEmpty) {
+      return null;
+    }
 
     final packageInfo = await PackageInfo.fromPlatform();
     final currentVersion = packageInfo.version;
@@ -209,6 +231,78 @@ class UpdateChecker {
     // where it fails open to prompting.)
     final currentBuild = rawBuild >= 1000 ? rawBuild % 1000 : rawBuild;
     return _isNewer(info.version, currentVersion, currentBuild) ? info : null;
+  }
+
+  Future<UpdateInfo?> _fetchLatestReleaseInfo() async {
+    try {
+      final response =
+          await _dio.get('https://api.github.com/repos/$_repo/releases/latest');
+      final data = response.data;
+      if (data is Map<String, dynamic>) {
+        final info = UpdateInfo.fromGitHubRelease(data);
+        if (info.version.isNotEmpty && info.htmlUrl.isNotEmpty) {
+          return info;
+        }
+      }
+    } catch (e) {
+      // GitHub's anonymous REST API rate-limits shared mobile IPs (HTTP 403);
+      // fall back to the public release redirect + expanded_assets HTML.
+      dev.log('REST API check failed, trying web fallback: $e',
+          name: 'UpdateChecker');
+    }
+    return _fetchLatestReleaseFromWeb();
+  }
+
+  Future<UpdateInfo?> _fetchLatestReleaseFromWeb() async {
+    final redirect = await _webDio.get<String>(
+      'https://github.com/$_repo/releases/latest',
+      options: Options(
+        followRedirects: false,
+        validateStatus: (status) =>
+            status != null && status >= 200 && status < 400,
+      ),
+    );
+    final location = redirect.headers.value('location') ?? '';
+    final tagMatch = RegExp(r'/releases/tag/([^/?#]+)').firstMatch(location);
+    final tag = tagMatch?.group(1);
+    if (tag == null || tag.isEmpty) return null;
+
+    final assets = <UpdateAsset>[];
+    try {
+      final expanded = await _webDio.get<String>(
+        'https://github.com/$_repo/releases/expanded_assets/$tag',
+      );
+      final html = expanded.data ?? '';
+      final hrefPattern = RegExp(
+        'href="(/${RegExp.escape(_repo)}/releases/download/[^"]+\\.apk)"',
+        caseSensitive: false,
+      );
+      final seen = <String>{};
+      for (final match in hrefPattern.allMatches(html)) {
+        final href = match.group(1);
+        if (href == null || !seen.add(href)) continue;
+        final name = Uri.decodeComponent(href.split('/').last);
+        assets.add(
+          UpdateAsset(
+            name: name,
+            downloadUrl: 'https://github.com$href',
+            size: 0,
+          ),
+        );
+      }
+    } catch (e) {
+      dev.log('expanded_assets fetch failed for $tag: $e',
+          name: 'UpdateChecker');
+    }
+
+    final cleanVersion = tag.startsWith('v') ? tag.substring(1) : tag;
+    return UpdateInfo(
+      version: cleanVersion,
+      releaseName: 'KevTube $cleanVersion',
+      changelog: '',
+      htmlUrl: 'https://github.com/$_repo/releases/tag/$tag',
+      assets: assets,
+    );
   }
 
   Future<bool> _throttleElapsed() async {

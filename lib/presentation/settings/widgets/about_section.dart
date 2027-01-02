@@ -8,6 +8,7 @@ import 'package:fluxtube/generated/l10n.dart';
 import 'package:fluxtube/presentation/settings/utils/launch_url.dart';
 import 'package:fluxtube/presentation/settings/widgets/settings_components.dart';
 import 'package:go_router/go_router.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 class AboutSection extends StatelessWidget {
   const AboutSection({super.key});
@@ -33,11 +34,8 @@ class AboutSection extends StatelessWidget {
         ),
         const _CheckForUpdatesTile(),
         BlocBuilder<SettingsBloc, SettingsState>(
-          builder: (context, state) => SettingsActionTile(
-            icon: CupertinoIcons.info,
-            title: locals.version,
-            subtitle: state.version ?? "",
-            onLongPress: () => context.pushNamed('debug'),
+          builder: (context, state) => _VersionInfoTile(
+            fallbackVersion: state.version ?? '',
           ),
         ),
       ],
@@ -75,6 +73,45 @@ class _CheckForUpdatesTileState extends State<_CheckForUpdatesTile> {
               child: CircularProgressIndicator(strokeWidth: 2),
             )
           : null,
+    );
+  }
+}
+
+class _VersionInfoTile extends StatefulWidget {
+  const _VersionInfoTile({required this.fallbackVersion});
+
+  final String fallbackVersion;
+
+  @override
+  State<_VersionInfoTile> createState() => _VersionInfoTileState();
+}
+
+class _VersionInfoTileState extends State<_VersionInfoTile> {
+  String? _label;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final pkg = await PackageInfo.fromPlatform();
+    if (!mounted) return;
+    final rawBuild = int.tryParse(pkg.buildNumber) ?? 0;
+    final build = rawBuild >= 1000 ? rawBuild % 1000 : rawBuild;
+    setState(() {
+      _label = build > 0 ? '${pkg.version} (build $build)' : pkg.version;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingsActionTile(
+      icon: CupertinoIcons.info,
+      title: S.of(context).version,
+      subtitle: _label ?? widget.fallbackVersion,
+      onLongPress: () => context.pushNamed('debug'),
     );
   }
 }
